@@ -10,6 +10,7 @@ For quick start and installation, see the [README](../../README.md).
 
 | Section | File | Description |
 |---------|------|-------------|
+| Tool Index | [tool-index.md](tool-index.md) | Every registered tool by area, one line each |
 | MCP Tools | [mcp-tools.md](mcp-tools.md) | Per-tool reference: parameters, results and examples |
 | MCP Resources | [mcp-resources.md](mcp-resources.md) | Wiki page resources via URI templates |
 | CLI Reference | [cli.md](cli.md) | Command-line interface documentation |
@@ -28,6 +29,7 @@ For quick start and installation, see the [README](../../README.md).
 |----------|----------|-------------|
 | Deployment Guide | [deployment.md](../deployment.md) | Installation, MCP client configuration, credential management |
 | Permissions Guide | [permissions.md](../permissions.md) | Required Trac permissions, security considerations |
+| Contributing | [CONTRIBUTING.md](../../CONTRIBUTING.md) | Development setup, the two CI halves, project structure |
 | auto-pm | [auto-pm](https://github.com/nerpatech/auto-pm) | Automated project management client that uses trac-mcp-server to manage Trac tickets and milestones |
 
 ---

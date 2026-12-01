@@ -162,12 +162,15 @@ These govern the MCP server process itself -- transport, bind address, and auth 
 | `TRAC_MCP_PORT` | `8080` | Bind port for the `http` transport (1-65535) |
 | `TRAC_MCP_PATH` | `/mcp` | URL path the MCP endpoint is mounted at |
 | `TRAC_MCP_AUTH_TOKEN` | -- | Bearer token required by the `http` transport. Env/YAML only -- there is no CLI flag, to keep it out of the process list. |
-| `TRAC_MCP_READ_ONLY` | `false` | Expose only tools marked read-only (`--read-only`, YAML `read_only`); see [Tool Architecture](tool-architecture.md#read-only-filtering---read-only). `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; any other value is refused at startup, an empty value counts as unset. |
+| `TRAC_MCP_READ_ONLY` | `false` | Expose only tools marked read-only, regardless of transport (`--read-only`, YAML `read_only`); see [Tool Architecture](tool-architecture.md#read-only-filtering---read-only). `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; any other value is refused at startup, an empty value counts as unset. |
 | `TRAC_MCP_DISABLED_TOOLS` | -- | Comma-separated tool names to leave out (YAML `disabled_tools`); see [Tool Architecture](tool-architecture.md#disabling-individual-tools). Replaces the YAML list; an empty value counts as unset. |
 | `TRAC_MCP_ALLOWED_HOSTS` | -- | Comma-separated `Host` headers accepted besides loopback and the bind address (`host[:port]` or `host:*`). Replaces the YAML `allowed_hosts` list; empty counts as unset. |
 | `TRAC_MCP_ALLOWED_ORIGINS` | -- | Comma-separated `Origin` headers accepted, with scheme (`http://trac-mcp:8080`). Replaces the YAML `allowed_origins` list; empty counts as unset. |
 | `TRAC_MCP_FILE_ACCESS` | `off` for `http`, `local` for `stdio` | Whether file tools may read and write paths on the server (`--file-access`, YAML `file_access`): `local` or `off`. An empty value counts as unset (YAML, else the transport default); any other value is refused at startup. |
 | `TRAC_MCP_MAX_INLINE_BYTES` | `5242880` (5 MiB) | Largest inline file-tool result in bytes (YAML `max_inline_bytes`); must be positive, zero or negative is refused at startup, an empty value counts as unset. |
+| `TRAC_MCP_OIDC_RPC_URL` | -- | OIDC-protected XML-RPC URL for per-user auth (shared/multi-tenant `http` deployments) -- see [HTTP Transport: OIDC Per-User Auth](http-transport.md#oidc-per-user-auth) |
+| `TRAC_MCP_OIDC_ALLOW_INSECURE_HTTP` | `false` | Accept a plain `http` `TRAC_MCP_OIDC_RPC_URL` on a non-loopback host, which sends users' access tokens unencrypted. Refused at startup otherwise |
+| `TRAC_IDENTITIES` | -- | Path to a file mapping per-caller bearer tokens to their own Trac username/password (`http` transport only); see [HTTP Transport: Multiple Identities](http-transport.md#multiple-identities-trac_identities) |
 
 An empty or blank `TRAC_MCP_PORT` counts as unset: the YAML `port`, else `8080`, applies. The same holds for `TRAC_MCP_MAX_INLINE_BYTES`.
 
@@ -258,6 +261,16 @@ claude mcp add trac -e TRAC_URL=https://trac.example.com \
   -e TRAC_PASSWORD=your-password \
   -- trac-mcp-server
 ```
+
+**Other MCP clients.** Any MCP client that supports stdio transport can launch `trac-mcp-server` as a subprocess. Pass Trac credentials via environment variables.
+
+For a shared or remote deployment, `trac-mcp-server` can also serve MCP over streamable HTTP instead of stdio:
+
+```bash
+TRAC_MCP_AUTH_TOKEN=your-token trac-mcp-server --transport http --port 8080
+```
+
+See [HTTP Transport](http-transport.md) for auth, bind-safety rules, and reverse-proxy guidance.
 
 ## Multiple Instances
 

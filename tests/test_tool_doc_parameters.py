@@ -2,7 +2,7 @@
 is held to the tool's registered input schema (Trac /trac_mcp_server #252).
 
 The schemas come from the built registry, the way
-``tests/test_readme_tool_count.py`` builds it (``build_registry`` over
+``tests/test_tool_index.py`` builds it (``build_registry`` over
 ``[PING_SPEC] + ALL_SPECS`` with the page alias and strict schema), so a
 parameter the server adds, drops or makes required shows up here. One test
 per registered tool, so a failure names the tool. Per tool:

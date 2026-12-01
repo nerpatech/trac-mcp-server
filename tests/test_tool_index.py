@@ -1,5 +1,6 @@
-"""README's "Available Tools" section and the tool reference page must
-match the registered tools.
+"""The tool index's "Available Tools" section
+(``docs/reference/tool-index.md``) and the tool reference page must match
+the registered tools.
 
 The names come from the built registry (``build_registry`` over
 ``[PING_SPEC] + ALL_SPECS`` with the page alias and strict schema, the way
@@ -15,8 +16,8 @@ list so a duplicate registration shows. The checks:
   equals that subsection's row count, and the k values sum to the heading
   count.
 
-Parsing is scoped to that one section (parsed once): other README tables
-also start rows with a backticked name (environment variables).
+Parsing is scoped to that one section (parsed once), so the page's own
+heading and intro line are not read as rows.
 
 ``docs/reference/mcp-tools.md`` is held to the same registry (Trac
 /trac_mcp_server #242):
@@ -45,7 +46,12 @@ from trac_mcp_server.mcp.tools.registry import (
     with_strict_schema,
 )
 
-README = Path(__file__).resolve().parent.parent / "README.md"
+TOOL_INDEX = (
+    Path(__file__).resolve().parent.parent
+    / "docs"
+    / "reference"
+    / "tool-index.md"
+)
 TOOLS_PAGE = (
     Path(__file__).resolve().parent.parent
     / "docs"
@@ -78,12 +84,12 @@ def _duplicates(names: list[str]) -> list[str]:
 @functools.cache
 def _section_lines() -> tuple[str, ...]:
     """Lines from the `## Available Tools (N)` heading to the next `## `."""
-    lines = README.read_text(encoding="utf-8").splitlines()
+    lines = TOOL_INDEX.read_text(encoding="utf-8").splitlines()
     start = next(
         (i for i, line in enumerate(lines) if HEADING.match(line)), None
     )
     assert start is not None, (
-        "README has no '## Available Tools (N)' heading"
+        f"{TOOL_INDEX.name} has no '## Available Tools (N)' heading"
     )
     end = next(
         (
@@ -123,10 +129,11 @@ def test_table_names_match_registry():
     missing = sorted(set(registered) - set(rows))
     extra = sorted(set(rows) - set(registered))
     assert set(rows) == set(registered), (
-        f"README missing {missing}; README lists unregistered {extra}"
+        f"{TOOL_INDEX.name} missing {missing}; "
+        f"{TOOL_INDEX.name} lists unregistered {extra}"
     )
     assert len(rows) == len(set(rows)), (
-        f"README lists rows twice: {_duplicates(rows)}"
+        f"{TOOL_INDEX.name} lists rows twice: {_duplicates(rows)}"
     )
     assert len(rows) == _heading_count(), (
         f"heading says {_heading_count()}, tables have {len(rows)} rows"

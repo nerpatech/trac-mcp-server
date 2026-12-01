@@ -122,6 +122,23 @@ trac-convert --version
 
 When `--from auto` is used (the default when omitted), the format is detected via `converters.common.detect_format`: TracWiki markers (`{{{`, `[[`, `= Heading =`) win, otherwise Markdown is assumed. On ambiguous input, prefer the explicit `--from` flag. Detection runs before Trac is contacted, so input that resolves to Markdown never needs a connection.
 
+### Examples
+
+The package also installs `trac-convert`, a standalone CLI for converting between TracWiki and Markdown. Markdown -> TracWiki runs offline. TracWiki -> Markdown needs a Trac connection: Trac renders the text and `trac-convert` translates its HTML, so with no Trac configured it exits `4` and says what to set. Useful for one-off conversions, editor pipelines, and clipboard workflows.
+
+```bash
+# Convert Markdown to TracWiki (stdin → stdout)
+trac-convert --from md --to tracwiki < README.md > README.tw
+
+# Convert a TracWiki file to Markdown (Trac renders it; needs a Trac connection)
+trac-convert --from tracwiki --to md notes.tw -o notes.md
+
+# Clipboard in, clipboard out
+trac-convert --from-clipboard --to tracwiki --to-clipboard
+```
+
+Supports stdin/stdout pipes, file I/O, and system clipboard on Linux, macOS, and Windows (via `pyperclip`).
+
 ### Trac Wiki I/O
 
 `--from-wiki` and `--to-wiki` read and write Trac wiki pages directly via the same `TracClient` and config precedence as `trac-mcp-server` (CLI `--trac-*` > env `TRAC_*` > `.trac_mcp/config.yml`).
@@ -144,6 +161,26 @@ trac-convert --from tracwiki --from-file my-page.tw --to-wiki MyPage
 ```
 
 On failure, `trac-convert` exits with code `4` and writes a classified error message (page-not-found, permission-denied, timeout, SSL, connection, generic) to stderr; a failed render of TracWiki -> Markdown is reported the same way, with the action `wiki render`. See [Configuration](configuration.md) for the full auth and config precedence rules.
+
+More examples:
+
+```bash
+# Verify Trac connectivity (prints resolved config, pings server)
+trac-convert --check-trac
+
+# Fetch a Trac wiki page, convert to Markdown, save locally
+trac-convert --from-wiki DesignDoc --to md -o design.md
+
+# Edit design.md in your favourite editor, then push it back
+trac-convert --from-file design.md --to-wiki DesignDoc --wiki-comment "Refined via CLI"
+
+# One-liner Trac → clipboard for quick reference lookup
+trac-convert --from-wiki ReleaseNotes --to md --to-clipboard
+```
+
+Auth setup: use an existing `.trac_mcp/config.yml` (the same file `trac-mcp-server` uses) or supply ad-hoc flags — `--trac-url`, `--trac-username`, `--trac-password-file ~/.trac_pass` (prefer `--trac-password-file` to keep secrets out of shell history).
+
+Trac errors (auth, network, page-not-found, permission-denied, or TracWiki -> Markdown with no Trac to render it) exit with code `4` and write a human-readable message to stderr; with `--to-wiki`, exit `4` means nothing was stored. If `--to-wiki` stored the page but reading back its new version failed, it exits `5` -- do not retry the write.
 
 ### Exporting attachments (`--assets`)
 
@@ -221,6 +258,23 @@ When the server reports `possible_overwrite` (the page was updated but reads bac
 The server's write-time link gate and notes apply to all three writes, as for the equivalent MCP tools.
 
 `FILE` may be `-` for stdin or stdout. From stdin `wiki-push` has no filename to detect a format from, so the text is stored as TracWiki unless you pass `--format markdown`. Global options go before the subcommand: `trac-mcp --instance /bcs wiki-push ...`.
+
+### Examples
+
+```bash
+trac-mcp wiki-push Docs/Design design.md          # Markdown is converted on the way in
+trac-mcp wiki-pull Docs/Design design.md
+trac-mcp wiki-pull Docs/Design design.md --assets static/images --assets-url /images   # also saves the page's attachments, relinked
+trac-mcp attach-put --ticket 42 trace.bin
+trac-mcp attach-get --page Docs/Design diagram.png diagram.png
+trac-mcp ticket-comment 42 note.wiki              # TracWiki body sent verbatim; prints the new comment number
+trac-mcp ticket-comment-edit 42 3 note.wiki       # replace comment 3 from a file, verified byte for byte; --expect-file OLD guards a web edit
+trac-mcp ticket-describe 42 body.wiki             # replace the description, locked against concurrent edits
+trac-mcp ticket-create --summary "Title" --description-file body.wiki
+trac-mcp ticket-pull 42 body.wiki [--comment N]   # description (or one comment) back, byte for byte
+```
+
+It connects with the nearest `.mcp.json` entry (or `--url`); see [Connecting](#connecting). Exit 1 means the server refused and nothing was stored; exit 4 means the write WAS stored but reading it back failed (a `ticket-comment`'s number, a `ticket-comment-edit`'s stored text, or a `wiki-push`'s new page version), so do not retry it; see [Exit Codes](#exit-codes-1). The server's file tools and their `file_access` setting are in [File Access](http-transport.md#file-access-file_access).
 
 ### Connecting
 
