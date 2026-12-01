@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-This page documents every tool the server registers, one section each. The README's [Available Tools](../../README.md#available-tools-54) section lists them by area. `tests/test_readme_tool_count.py` checks that each registered tool has a `## <name>` section here and that no section names a tool that is not registered.
+This page documents every tool the server registers, one section each. The [Tool Index](tool-index.md) lists them by area. `tests/test_tool_index.py` checks that the index lists each registered tool and that each registered tool has a `## <name>` section here, and that no section names a tool that is not registered.
 
 ## Instance Routing
 
