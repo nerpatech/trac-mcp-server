@@ -136,8 +136,8 @@ Environment variables override config file values. They are always checked, even
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `TRAC_URL` | Yes | -- | Trac instance URL (must start with `http://` or `https://`) |
-| `TRAC_USERNAME` | Yes | -- | Trac username for XML-RPC authentication |
-| `TRAC_PASSWORD` | Yes | -- | Trac password for XML-RPC authentication |
+| `TRAC_USERNAME` | Yes, unless `TRAC_MCP_OIDC_RPC_URL` is set | -- | Trac username for XML-RPC authentication |
+| `TRAC_PASSWORD` | Yes, unless `TRAC_MCP_OIDC_RPC_URL` is set | -- | Trac password for XML-RPC authentication |
 | `TRAC_INSECURE` | No | `false` | Skip SSL certificate verification (development only) |
 | `TRAC_DEBUG` | No | `false` | Enable debug logging (YAML `trac.debug`): the level is DEBUG, and beats `LOG_LEVEL` when it is the environment variable that is true. See [Logging](#logging) |
 | `LOG_LEVEL` | No | `WARNING` (stdio) / `INFO` (http) | Log level: `DEBUG`, `INFO`, `WARNING` (`WARN`), `ERROR` or `CRITICAL` (`FATAL`), any case; a blank value counts as unset. Overrides YAML `logging.level` and `trac.debug`. An unknown name stops startup naming the variable. See [Logging](#logging) |
@@ -166,8 +166,8 @@ These govern the MCP server process itself -- transport, bind address, and auth 
 | `TRAC_MCP_DISABLED_TOOLS` | -- | Comma-separated tool names to leave out (YAML `disabled_tools`); see [Tool Architecture](tool-architecture.md#disabling-individual-tools). Replaces the YAML list; an empty value counts as unset. |
 | `TRAC_MCP_ALLOWED_HOSTS` | -- | Comma-separated `Host` headers accepted besides loopback and the bind address (`host[:port]` or `host:*`). Replaces the YAML `allowed_hosts` list; empty counts as unset. |
 | `TRAC_MCP_ALLOWED_ORIGINS` | -- | Comma-separated `Origin` headers accepted, with scheme (`http://trac-mcp:8080`). Replaces the YAML `allowed_origins` list; empty counts as unset. |
-| `TRAC_MCP_FILE_ACCESS` | `off` for `http`, `local` for `stdio` | Whether file tools may read and write paths on the server (`--file-access`, YAML `file_access`): `local` or `off`. An empty value counts as unset (YAML, else the transport default); any other value is refused at startup. |
-| `TRAC_MCP_MAX_INLINE_BYTES` | `5242880` (5 MiB) | Largest inline file-tool result in bytes (YAML `max_inline_bytes`); must be positive, zero or negative is refused at startup, an empty value counts as unset. |
+| `TRAC_MCP_FILE_ACCESS` | `off` for `http`, `local` for `stdio` | Whether file tools may read and write paths on the server (`--file-access`, YAML `file_access`): `local` or `off`. An empty value counts as unset (YAML, else the transport default); any other value is refused at startup. See [HTTP Transport](http-transport.md#file-access-file_access) |
+| `TRAC_MCP_MAX_INLINE_BYTES` | `5242880` (5 MiB) | Largest inline file-tool result in bytes (YAML `max_inline_bytes`); must be positive, zero or negative is refused at startup, an empty value counts as unset. See [MCP Tools](mcp-tools.md) |
 | `TRAC_MCP_OIDC_RPC_URL` | -- | OIDC-protected XML-RPC URL for per-user auth (shared/multi-tenant `http` deployments) -- see [HTTP Transport: OIDC Per-User Auth](http-transport.md#oidc-per-user-auth) |
 | `TRAC_MCP_OIDC_ALLOW_INSECURE_HTTP` | `false` | Accept a plain `http` `TRAC_MCP_OIDC_RPC_URL` on a non-loopback host, which sends users' access tokens unencrypted. Refused at startup otherwise |
 | `TRAC_IDENTITIES` | -- | Path to a file mapping per-caller bearer tokens to their own Trac username/password (`http` transport only); see [HTTP Transport: Multiple Identities](http-transport.md#multiple-identities-trac_identities) |
