@@ -92,8 +92,8 @@ trac-convert --version
 | `--heading-anchors {on,off}` | `on` | md→tracwiki only: emit explicit `#slug` anchors on TracWiki headings (silently ignored in tw→md direction) |
 | `--flavor {commonmark,chatgpt,gemini}` | `commonmark` | Markdown -> TracWiki only: the Markdown flavour of the source, see [Flavour profiles](format-conversion.md#flavour-profiles). `commonmark` changes nothing; `chatgpt` converts ChatGPT's `\( \)` / `\[ \]` math, favicon citation residue and `utm_*` URL parameters; `gemini` rebuilds a copied Gemini page's code blocks, `•` bullets and `[N] (url)` citations. A flavour implies a Markdown source, so `--from auto` reads the input as Markdown. In any other direction (`--from tracwiki`, `--to md`, `--from-wiki`) a non-default value is a usage error (exit `2`). Ticket bodies are never converted (they are stored as TracWiki), so a paste meant for a ticket goes through `trac-convert --from md --to tracwiki --flavor chatgpt` first and the output is what you post. |
 | `--link-map FROM=TO` | -- | TracWiki -> Markdown only (`--from-wiki` and file / stdin / clipboard input): rewrite link targets that start with `FROM` to start with `TO`, longest `FROM` first, split at the first `=`. Repeatable. **Replaces** the configured map (`export.link_rewrites`, `TRAC_MCP_LINK_REWRITES`; see [Configuration](configuration.md#link-rewrites-export)) rather than adding to it. Image sources are never rewritten, an in-page anchor is written `#frag` and never mapped, and the link text is kept. In any other direction it prints one `warning: --link-map has no effect ...` line (suppressed by `-q`). A value with no `=`, an empty `FROM`, or a repeated `FROM` is a usage error (exit `2`). |
-| `--assets DIR` | -- | `--from-wiki PAGE --to md` only: download the Trac attachments the page references into `DIR` (created if needed) and point their links at the local files; see [Exporting attachments](#exporting-attachments-assets). Any other use (`--to tracwiki`, `--to-wiki`, no `--from-wiki`, with `--check-trac`) is a usage error (exit `2`), as is a `DIR` that is a file. |
-| `--assets-url PREFIX` | -- | With `--assets`: link each saved file as `PREFIX/<path>` (the URL it is served from; `<path>` is the file's path under `DIR`, see [Exporting attachments](#exporting-attachments-assets)) instead of by its relative path from the output file. A usage error (exit `2`) without `--assets`. |
+| `--assets DIR` | -- | `--from-wiki PAGE --to md` only: download the Trac attachments the page references into `DIR` (created if needed) and point their links at the local files; see [Exporting attachments](#exporting-attachments---assets). Any other use (`--to tracwiki`, `--to-wiki`, no `--from-wiki`, with `--check-trac`) is a usage error (exit `2`), as is a `DIR` that is a file. |
+| `--assets-url PREFIX` | -- | With `--assets`: link each saved file as `PREFIX/<path>` (the URL it is served from; `<path>` is the file's path under `DIR`, see [Exporting attachments](#exporting-attachments---assets)) instead of by its relative path from the output file. A usage error (exit `2`) without `--assets`. |
 | `-v, --verbose` | -- | Emit `info:` diagnostics to stderr (mutually exclusive with `-q`) |
 | `-q, --quiet` | -- | Suppress `warning:` lines to stderr (mutually exclusive with `-v`; does NOT suppress `error:` lines) |
 | `--from-wiki PAGE` | -- | Fetch input from a Trac wiki page (source format is TracWiki); to Markdown it translates the page's own rendered HTML, so relative links resolve as Trac resolves them. The page version is read first and the source and the HTML are both read at it, so a save in between cannot pair one version's source with another's HTML; if the version cannot be read, both reads are the latest and a `warning:` line says they were not pinned. Mutually exclusive with `FILE` positional and `--from-clipboard`. |
@@ -122,6 +122,21 @@ trac-convert --version
 
 When `--from auto` is used (the default when omitted), the format is detected via `converters.common.detect_format`: TracWiki markers (`{{{`, `[[`, `= Heading =`) win, otherwise Markdown is assumed. On ambiguous input, prefer the explicit `--from` flag. Detection runs before Trac is contacted, so input that resolves to Markdown never needs a connection.
 
+### Examples
+
+```bash
+# Convert Markdown to TracWiki (stdin → stdout)
+trac-convert --from md --to tracwiki < README.md > README.tw
+
+# Convert a TracWiki file to Markdown (Trac renders it; needs a Trac connection)
+trac-convert --from tracwiki --to md notes.tw -o notes.md
+
+# Clipboard in, clipboard out
+trac-convert --from-clipboard --to tracwiki --to-clipboard
+```
+
+Supports stdin/stdout pipes, file I/O, and system clipboard on Linux, macOS, and Windows (via `pyperclip`).
+
 ### Trac Wiki I/O
 
 `--from-wiki` and `--to-wiki` read and write Trac wiki pages directly via the same `TracClient` and config precedence as `trac-mcp-server` (CLI `--trac-*` > env `TRAC_*` > `.trac_mcp/config.yml`).
@@ -133,6 +148,9 @@ trac-convert --check-trac
 # Fetch a Trac wiki page, convert to Markdown, save locally
 trac-convert --from-wiki MyPage --to md -o my-page.md
 
+# One-liner Trac → clipboard for quick reference lookup
+trac-convert --from-wiki ReleaseNotes --to md --to-clipboard
+
 # Push a Markdown file back to Trac
 trac-convert --from-file notes.md --to-wiki MyPage --wiki-comment "Edited via CLI"
 
@@ -142,6 +160,8 @@ trac-convert --from-wiki MyPage --to tracwiki -o my-page.tw
 # (edit my-page.tw)
 trac-convert --from tracwiki --from-file my-page.tw --to-wiki MyPage
 ```
+
+Auth setup: use an existing `.trac_mcp/config.yml` (the same file `trac-mcp-server` uses) or supply ad-hoc flags — `--trac-url`, `--trac-username`, `--trac-password-file ~/.trac_pass` (prefer `--trac-password-file` to keep secrets out of shell history).
 
 On failure, `trac-convert` exits with code `4` and writes a classified error message (page-not-found, permission-denied, timeout, SSL, connection, generic) to stderr; a failed render of TracWiki -> Markdown is reported the same way, with the action `wiki render`. See [Configuration](configuration.md) for the full auth and config precedence rules.
 
@@ -216,11 +236,28 @@ When the server reports `possible_overwrite` (the page was updated but reads bac
 
 `wiki-pull --link-map FROM=TO` (repeatable, split at the first `=`) is sent as the `link_rewrites` argument of `wiki_file_pull` and **replaces** the map for that pull. Without it, `wiki-pull` reads `export.link_rewrites` -- that key only, nothing else of the config, and not the `TRAC_MCP_LINK_REWRITES` variable -- from the config file it finds on **this machine** (`.trac_mcp/config.yml` / `.yaml` in the working directory, or the global ones; see [Configuration](configuration.md#configuration-file)) and sends that. If no config file has the key, it sends nothing and the **daemon's** configured map applies. The rewrite map is a publishing choice, so it is kept with the person exporting rather than in the daemon's config. A local config file that cannot be read, or whose `export` section is invalid, is a usage error (exit `2`, one `trac-mcp: wiki-pull: ...` line naming the problem) and nothing is pulled; `--link-map` bypasses the file, and `--format tracwiki` never reads it (and `--link-map` with it prints a `no effect` warning and sends nothing); `--format html` reads it as Markdown does. `--format html` writes Trac's own render as a complete minimal HTML document (no conversion, no CSS) with the `href` of each link rewritten: an in-page anchor (a `[[PageOutline]]` entry, `[#Heading x]`) becomes `#Heading` even with no map, and the map applies to the other links; everything else, image sources included, is Trac's render byte for byte. A daemon that predates this (#219) ignores the map for `html`, and `wiki-pull` then prints `the server did not confirm the link map was applied`. Links only: image sources are never rewritten, and an in-page anchor is written `#frag` and never mapped. See [Link rewrites](configuration.md#link-rewrites-export).
 
-`wiki-pull --assets DIR [--assets-url PREFIX]` downloads the attachments the pulled page references into `DIR` and rewrites their links, for `--format markdown` and `--format html` (with `--format tracwiki` it is a usage error, exit `2`); the rules, the layout and the report are those of [`trac-convert --assets`](#exporting-attachments-assets). The attachments are fetched with the server's `wiki_attachment_get` and `ticket_attachment_get` tools, as `attach-get` does, on the same `--instance`, all over one MCP session; the page's own instance (the result's `instance`, else the front matter's `trac_instance`) says which URLs are this instance's. `--link-map` and `export.link_rewrites` run on the server before this, so a rule that covers the attachment links wins for them; images are never mapped and are still localised. Nothing is written if any fetch or write fails (exit `1`, as for an error from the server).
+`wiki-pull --assets DIR [--assets-url PREFIX]` downloads the attachments the pulled page references into `DIR` and rewrites their links, for `--format markdown` and `--format html` (with `--format tracwiki` it is a usage error, exit `2`); the rules, the layout and the report are those of [`trac-convert --assets`](#exporting-attachments---assets). The attachments are fetched with the server's `wiki_attachment_get` and `ticket_attachment_get` tools, as `attach-get` does, on the same `--instance`, all over one MCP session; the page's own instance (the result's `instance`, else the front matter's `trac_instance`) says which URLs are this instance's. `--link-map` and `export.link_rewrites` run on the server before this, so a rule that covers the attachment links wins for them; images are never mapped and are still localised. Nothing is written if any fetch or write fails (exit `1`, as for an error from the server).
 
 The server's write-time link gate and notes apply to all three writes, as for the equivalent MCP tools.
 
 `FILE` may be `-` for stdin or stdout. From stdin `wiki-push` has no filename to detect a format from, so the text is stored as TracWiki unless you pass `--format markdown`. Global options go before the subcommand: `trac-mcp --instance /bcs wiki-push ...`.
+
+### Examples
+
+```bash
+trac-mcp wiki-push Docs/Design design.md          # Markdown is converted on the way in
+trac-mcp wiki-pull Docs/Design design.md
+trac-mcp wiki-pull Docs/Design design.md --assets static/images --assets-url /images   # also saves the page's attachments, relinked
+trac-mcp attach-put --ticket 42 trace.bin
+trac-mcp attach-get --page Docs/Design diagram.png diagram.png
+trac-mcp ticket-comment 42 note.wiki              # TracWiki body sent verbatim; prints the new comment number
+trac-mcp ticket-comment-edit 42 3 note.wiki       # replace comment 3 from a file, verified byte for byte; --expect-file OLD guards a web edit
+trac-mcp ticket-describe 42 body.wiki             # replace the description, locked against concurrent edits
+trac-mcp ticket-create --summary "Title" --description-file body.wiki
+trac-mcp ticket-pull 42 body.wiki [--comment N]   # description (or one comment) back, byte for byte
+```
+
+It connects with the nearest `.mcp.json` entry (or `--url`); see [Connecting](#connecting). What each exit code means for a write, and which are safe to retry, is in the [Exit Codes](#exit-codes-1) table. The server's file tools and their `file_access` setting are in [File Access](http-transport.md#file-access-file_access).
 
 ### Connecting
 
@@ -260,7 +297,7 @@ Create it once with `mkdir -p ~/.config/trac-mcp && chmod 700 ~/.config/trac-mcp
 | 1 | The server answered with an error (the message is printed to stderr) |
 | 2 | Usage error, or a local file problem |
 | 3 | No endpoint, a missing token variable, an `.mcp.json` or trust file that fails the file check, a `headersHelper` that is not trusted, or a transport/HTTP failure (e.g. 401) when no write had been sent in the run (every read command), or when the write's own request was refused with HTTP 401, 403 or 404 (not processed, so nothing was stored) |
-| 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, or a `wiki-push` whose new page version could not be read. Do not retry the write |
+| 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, a `ticket-comment-edit` whose stored text could not be read back, or a `wiki-push` whose new page version could not be read. Do not retry the write |
 | 5 | A write was sent and the run then failed with something other than one of the exits above: no answer came back (a dropped connection, a timeout, an HTTP 5xx from a proxy) or the answer could not be reported (a closed pipe). The server may have stored it. Check the ticket or page before retrying. Once a write has been sent, every such failure in the run is exit 5, whatever call it was in |
 
 Exit 1 means the server answered with an error, so nothing was stored. Exit 3 means no write was sent in the run, or the write's request was refused outright (401, 403, 404), so a retry cannot write twice. Exit 4 and exit 5 both mean a write may be stored (4: it was, and only the read-back failed; 5: no answer came back), so neither is safe to retry blindly.
