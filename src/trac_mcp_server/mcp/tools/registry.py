@@ -149,11 +149,7 @@ class ToolRegistry:
             name, arguments or {}, spec.tool.inputSchema
         )
         if problem is not None:
-            return build_error_response(
-                "validation_error",
-                problem,
-                "Pass page_name (or its alias page), not both, and retry.",
-            )
+            return build_error_response("validation_error", *problem)
         args = _normalize_arg_aliases(name, arguments or {})
         try:
             return await spec.handler(client, args)
@@ -245,8 +241,9 @@ def _normalize_arg_aliases(name: str, args: dict) -> dict:
 
 def _page_key_problem(
     name: str, args: dict, schema: dict[str, Any] | None
-) -> str | None:
-    """Why a ``wiki_*`` call's page keys are unusable, or None.
+) -> tuple[str, str] | None:
+    """Why a ``wiki_*`` call's page keys are unusable, as (message,
+    corrective action), or None.
 
     The page alias (#97) means a tool that needs a page takes it as
     ``page_name`` or ``page``, and exactly one of the two must name it. The
@@ -271,14 +268,16 @@ def _page_key_problem(
             return (
                 "page_name and page are the same parameter (page is an "
                 f"alias), but they differ: page_name={args['page_name']!r}, "
-                f"page={args['page']!r}. Provide exactly one of them."
+                f"page={args['page']!r}. Provide exactly one of them.",
+                "Pass page_name (or its alias page), not both, and retry.",
             )
         return None
     properties = (schema or {}).get("properties") or {}
     if not (has_name or has_page) and "page" in properties:
         return (
             f"{name} needs a wiki page: provide exactly one of 'page_name' "
-            "or 'page' (page is an alias for page_name). Neither was given."
+            "or 'page' (page is an alias for page_name). Neither was given.",
+            "Pass page_name (or its alias page) and retry.",
         )
     return None
 

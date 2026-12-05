@@ -669,6 +669,13 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
         self.assertTrue(text.startswith("Error (validation_error): "))
         self.assertIn("page_name", text)
         self.assertIn("'page'", text)
+        self.assertEqual(
+            text,
+            "Error (validation_error): wiki_get needs a wiki page: "
+            "provide exactly one of 'page_name' or 'page' (page is an "
+            "alias for page_name). Neither was given.\n\n"
+            "Action: Pass page_name (or its alias page) and retry.",
+        )
         self.assertEqual(self.calls, [])
 
     def test_differing_keys_are_refused(self):
@@ -678,6 +685,15 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
         self.assertTrue(text.startswith("Error (validation_error): "))
         self.assertIn("page_name='Index'", text)
         self.assertIn("page='Other'", text)
+        self.assertEqual(
+            text,
+            "Error (validation_error): page_name and page are the same "
+            "parameter (page is an alias), but they differ: "
+            "page_name='Index', page='Other'. Provide exactly one of "
+            "them.\n\n"
+            "Action: Pass page_name (or its alias page), not both, and "
+            "retry.",
+        )
         self.assertEqual(self.calls, [])
 
     def test_equal_keys_are_dispatched(self):

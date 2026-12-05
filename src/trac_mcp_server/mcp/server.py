@@ -543,6 +543,27 @@ def _report_version(is_consistent: bool, message: str) -> None:
         logger.info(message)
 
 
+def advertised_specs(
+    server_config: ServerConfig, declared_names: list[str]
+) -> list[ToolSpec]:
+    """Every tool spec main() serves, with the schema transforms applied:
+    the page alias, the ``instance`` parameter (unless OIDC per-user auth
+    is on) and the strict schema, in that order.
+
+    main() builds its registry from this; tests that hold the advertised
+    schemas call it too, so a transform added here reaches them (#313).
+    """
+    specs = with_page_alias([PING_SPEC] + ALL_SPECS)
+    # With OIDC per-user auth every call goes to the one configured endpoint
+    # and _resolve_client rejects any other instance; advertising the
+    # argument only invites calls that are bound to fail.
+    if not (
+        server_config.transport == "http" and server_config.oidc_rpc_url
+    ):
+        specs = with_instance_param(specs, declared_names)
+    return with_strict_schema(specs)
+
+
 def build_registry(
     all_specs: list[ToolSpec],
     allowed_permissions: frozenset[str] | None,
@@ -707,15 +728,7 @@ async def main(config_overrides: dict | None = None):
     except ValueError as e:
         sys.stderr.write(f"ERROR: Instances configuration error: {e}\n")
         raise StartupError(f"Instances configuration error: {e}") from e
-    specs = with_page_alias([PING_SPEC] + ALL_SPECS)
-    # With OIDC per-user auth every call goes to the one configured endpoint
-    # and _resolve_client rejects any other instance; advertising the
-    # argument only invites calls that are bound to fail.
-    if not (
-        server_config.transport == "http" and server_config.oidc_rpc_url
-    ):
-        specs = with_instance_param(specs, declared_names)
-    all_specs = with_strict_schema(specs)
+    all_specs = advertised_specs(server_config, declared_names)
     registry = build_registry(
         all_specs, allowed_permissions, server_config, permissions_file
     )
