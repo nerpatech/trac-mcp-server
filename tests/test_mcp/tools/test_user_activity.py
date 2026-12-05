@@ -4,11 +4,16 @@ import asyncio
 import base64
 import json
 import sys
+import threading
 import xmlrpc.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import requests
 
+from trac_mcp_server.mcp.tools import user_activity
 from trac_mcp_server.mcp.tools.user_activity import (
     USER_ACTIVITY_SPECS,
     signed_in_user,
@@ -53,6 +58,8 @@ class FakeClient:
             username=username,
         )
         self.queries = []
+        self.wiki_batches = []
+        self.missing_tickets = set()
         self.logs = {
             # Changed by alice on the day, then by bob a week later: a
             # changetime query for the day misses it.
@@ -125,13 +132,25 @@ class FakeClient:
         self.queries.append(query)
         if query.startswith("changetime="):
             return [7, 9]
-        if query.startswith("reporter=alice"):
-            return [11, 12]
+        if query.lower().startswith("reporter=~alice"):
+            # "contains": also a ticket of another reporter.
+            return [11, 12, 13]
         return []
 
     def _batched_multicall(
         self, items, batch_size, calls_for, decode, fetch_singly
     ):
+        if items and isinstance(items[0], tuple):
+            self.wiki_batches.append(list(items))
+            out = {}
+            for item in items:
+                try:
+                    out[item] = decode(
+                        item, [self.get_wiki_page_info(*item)]
+                    )
+                except (KeyError, xmlrpc.client.Fault):
+                    pass
+            return out
         return {
             i: decode(i, [self.logs[i]])
             for i in items
@@ -150,10 +169,21 @@ class FakeClient:
             9: dt("20260101T00:00:00"),
             11: dt("20261105T14:00:00"),
             12: dt("20261106T14:00:00"),
+            13: dt("20261105T15:00:00"),
         }
+        reporter = {11: "alice", 12: "alice", 13: "malice"}
         return {
-            i: [i, created[i], created[i], {"summary": f"Ticket {i}"}]
+            i: [
+                i,
+                created[i],
+                created[i],
+                {
+                    "summary": f"Ticket {i}",
+                    "reporter": reporter.get(i, "carol"),
+                },
+            ]
             for i in ids
+            if i not in self.missing_tickets
         }
 
     def get_recent_wiki_changes(self, since):
@@ -237,8 +267,16 @@ def test_activities_of_one_day(stamps):
     # The query reaches back one day and has no upper bound.
     assert (
         client.queries[0]
-        == "changetime=2026-11-03..&max=0&order=changetime&desc=1"
+        == "changetime=2026-11-03..&max=0&order=changetime"
     )
+    # Created tickets: "contains", two days past the end; the reporter of
+    # each ticket is compared afterwards (13 is "malice").
+    assert (
+        client.queries[1]
+        == "reporter=~alice&time=2026-11-03..2026-11-07&max=0"
+    )
+    # The wiki walk reads one version per page and round, batched.
+    assert client.wiki_batches == [[("Guide", 2)], [("Guide", 1)]]
     assert out["ticket_source"] == "changetime"
 
 
@@ -301,14 +339,15 @@ def test_long_period_takes_several_timeline_windows(monkeypatch):
     session = FakeSession()
     call(
         timeline_client(session),
-        date_from="2026-07-01",
+        date_from="2026-08-06",
         date_to="2026-11-05",
         time_zone="Europe/Berlin",
         include_wiki=False,
     )
     froms = [params["from"] for _, params in session.calls]
     assert froms[0] == "2026-11-06"
-    assert froms[-1] <= "2026-07-30"
+    # The last window reaches the day before the period (2026-08-04 UTC).
+    assert froms[-1] <= "2026-09-02" and len(froms) == 4
     assert all(int(p["daysback"]) < 90 for _, p in session.calls)
 
 
@@ -376,3 +415,205 @@ def test_unknown_user_and_bad_dates():
     ):
         result = asyncio.run(HANDLER(client, args))
         assert result.isError, args
+
+
+def test_timeline_unused_with_basic_auth(monkeypatch):
+    """/timeline answers as anonymous behind the usual basic-auth layout."""
+    monkeypatch.setenv("TRAC_MCP_ACTIVITY_TIMELINE", "true")
+    session = FakeSession()
+    client = FakeClient(username="alice")
+    client.config.rpc_timeout = 30
+    client.rpc_url = "http://trac.example/trac/login/rpc"
+    client._get_session = lambda: session
+    out = call(client, date_from="2026-11-05", include_wiki=False)
+    assert out["ticket_source"] == "changetime" and session.calls == []
+
+
+class _TimelineHandler(BaseHTTPRequestHandler):
+    """A Trac stand-in: RSS for a bearer token, a login page otherwise."""
+
+    requests_seen: list = []
+
+    def do_GET(self):
+        parts = urlsplit(self.path)
+        type(self).requests_seen.append(
+            (
+                parts.path,
+                parse_qs(parts.query),
+                self.headers.get("Authorization"),
+            )
+        )
+        if (self.headers.get("Authorization") or "").startswith(
+            "Bearer "
+        ):
+            body, kind = RSS.encode(), "application/rss+xml"
+        else:
+            body, kind = b"<html>login</html>", "text/html"
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def trac_http():
+    _TimelineHandler.requests_seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TimelineHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("token", [True, False], ids=["bearer", "none"])
+def test_timeline_against_a_local_http_server(
+    monkeypatch, trac_http, token
+):
+    monkeypatch.setenv("TRAC_MCP_ACTIVITY_TIMELINE", "true")
+    session = requests.Session()
+    bearer = jwt({"preferred_username": "alice"})
+    if token:
+        session.headers["Authorization"] = f"Bearer {bearer}"
+    client = timeline_client(session)
+    client.rpc_url = trac_http + "/trac-api/login/xmlrpc"
+    out = call(
+        client,
+        date_from="2026-11-05",
+        time_zone="Europe/Berlin",
+        include_wiki=False,
+    )
+    ((path, query, _),) = _TimelineHandler.requests_seen
+    assert path == "/trac-api/timeline"
+    assert query["authors"] == ["alice"] and query["format"] == ["rss"]
+    # Without the token the server answers a login page: the tool scans.
+    assert out["ticket_source"] == (
+        "timeline" if token else "changetime"
+    )
+    assert out["by_kind"]["ticket_change"] == 3
+    session.close()
+
+
+def test_period_and_dates_out_of_range():
+    client = FakeClient()
+    for args in (
+        {"date_from": "2026-01-01", "date_to": "2026-04-03"},
+        {"date_from": "0001-01-01"},
+        {"date_from": "9999-12-31"},
+    ):
+        result = asyncio.run(
+            HANDLER(client, {**args, "username": "alice"})
+        )
+        assert result.isError, args
+        assert "validation_error" in result.content[0].text, args
+    # 92 days pass, 93 do not.
+    ok = call(
+        client,
+        date_from="2026-08-06",
+        date_to="2026-11-05",
+        username="alice",
+    )
+    too_long = asyncio.run(
+        HANDLER(
+            client,
+            {
+                "date_from": "2026-08-05",
+                "date_to": "2026-11-05",
+                "username": "alice",
+            },
+        )
+    )
+    assert too_long.isError
+    assert ok["username"] == "alice"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "alice|bob",
+        "!alice",
+        "~alice",
+        "^alice",
+        "alice$",
+        "a&b=c",
+        "a\\b",
+    ],
+)
+def test_username_with_query_syntax_is_refused(name):
+    client = FakeClient()
+    result = asyncio.run(
+        HANDLER(client, {"date_from": "2026-11-05", "username": name})
+    )
+    assert result.isError and client.queries == []
+
+
+def test_created_tickets_ignore_the_case_of_the_name():
+    out = call(
+        FakeClient(),
+        date_from="2026-11-05",
+        username="Alice",
+        time_zone="Europe/Berlin",
+        include_wiki=False,
+    )
+    assert out["by_kind"]["ticket_created"] == 1
+    assert out["by_kind"]["ticket_change"] == 3
+
+
+def test_created_ticket_that_did_not_load_is_incomplete():
+    client = FakeClient()
+    client.missing_tickets = {11}
+    out = call(
+        client,
+        date_from="2026-11-05",
+        username="alice",
+        time_zone="Europe/Berlin",
+        include_wiki=False,
+    )
+    assert "ticket_created" not in out["by_kind"]
+    assert out["complete"] is False
+
+
+@pytest.mark.parametrize("broken", ["fault", "time"])
+def test_wiki_version_that_did_not_load_is_incomplete(broken):
+    client = FakeClient()
+    pages = client.get_wiki_page_info
+
+    def info(name, version):
+        if version == 1:
+            if broken == "fault":
+                raise xmlrpc.client.Fault(1, "no")
+            return {
+                "name": name,
+                "author": "x",
+                "lastModified": "garbage",
+            }
+        return pages(name, version)
+
+    client.get_wiki_page_info = info
+    out = call(
+        client,
+        date_from="2026-11-05",
+        username="alice",
+        time_zone="Europe/Berlin",
+    )
+    assert out["by_kind"]["wiki_edit"] == 1
+    assert out["complete"] is False
+
+
+def test_counts_cover_every_activity_when_the_list_is_cut(monkeypatch):
+    monkeypatch.setattr(user_activity, "MAX_ACTIVITIES", 2)
+    out = call(
+        FakeClient(),
+        date_from="2026-11-05",
+        username="alice",
+        time_zone="Europe/Berlin",
+        include_wiki=False,
+    )
+    assert len(out["activities"]) == 2 and out["complete"] is False
+    assert out["total"] == 4
+    # Tickets 7, 9 and 11, though the list kept only 9 and 7.
+    assert out["tickets"] == 3

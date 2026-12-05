@@ -314,3 +314,64 @@ def test_unknown_tool_without_authorization_header_is_unknown_tool(
     text = result.content[0].text
     assert "unknown_tool" in text, text
     assert "Authorization" not in text, text
+
+
+def test_user_activity_takes_the_account_from_the_callers_token(
+    monkeypatch,
+):
+    """Without username the account is the token's claim, and every request
+    -- the timeline included -- carries the caller's token."""
+    import base64
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    payload = (
+        base64.urlsafe_b64encode(
+            json.dumps({"preferred_username": "alice"}).encode()
+        )
+        .decode()
+        .rstrip("=")
+    )
+    bearer = f"e30.{payload}.sig"
+    monkeypatch.setenv("TRAC_MCP_ACTIVITY_TIMELINE", "true")
+    transport = _Transport(_EMPTY_ARRAY)
+    token = request_ctx.set(
+        SimpleNamespace(
+            request=Request(
+                {
+                    "type": "http",
+                    "headers": [
+                        (b"authorization", f"Bearer {bearer}".encode())
+                    ],
+                }
+            )
+        )
+    )
+    try:
+        with patch(
+            "requests.adapters.HTTPAdapter.send",
+            lambda adapter, request, **kwargs: transport.send(
+                adapter, request, **kwargs
+            ),
+        ):
+            result = asyncio.run(
+                handle_call_tool(
+                    "user_activity",
+                    {"date_from": "2026-01-01", "include_wiki": False},
+                )
+            )
+    finally:
+        request_ctx.reset(token)
+
+    assert result.structuredContent["username"] == "alice"
+    assert {authorization for _, authorization in transport.sent} == {
+        f"Bearer {bearer}"
+    }
+    timeline = [
+        parse_qs(urlsplit(url).query)
+        for url, _ in transport.sent
+        if urlsplit(url).path == "/trac-api/timeline"
+    ]
+    assert timeline and timeline[0]["authors"] == ["alice"]
+    # The XML-RPC reply is no RSS: the tool falls back to the scan.
+    assert result.structuredContent["ticket_source"] == "changetime"

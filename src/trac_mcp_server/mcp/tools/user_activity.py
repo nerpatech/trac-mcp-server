@@ -30,14 +30,21 @@ from ...core.client import TracClient
 from .errors import build_error_response
 from .registry import ToolSpec
 
-# Tickets whose change logs one call reads (the newest changes first); more
-# makes the result incomplete rather than the call endless.
+# Longest period one call covers, in days: it bounds the timeline requests,
+# the wiki versions and the created-tickets query of a call on a shared
+# daemon. A longer period is refused, not cut.
+MAX_PERIOD_DAYS = 92
+# Tickets whose change logs one call reads (the oldest changetimes first,
+# closest to the period); more makes the result incomplete rather than the
+# call endless.
 MAX_TICKETS = 3000
 # Change logs per system.multicall.
 CHANGELOG_BATCH = 25
-# Wiki pages, and versions per page, one call reads.
+# Wiki pages, and versions per page, one call reads; the versions of all
+# pages go one step back per round, batched through system.multicall.
 MAX_WIKI_PAGES = 300
 MAX_WIKI_VERSIONS = 50
+WIKI_BATCH = 25
 # Activities in the answer, and characters of a comment.
 MAX_ACTIVITIES = 1000
 COMMENT_CHARS = 200
@@ -59,6 +66,9 @@ TIMELINE_WINDOW_DAYS = 30
 _TICKET_LINK = re.compile(r"<link>[^<]*/ticket/(\d+)[^<]*</link>")
 
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Characters with a meaning in a TracQuery value ("|" or, "&" and, "="
+# assignment, "\\" escape) or, leading, an operator ("!", "~", "^", "$").
+_QUERY_CHARS = re.compile(r"[|&=\\!~^$]")
 
 
 USER_ACTIVITY_TOOLS = [
@@ -76,8 +86,9 @@ USER_ACTIVITY_TOOLS = [
             "(shortened) and URL. ticket_source says where the changed "
             "tickets came from: timeline (Trac's timeline filtered by the "
             "account, every ticket it touched) or changetime (a scan of the "
-            "tickets changed since the first day, at most 3000, newest first; "
-            "complete is false when it was cut). Not in the result: Trac "
+            "tickets changed since the first day, at most 3000, oldest "
+            "changes first; complete is false when it was cut). The period "
+            "is at most 92 days. Not in the result: Trac "
             "keeps no history of milestone changes, and its XML-RPC gives "
             "wiki attachments without time or author."
         ),
@@ -96,7 +107,7 @@ USER_ACTIVITY_TOOLS = [
                 },
                 "date_to": {
                     "type": "string",
-                    "description": "Last day, inclusive; empty means the day of date_from.",
+                    "description": "Last day, inclusive; empty means the day of date_from. The period spans at most 92 days.",
                 },
                 "username": {
                     "type": "string",
@@ -206,19 +217,22 @@ def _changelogs(client: TracClient, ids: list[int]) -> dict[int, list]:
     )
 
 
-def _timeline_base(client: TracClient) -> str:
-    """The Trac base URL that carries the client's credentials.
+def _timeline_base(client: TracClient) -> str | None:
+    """The Trac base URL whose timeline answers as the client's account.
 
-    Under OIDC the RPC endpoint (``.../login/xmlrpc``) lies below the Trac
-    instance the token is meant for; otherwise it is ``trac_url``.
+    Only under OIDC: the proxy checks the bearer token on every path below
+    the RPC endpoint's instance (``.../login/xmlrpc``). With basic auth the
+    usual Apache layout authenticates only ``/login``; ``/timeline`` would
+    answer as anonymous, with the tickets anonymous may see, and look
+    complete. None then, and the caller scans.
     """
-    if getattr(client.config, "bearer_token", None):
-        url = client.rpc_url.rstrip("/")
-        for tail in ("/login/xmlrpc", "/login/rpc", "/xmlrpc", "/rpc"):
-            if url.endswith(tail):
-                return url[: -len(tail)]
-        return url
-    return client.config.trac_url.rstrip("/")
+    if not getattr(client.config, "bearer_token", None):
+        return None
+    url = client.rpc_url.rstrip("/")
+    for tail in ("/login/xmlrpc", "/login/rpc", "/xmlrpc", "/rpc"):
+        if url.endswith(tail):
+            return url[: -len(tail)]
+    return url
 
 
 def _timeline_tickets(
@@ -232,7 +246,10 @@ def _timeline_tickets(
     TIMELINE_WINDOW_DAYS days. None when a request fails or does not
     return RSS -- then the caller scans instead.
     """
-    url = _timeline_base(client) + "/timeline"
+    base = _timeline_base(client)
+    if base is None:
+        return None
+    url = base + "/timeline"
     session = client._get_session()
     # One day of slack on both sides: Trac reads the days in the zone of
     # the account's session.
@@ -292,13 +309,14 @@ def _collect(
         ids = sorted(timeline, reverse=True)
     else:
         # Every ticket whose last change is on or after the first day,
-        # newest first. One day of slack: Trac reads the date in the
-        # account's zone.
+        # oldest first: a cut then drops the tickets changed latest, the
+        # furthest from a past period. One day of slack: Trac reads the
+        # date in the account's zone.
         source = "changetime"
         ids = [
             int(i)
             for i in client.search_tickets(
-                f"changetime={since.isoformat()}..&max=0&order=changetime&desc=1"
+                f"changetime={since.isoformat()}..&max=0&order=changetime"
             )
             or []
         ]
@@ -342,11 +360,15 @@ def _collect(
             elif field not in entry["fields"]:
                 entry["fields"].append(field)
 
-    # Tickets the account created in the period.
+    # Tickets the account created in the period. "=~" (contains) matches
+    # without regard to case like the change-log match; the reporter of each
+    # ticket is then compared exactly. Two days of slack on the end: Trac
+    # reads the exclusive bound in the zone of the RPC session.
     created: dict[int, datetime] = {}
+    until = (end.astimezone(timezone.utc) + timedelta(days=2)).date()
     query = (
-        f"reporter={user}&time={since.isoformat()}.."
-        f"{(end.astimezone(timezone.utc) + timedelta(days=1)).date().isoformat()}&max=0"
+        f"reporter=~{user}&time={since.isoformat()}.."
+        f"{until.isoformat()}&max=0"
     )
     created_ids = [int(i) for i in client.search_tickets(query) or []]
     tickets = client.get_tickets(
@@ -354,8 +376,15 @@ def _collect(
     )
     for tid in created_ids:
         got = tickets.get(tid)
-        when = _to_utc(got[1]) if got and len(got) > 1 else None
-        if when is not None and start <= when <= end:
+        if not got or len(got) < 4 or not isinstance(got[3], dict):
+            complete = False
+            continue
+        if str(got[3].get("reporter", "")).casefold() != wanted:
+            continue
+        when = _to_utc(got[1])
+        if when is None:
+            complete = False
+        elif start <= when <= end:
             created[tid] = when
 
     activities: list[dict[str, Any]] = []
@@ -398,7 +427,14 @@ def _wiki_edits(
     end: datetime,
     base: str,
 ) -> tuple[list[dict[str, Any]], bool]:
-    """Wiki versions the account saved in the period."""
+    """Wiki versions the account saved in the period.
+
+    Each round looks at the current version of every open page and reads
+    the version before it for all pages that still reach into the period,
+    in ``system.multicall`` batches. A page is done at its first version
+    before the period; a version that does not load or has no readable time
+    ends the page and makes the result incomplete.
+    """
     complete = True
     changes = (
         client.get_recent_wiki_changes(int(start.timestamp())) or []
@@ -407,16 +443,21 @@ def _wiki_edits(
         changes = changes[:MAX_WIKI_PAGES]
         complete = False
     out: list[dict[str, Any]] = []
+    current: dict[str, tuple[int, dict[str, Any]]] = {}
     for change in changes:
         name = str(change.get("name") or "")
         version = int(change.get("version") or 0) if name else 0
-        info: dict[str, Any] | None = change
-        for _ in range(MAX_WIKI_VERSIONS):
-            if not info or version < 1:
-                break
+        if version >= 1:
+            current[name] = (version, change)
+    for _ in range(MAX_WIKI_VERSIONS):
+        wanted_next: list[tuple[str, int]] = []
+        for name, (version, info) in current.items():
             when = _to_utc(info.get("lastModified"))
-            if when is None or when < start:
-                break
+            if when is None:
+                complete = False
+                continue
+            if when < start:
+                continue
             if (
                 when <= end
                 and str(info.get("author", "")).casefold() == wanted
@@ -431,16 +472,33 @@ def _wiki_edits(
                         "url": f"{base}/wiki/{name}?version={version}",
                     }
                 )
-            version -= 1
-            if version < 1:
-                break
-            try:
-                info = client.get_wiki_page_info(name, version)
-            except xmlrpc.client.Fault:
-                break
-        else:
+            if version > 1:
+                wanted_next.append((name, version - 1))
+        if not wanted_next:
+            return out, complete
+        got = client._batched_multicall(
+            wanted_next,
+            WIKI_BATCH,
+            lambda item: [
+                {
+                    "methodName": "wiki.getPageInfoVersion",
+                    "params": list(item),
+                }
+            ],
+            lambda item, values: values[0],
+            lambda items: client._fetch_each(
+                items, lambda item: client.get_wiki_page_info(*item)
+            ),
+        )
+        current = {
+            name: (version, info)
+            for (name, version), info in got.items()
+            if isinstance(info, dict)
+        }
+        if len(current) < len(wanted_next):
             complete = False
-    return out, complete
+    # Pages that still reach into the period after MAX_WIKI_VERSIONS.
+    return out, complete and not current
 
 
 async def _handle_user_activity(
@@ -473,9 +531,35 @@ async def _handle_user_activity(
             "date_to lies before date_from",
             "Swap the two dates.",
         )
+    if end - start >= timedelta(days=MAX_PERIOD_DAYS):
+        return build_error_response(
+            "validation_error",
+            f"the period is longer than {MAX_PERIOD_DAYS} days",
+            "Split it into several calls of at most "
+            f"{MAX_PERIOD_DAYS} days.",
+        )
+    try:
+        # The bounds go back and ahead a few days; a date at the edge of
+        # the calendar has no such day.
+        (start - timedelta(days=2)).astimezone(timezone.utc)
+        (end + timedelta(days=2)).astimezone(timezone.utc)
+        start.timestamp()
+    except (OverflowError, ValueError, OSError):
+        return build_error_response(
+            "validation_error",
+            "date_from or date_to lies outside the supported range",
+            "Pass a day such as 2026-11-05.",
+        )
     user = str(args.get("username") or "").strip() or signed_in_user(
         client
     )
+    if user and _QUERY_CHARS.search(user):
+        return build_error_response(
+            "validation_error",
+            f"username {user!r} contains a character Trac queries treat "
+            "as syntax (| & = \\ ! ~ ^ $)",
+            "Pass the plain Trac user name.",
+        )
     if not user:
         return build_error_response(
             "validation_error",
@@ -500,8 +584,10 @@ async def _handle_user_activity(
         for a in activities
         if a["kind"] == "ticket_change" and a.get("comment")
     )
+    tickets = len({a["ticket"] for a in activities if "ticket" in a})
     complete = found["complete"]
     if len(activities) > MAX_ACTIVITIES:
+        # The counts above cover every activity; the list is cut.
         activities = activities[:MAX_ACTIVITIES]
         complete = False
     for item in activities:
@@ -519,9 +605,7 @@ async def _handle_user_activity(
         "total": sum(totals.values()),
         "by_kind": totals,
         "comments": comments,
-        "tickets": len(
-            {a["ticket"] for a in activities if "ticket" in a}
-        ),
+        "tickets": tickets,
         "complete": complete,
         "activities": activities,
     }

@@ -3345,19 +3345,19 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `date_from` | string | **Yes** | - | First day as YYYY-MM-DD (or an ISO date-time), inclusive, in `time_zone`. |
-| `date_to` | string | No | - | Last day, inclusive; empty means the day of `date_from`. |
-| `username` | string | No | - | Trac user name; empty means the signed-in account. |
+| `date_to` | string | No | - | Last day, inclusive; empty means the day of `date_from`. The period spans at most 92 days; a longer one is refused with a `validation_error`. |
+| `username` | string | No | - | Trac user name; empty means the signed-in account. A name holding a TracQuery character (`\| & = \ ! ~ ^ $`) is refused. |
 | `time_zone` | string | No | `UTC` | IANA time zone of the days and of the times in the answer. |
 | `include_wiki` | boolean | No | `true` | Also list wiki page edits. |
 
 How it works:
 
-- Tickets the account changed: with `TRAC_MCP_ACTIVITY_TIMELINE=true` from Trac's RSS timeline (`/timeline?format=rss&authors=<user>&ticket=on&ticket_details=on&max=0`, in windows of 30 days from the day after the period back to the day before it), below the base of the RPC endpoint under OIDC. The timeline lists ticket updates only when the Trac instance sets `[timeline] ticket_show_details = enabled`; set the variable only then. If a timeline request fails or returns no RSS, and without the variable, the tool falls back to a scan: a ticket query filters only on a ticket's last change, so it queries every ticket whose `changetime` is on or after the day before `date_from` (newest first, at most 3000). `ticket_source` says which of the two ran (`timeline`, `changetime`).
+- Tickets the account changed: with `TRAC_MCP_ACTIVITY_TIMELINE=true` from Trac's RSS timeline (`/timeline?format=rss&authors=<user>&ticket=on&ticket_details=on&max=0`, in windows of 30 days from the day after the period back to the day before it), below the base of the RPC endpoint. Only under OIDC: with basic auth the usual Apache layout authenticates `/login` only, so `/timeline` would answer as anonymous with fewer tickets and look complete; the tool then always scans. The timeline lists ticket updates only when the Trac instance sets `[timeline] ticket_show_details = enabled`, and covers every day only with `[timeline] max_daysback` of at least 29; set the variable only then. If a timeline request fails or returns no RSS, and without the variable, the tool falls back to a scan: a ticket query filters only on a ticket's last change, so it queries every ticket whose `changetime` is on or after the day before `date_from` (oldest change first, so a cut drops the tickets changed latest; at most 3000). `ticket_source` says which of the two ran (`timeline`, `changetime`).
 - The tool reads the change logs of these tickets and keeps the entries in the period whose author is the account. Entries of one ticket at one moment form one activity with the changed `fields`, the `comment` (at most 200 characters) and the file names of added `attachments` (Trac lists a ticket attachment in the change log).
-- Tickets created: `reporter=<user>` with `time` around the period, checked against each ticket's creation time.
-- Wiki edits: `wiki.getRecentChanges` since `date_from`, then each page's versions back to the first day (at most 300 pages, 50 versions each).
+- Tickets created: `reporter=~<user>` with `time` from the day before the period to two days after it, then each ticket's reporter compared like the change-log author (case ignored) and its creation time checked.
+- Wiki edits: `wiki.getRecentChanges` since `date_from`, then each page's versions back to the first day, one version per page and round, batched through `system.multicall` (at most 300 pages, 50 versions each).
 - The signed-in account: with OIDC the claim `preferred_username` of the caller's access token (another claim via `TRAC_MCP_OIDC_USER_CLAIM`), read without checking the signature -- it only selects the entries to keep, Trac decides what the token may see; with basic auth the configured user name.
-- `complete` is false when a limit cut the scan or a change log did not load.
+- `complete` is false when a limit cut the scan, the wiki walk or the list of activities, or when a change log, a created ticket or a wiki version did not load or had no readable time. `total`, `by_kind`, `comments` and `tickets` count every activity found, also when the list is cut at 1000.
 - Not covered: Trac keeps no history of milestone changes, and `wiki.listAttachments` gives wiki attachments without time or author.
 
 **Success Response:** `username`, `period`, `tickets_scanned`, `ticket_source`, `total`, `by_kind` (`ticket_created`, `ticket_change`, `wiki_edit`), `comments`, `tickets`, `complete`, and `activities` oldest first: `time`, `kind`, `ticket`, `summary`, `fields`, `attachments`, `comment`, `url` (wiki: `page`, `version`, `comment`, `url`).
