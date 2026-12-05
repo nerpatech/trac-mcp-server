@@ -3540,6 +3540,15 @@ class TestHandleTicketSearch:
             # "max" inside a value or a longer name is not the param.
             ({"query": "keywords~=maxim"}, "keywords~=maxim&max=0"),
             ({"query": "summary=max=1"}, "summary=max=1&max=0"),
+            # An escaped & does not start a clause (Trac's splitter).
+            (
+                {"query": "summary~=a\\&max=1"},
+                "summary~=a\\&max=1&max=0",
+            ),
+            (
+                {"query": "summary~=a\\&page=2"},
+                "summary~=a\\&page=2&max=0",
+            ),
             ({"query": "maxx=1"}, "maxx=1&max=0"),
         ]
         for args, expected in cases:
@@ -3572,7 +3581,9 @@ class TestHandleTicketSearch:
         client.get_ticket.assert_not_called()
         text = result.content[0].text
         assert "Found 340 tickets (showing 10):" in text
-        assert "Use max_results to see more." in text
+        # total > 100: raising max_results cannot list them all.
+        assert "Use max_results to see more." not in text
+        assert "narrow the query" in text
 
     def test_search_hint_when_max_results_is_already_100(self):
         """With max_results at its 100 ceiling, "use max_results" is
@@ -3590,15 +3601,30 @@ class TestHandleTicketSearch:
         assert "Use max_results to see more." not in text
         assert "max_results stops at 100" in text
         assert "narrow the query" in text
-        assert "id=101..200" in text
+        assert "order=id and an id range such as id=101..300" in text
 
     def test_search_hint_over_100_with_smaller_max_results(self):
-        """total > 100 but max_results < 100 can still be raised, so the
-        plain hint stays."""
+        """total > 100 is decided on the total, not on max_results: raising
+        max_results to 100 still cannot list 150, so the narrow-the-query
+        text is used whatever max_results is."""
         client = _spec_client()
 
         result = self._search(
             client, {"max_results": 20}, list(range(1, 151))
+        )
+
+        text = result.content[0].text
+        assert "Use max_results to see more." not in text
+        assert "max_results stops at 100" in text
+        assert "narrow the query" in text
+
+    def test_search_hint_up_to_100_says_use_max_results(self):
+        """total <= 100 and more than is listed: raising max_results
+        shows the rest."""
+        client = _spec_client()
+
+        result = self._search(
+            client, {"max_results": 20}, list(range(1, 101))
         )
 
         text = result.content[0].text
@@ -3640,6 +3666,31 @@ class TestHandleTicketSearch:
         assert "#15" not in text.split("Warning")[0]
         assert "failed to load 1 ticket(s)" in text
         assert "#15" in text
+        # The header counts what is listed, as structuredContent does.
+        assert "Found 3 tickets (showing 2):" in text
+        assert "counted in the total but not listed" in text
+
+    def test_search_malformed_ticket_value_fails_only_that_id(self):
+        """A ticket.get value that is not [id, created, modified, attrs]
+        puts that id in failed_ids; the others are still listed."""
+        client = _spec_client()
+        tickets = {
+            10: self._ticket(10),
+            11: [11, "20260101T00:00:00"],  # too short
+            12: self._ticket(12),
+            13: None,
+            14: [14, "c", "m", "not a dict"],
+        }
+
+        result = self._search(client, {}, [10, 11, 12, 13, 14], tickets)
+
+        assert result.structuredContent["failed_ids"] == [11, 13, 14]
+        assert [
+            t["id"] for t in result.structuredContent["tickets"]
+        ] == [10, 12]
+        assert result.structuredContent["showing"] == 2
+        assert result.structuredContent["total"] == 5
+        assert "failed to load 3 ticket(s)" in result.content[0].text
 
     def test_search_results_follow_the_order_of_the_ids(self):
         """get_tickets returns a dict; the listing keeps the order Trac

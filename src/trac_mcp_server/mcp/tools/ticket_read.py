@@ -27,7 +27,7 @@ DEFAULT_MAX_COMMENTS = 50
 TICKET_READ_TOOLS = [
     types.Tool(
         name="ticket_search",
-        description="Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs. The total is the full number of matches; max_results (max 100) limits how many are listed.",
+        description="Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs. The total is the full number of matches unless the query sets its own max or page (then Trac's paging applies); max_results (max 100) limits how many are listed.",
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
             destructiveHint=False,
@@ -43,7 +43,7 @@ TICKET_READ_TOOLS = [
                 },
                 "max_results": {
                     "type": "integer",
-                    "description": "Maximum results to list (default: 10, max: 100); the reported total is still the full match count",
+                    "description": "Maximum results to list (default: 10, max: 100); the reported total is still the full match count, unless the query sets its own max or page (then Trac's paging applies)",
                     "default": 10,
                     "minimum": 1,
                     "maximum": 100,
@@ -155,6 +155,10 @@ def _ticket_url(client: TracClient, ticket_id: int) -> str:
     return f"{client.config.trac_url.rstrip('/')}/ticket/{ticket_id}"
 
 
+# Trac's own clause splitter: ``&`` not preceded by a backslash.
+_CLAUSE_SPLITTER = re.compile(r"(?<!\\)&")
+
+
 def _unpaged(query: str) -> str:
     """Return ``query`` with paging switched off, unless the caller paged.
 
@@ -168,8 +172,14 @@ def _unpaged(query: str) -> str:
     A query that already has a ``max`` or ``page`` parameter is returned
     unchanged: the caller asked for that page. Only a parameter NAME (the
     text before its first ``=``) counts, so ``keywords~=maxim`` is not one.
+    The query is split on ``&`` the way Trac splits it
+    (``Query._clause_splitter`` in ``trac/ticket/query.py``): a backslash
+    escapes the ``&``, so ``summary~=a\\&max=1`` is one clause with no
+    ``max`` parameter and still gets ``&max=0``.
     """
-    names = {part.split("=", 1)[0] for part in query.split("&")}
+    names = {
+        part.split("=", 1)[0] for part in _CLAUSE_SPLITTER.split(query)
+    }
     if names & {"max", "page"}:
         return query
     return f"{query}&max=0" if query else "max=0"
@@ -219,15 +229,22 @@ async def _handle_search(
         if tid not in loaded:
             failed_ids.append(tid)
             continue
-        attrs = loaded[tid][3]  # [id, created, modified, attributes]
-        item = {
-            "id": tid,
-            "summary": attrs.get("summary") or "",
-            "status": attrs.get("status") or "",
-            "owner": attrs.get("owner") or "",
-            "milestone": attrs.get("milestone") or "",
-            "url": _ticket_url(client, tid),
-        }
+        try:
+            attrs = loaded[tid][
+                3
+            ]  # [id, created, modified, attributes]
+            item = {
+                "id": tid,
+                "summary": attrs.get("summary") or "",
+                "status": attrs.get("status") or "",
+                "owner": attrs.get("owner") or "",
+                "milestone": attrs.get("milestone") or "",
+                "url": _ticket_url(client, tid),
+            }
+        except (IndexError, TypeError, KeyError, AttributeError):
+            # A malformed ticket.get value fails that one ticket only.
+            failed_ids.append(tid)
+            continue
         results.append(
             f"- #{item['id']}: {item['summary']} (status: {item['status']}, owner: {item['owner']}, milestone: {item['milestone']}) - {item['url']}"
         )
@@ -235,27 +252,27 @@ async def _handle_search(
 
     # Format response
     header = f"Found {total} tickets"
-    if total > max_results:
-        header += f" (showing {max_results})"
+    if total > len(tickets_json):
+        header += f" (showing {len(tickets_json)})"
     header += ":"
 
     response_text = header + "\n" + "\n".join(results)
     if total > max_results:
-        if max_results < 100:
+        if total <= 100:
             response_text += "\n\nUse max_results to see more."
         else:
             response_text += (
                 "\n\nmax_results stops at 100; narrow the query (by "
-                "milestone, component, owner or an id range like "
-                "id=101..200) to see the rest."
+                "milestone, component, owner, or with order=id and an id "
+                "range such as id=101..300) to see the rest."
             )
     if failed_ids:
         failed_list = ", ".join(f"#{tid}" for tid in failed_ids)
         response_text += (
             f"\n\nWarning: failed to load {len(failed_ids)} "
             f"ticket(s) that matched the search: {failed_list}. "
-            "The counts above do not include them; retry the search "
-            "to try loading them again."
+            "They are counted in the total but not listed; retry the "
+            "search to try loading them again."
         )
 
     return types.CallToolResult(
