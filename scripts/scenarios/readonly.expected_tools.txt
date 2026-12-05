@@ -16,6 +16,7 @@ ticket_fields
 ticket_get
 ticket_render_check
 ticket_search
+user_activity
 wiki_attachment_get
 wiki_attachment_list
 wiki_conventions
