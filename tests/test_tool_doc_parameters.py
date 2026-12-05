@@ -37,9 +37,9 @@ per registered tool, so a failure names the tool. Per tool:
   separately;
 - the Required cell (third), with ``*`` and whitespace stripped and case
   ignored, is ``Yes`` when the scope's own ``required`` list has the name,
-  ``One of`` when some branch of the top-level ``anyOf`` requires it (for
-  example ``page_name`` / ``page``), otherwise ``No``. Any other cell fails,
-  except the named ``HANDLER_ENFORCED`` entries below.
+  ``One of`` when some branch of the top-level ``anyOf`` requires it,
+  otherwise ``No``. Any other cell fails, except the named
+  ``HANDLER_ENFORCED`` entries below.
 
 Types, defaults and descriptions are not compared: that would mostly freeze
 wording, while a missing or extra parameter, or a wrong required flag, is
@@ -229,7 +229,11 @@ def _normalise(cell: str) -> str:
 # - the `one of` entries (ticket_attachment_put, wiki_attachment_put:
 #   content_base64 / file_path; wiki_file_detect_format, wiki_file_push:
 #   content / file_path): the handler wants one of the two, but the schema
-#   has no ``anyOf`` for it.
+#   has no ``anyOf`` for it;
+# - the `page_name` / `page` entries (PAGE_ALIAS_TOOLS): the alias, #97. The
+#   server wants exactly one of the two (registry.py's call_tool), and the
+#   schema has no top-level ``anyOf`` for it because the Anthropic API
+#   refuses a tool that carries one (#313).
 # Adding an entry needs a reason like these; an entry the schema comes to
 # state itself (``required`` / ``anyOf``) is removed, so the strict rule
 # owns it (``test_handler_enforced_entries_are_not_stale``).
@@ -246,6 +250,28 @@ HANDLER_ENFORCED: dict[tuple[str, str], str] = {
     ("wiki_file_detect_format", "content"): "oneof",
     ("wiki_file_detect_format", "file_path"): "oneof",
 }
+PAGE_ALIAS_TOOLS = (
+    "wiki_get",
+    "wiki_get_history",
+    "wiki_diff",
+    "wiki_create",
+    "wiki_update",
+    "wiki_delete",
+    "wiki_file_push",
+    "wiki_file_pull",
+    "wiki_attachment_put",
+    "wiki_attachment_get",
+    "wiki_attachment_list",
+    "wiki_attachment_delete",
+    "wiki_render_check",
+)
+HANDLER_ENFORCED.update(
+    {
+        (tool, key): "oneof"
+        for tool in PAGE_ALIAS_TOOLS
+        for key in ("page_name", "page")
+    }
+)
 
 
 def _expected_required(
@@ -677,7 +703,7 @@ def test_a_seeded_drift_is_reported():
     assert "not documented: ['page', 'version']" in joined
     assert "documented but not in schema: ['bogus']" in joined
     assert "`page_name` Required is '**Yes**'" in joined
-    assert "schema says 'One of'" in joined
+    assert "the allowlist expects 'oneof'" in joined
 
 
 def test_a_table_less_block_means_no_parameters():
