@@ -135,6 +135,26 @@ class TicketCommentValidationTestCase(unittest.TestCase):
         self.assertTrue(result.isError)
         self.assertIn("cnum", text_of(result))
 
+    def test_delete_omitted_base_ts_never_reaches_get_ticket(self):
+        """Ticket #291: a delete is irreversible, so a call missing
+        base_ts must refuse before touching the ticket or the RPC."""
+        client = MagicMock()
+        result = run(
+            _handle_delete(client, {"ticket_id": 1, "cnum": 1})
+        )
+        self.assertTrue(result.isError)
+        self.assertIn("validation_error", text_of(result))
+        self.assertIn("base_ts", text_of(result))
+        client.get_ticket.assert_not_called()
+        client.delete_ticket_comment.assert_not_called()
+
+    def test_delete_schema_requires_base_ts(self):
+        schema = TICKET_COMMENT_TOOLS[1].inputSchema
+        self.assertIn("base_ts", schema["properties"])
+        self.assertIn("base_ts", schema["required"])
+        self.assertIn("291", TICKET_COMMENT_TOOLS[1].description)
+        self.assertIn("base_ts", TICKET_COMMENT_TOOLS[1].description)
+
     def test_cnum_zero_is_not_treated_as_missing(self):
         """`if not cnum` would reject 0 as absent.
 
@@ -203,6 +223,32 @@ class TicketCommentBaseTsTestCase(unittest.TestCase):
         self.assertIn("999", text_of(result))
         client.edit_ticket_comment.assert_not_called()
 
+    def test_ticket_read_without_ts_refuses_even_for_base_ts_none(self):
+        """A ticket read that carries no `_ts` must not match the
+        literal "None" ticket_get prints for it (#291 review)."""
+        client = MagicMock()
+        client.get_ticket = MagicMock(
+            return_value=[7, "created", "modified", {}]
+        )
+        client.edit_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_edit(
+                client,
+                {
+                    "ticket_id": 7,
+                    "cnum": 3,
+                    "comment": "fixed",
+                    "base_ts": "None",
+                },
+            )
+        )
+        self.assertTrue(result.isError)
+        body = text_of(result)
+        self.assertIn("version_conflict", body)
+        self.assertIn("no change token", body)
+        self.assertIn("comment 3 was NOT edited", body)
+        client.edit_ticket_comment.assert_not_called()
+
     def test_previous_text_snippet_is_included(self):
         """Ticket #104 item 3: visible even when the call succeeds."""
         client = _client_at_ts("100")
@@ -248,6 +294,103 @@ class TicketCommentBaseTsTestCase(unittest.TestCase):
         )
 
 
+class TicketCommentDeleteBaseTsTestCase(unittest.TestCase):
+    """Ticket #291's precondition on ticket_comment_delete."""
+
+    def test_matching_base_ts_deletes(self):
+        client = _client_at_ts("100")
+        client.delete_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_delete(
+                client,
+                {"ticket_id": 7, "cnum": 3, "base_ts": "100"},
+            )
+        )
+        self.assertFalse(result.isError, text_of(result))
+        client.get_ticket.assert_called_once_with(7)
+        client.delete_ticket_comment.assert_called_once_with(
+            7, 3, False
+        )
+
+    def test_mismatched_base_ts_refuses_without_deleting(self):
+        client = _client_at_ts("999")
+        client.delete_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_delete(
+                client,
+                {"ticket_id": 7, "cnum": 3, "base_ts": "100"},
+            )
+        )
+        self.assertTrue(result.isError)
+        body = text_of(result)
+        self.assertIn("version_conflict", body)
+        self.assertIn("999", body)
+        self.assertIn("comment 3 was NOT deleted", body)
+        client.delete_ticket_comment.assert_not_called()
+
+    def test_ticket_read_without_ts_refuses_even_for_base_ts_none(self):
+        """A ticket read that carries no `_ts` must not match the
+        literal "None" ticket_get prints for it (#291 review): a
+        wrong-instance delete would otherwise pass."""
+        client = MagicMock()
+        client.get_ticket = MagicMock(
+            return_value=[7, "created", "modified", {}]
+        )
+        client.delete_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_delete(
+                client,
+                {"ticket_id": 7, "cnum": 3, "base_ts": "None"},
+            )
+        )
+        self.assertTrue(result.isError)
+        body = text_of(result)
+        self.assertIn("version_conflict", body)
+        self.assertIn("no change token", body)
+        self.assertIn("comment 3 was NOT deleted", body)
+        client.delete_ticket_comment.assert_not_called()
+
+    def test_force_with_matching_base_ts_still_passes_force(self):
+        client = _client_at_ts("100")
+        client.delete_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_delete(
+                client,
+                {
+                    "ticket_id": 7,
+                    "cnum": 3,
+                    "force": True,
+                    "base_ts": "100",
+                },
+            )
+        )
+        self.assertFalse(result.isError, text_of(result))
+        client.delete_ticket_comment.assert_called_once_with(7, 3, True)
+
+    def test_edit_refusal_text_is_unchanged(self):
+        """The shared check keeps the edit's wording byte-identical."""
+        client = _client_at_ts("999")
+        result = run(
+            _handle_edit(
+                client,
+                {
+                    "ticket_id": 7,
+                    "cnum": 3,
+                    "comment": "x",
+                    "base_ts": "100",
+                },
+            )
+        )
+        self.assertIn(
+            "Ticket #7's current base_ts is 999, not the 100 this "
+            "call supplied -- comment 3 was NOT edited. Either the "
+            "ticket changed since you read it, or this instance/"
+            "ticket_id pair resolved to a different ticket than the "
+            "one you intended.",
+            text_of(result),
+        )
+
+
 class TicketCommentHappyPathTestCase(unittest.TestCase):
     def test_edit_passes_args_through(self):
         client = _client_at_ts("100")
@@ -269,19 +412,29 @@ class TicketCommentHappyPathTestCase(unittest.TestCase):
         self.assertIn("ticket_comment_history", text_of(result))
 
     def test_delete_defaults_force_to_false(self):
-        client = MagicMock()
+        client = _client_at_ts("100")
         client.delete_ticket_comment = MagicMock(return_value=True)
-        run(_handle_delete(client, {"ticket_id": 7, "cnum": 3}))
+        run(
+            _handle_delete(
+                client, {"ticket_id": 7, "cnum": 3, "base_ts": "100"}
+            )
+        )
         client.delete_ticket_comment.assert_called_once_with(
             7, 3, False
         )
 
     def test_delete_reports_the_revert_when_forced(self):
-        client = MagicMock()
+        client = _client_at_ts("100")
         client.delete_ticket_comment = MagicMock(return_value=True)
         result = run(
             _handle_delete(
-                client, {"ticket_id": 7, "cnum": 3, "force": True}
+                client,
+                {
+                    "ticket_id": 7,
+                    "cnum": 3,
+                    "force": True,
+                    "base_ts": "100",
+                },
             )
         )
         client.delete_ticket_comment.assert_called_once_with(7, 3, True)
@@ -382,7 +535,7 @@ class TicketCommentFaultTranslationTestCase(unittest.TestCase):
             "delete_ticket_comment",
             "deleteComment",
             _handle_delete,
-            {"ticket_id": 1, "cnum": 1},
+            {"ticket_id": 1, "cnum": 1, "base_ts": "100"},
         ),
         (
             "reply_to_ticket_comment",
@@ -439,13 +592,17 @@ class TicketCommentFaultTranslationTestCase(unittest.TestCase):
         )
         client = self._client_raising("delete_ticket_comment", fault)
         result = run(
-            _handle_delete(client, {"ticket_id": 5, "cnum": 1})
+            _handle_delete(
+                client, {"ticket_id": 5, "cnum": 1, "base_ts": "100"}
+            )
         )
         self.assertTrue(result.isError)
         body = text_of(result)
         self.assertIn("status", body)
         self.assertIn("resolution", body)
         self.assertIn("force=true", body)
+        # Nothing changed, so the same token serves the retry (#291).
+        self.assertIn("base_ts", body)
 
     def test_an_unrelated_fault_is_not_swallowed(self):
         """Only the two known faults are translated; the rest must propagate.

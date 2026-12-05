@@ -838,17 +838,25 @@ def _ticket_update_description(client, description):
 
 def _ticket_comment_edit(client, comment):
     # Ticket #104: _handle_edit makes three run_sync calls in order when
-    # nothing refuses -- get_ticket (the base_ts precondition),
+    # nothing refuses -- get_ticket (the base_ts precondition, which since
+    # ticket #291 lives in preconditions.py with its own run_sync),
     # get_ticket_comment_history (the previous-text snippet), then
     # edit_ticket_comment. A refused call stops after the first.
-    with patch(
-        "trac_mcp_server.mcp.tools.ticket_comment.run_sync"
-    ) as run_sync:
-        run_sync.side_effect = [
-            [1, "created", "modified", {"_ts": "100"}],
-            [],
-            True,
+    with (
+        patch(
+            "trac_mcp_server.mcp.tools.preconditions.run_sync"
+        ) as precondition_run_sync,
+        patch(
+            "trac_mcp_server.mcp.tools.ticket_comment.run_sync"
+        ) as run_sync,
+    ):
+        precondition_run_sync.return_value = [
+            1,
+            "created",
+            "modified",
+            {"_ts": "100"},
         ]
+        run_sync.side_effect = [[], True]
         return asyncio.run(
             _handle_comment_edit(
                 client,
