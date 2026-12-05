@@ -21,6 +21,7 @@ from trac_mcp_server.mcp.tools.registry import (
     ToolSpec,
     load_permissions_file,
     with_page_alias,
+    with_strict_schema,
 )
 
 
@@ -306,8 +307,10 @@ class TestToolRegistry(unittest.TestCase):
             calls[0], {"page": "Index", "page_name": "Index"}
         )
 
-    def test_call_tool_alias_does_not_override_canonical(self):
-        """An explicit page_name always wins over the page alias."""
+    def test_call_tool_refuses_a_differing_page_alias(self):
+        """Trac #313: page_name and page that disagree are refused, not
+        resolved in page_name's favour -- the caller meant one page and
+        the server cannot tell which."""
         calls = []
 
         async def mock_handler(client, args):
@@ -319,7 +322,7 @@ class TestToolRegistry(unittest.TestCase):
         spec = _make_spec("wiki_get", frozenset(), mock_handler)
         registry = ToolRegistry([spec])
 
-        asyncio.run(
+        result = asyncio.run(
             registry.call_tool(
                 "wiki_get",
                 {"page": "Wrong", "page_name": "Right"},
@@ -327,7 +330,8 @@ class TestToolRegistry(unittest.TestCase):
             )
         )
 
-        self.assertEqual(calls[0]["page_name"], "Right")
+        self.assertTrue(result.isError)
+        self.assertEqual(calls, [])
 
     def test_call_tool_alias_not_applied_outside_wiki(self):
         """The page alias is scoped to wiki_* tools only."""
@@ -599,6 +603,154 @@ class TestLoadPermissionsFile(unittest.TestCase):
             )
         finally:
             Path(path).unlink()
+
+
+class TestPageKeyRequiredServerSide(unittest.TestCase):
+    """Trac #313: the advertised schema no longer says "one of page_name /
+    page" (no top-level ``anyOf``), so the server enforces it.
+
+    Each call is first validated with jsonschema against the tool's real
+    advertised schema -- the pass the MCP SDK makes before dispatch -- and
+    then dispatched through ``ToolRegistry.call_tool`` over the real aliased
+    ``wiki_get`` spec with a capturing handler.
+    """
+
+    def setUp(self):
+        self.calls = []
+
+        async def capture_handler(client, args):
+            self.calls.append(args)
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text="ok")]
+            )
+
+        aliased = next(
+            s
+            for s in with_strict_schema(with_page_alias(ALL_SPECS))
+            if s.tool.name == "wiki_get"
+        )
+        self.schema = aliased.tool.inputSchema
+        self.registry = ToolRegistry(
+            [
+                ToolSpec(
+                    tool=aliased.tool,
+                    permissions=aliased.permissions,
+                    handler=capture_handler,
+                )
+            ]
+        )
+
+    def _call(self, arguments):
+        import jsonschema
+
+        jsonschema.validate(instance=arguments, schema=self.schema)
+        return asyncio.run(
+            self.registry.call_tool("wiki_get", arguments, MagicMock())
+        )
+
+    def _error_text(self, result):
+        self.assertTrue(result.isError)
+        return result.content[0].text
+
+    def test_page_only_call_is_dispatched(self):
+        result = self._call({"page": "Index"})
+        self.assertFalse(result.isError)
+        self.assertEqual(
+            self.calls, [{"page": "Index", "page_name": "Index"}]
+        )
+
+    def test_page_name_only_call_is_dispatched(self):
+        result = self._call({"page_name": "Index"})
+        self.assertFalse(result.isError)
+        self.assertEqual(self.calls, [{"page_name": "Index"}])
+
+    def test_neither_key_is_refused_naming_both(self):
+        text = self._error_text(self._call({"version": 2}))
+        self.assertTrue(text.startswith("Error (validation_error): "))
+        self.assertIn("page_name", text)
+        self.assertIn("'page'", text)
+        self.assertEqual(
+            text,
+            "Error (validation_error): wiki_get needs a wiki page: "
+            "provide exactly one of 'page_name' or 'page' (page is an "
+            "alias for page_name). Neither was given.\n\n"
+            "Action: Pass page_name (or its alias page) and retry.",
+        )
+        self.assertEqual(self.calls, [])
+
+    def test_differing_keys_are_refused(self):
+        text = self._error_text(
+            self._call({"page_name": "Index", "page": "Other"})
+        )
+        self.assertTrue(text.startswith("Error (validation_error): "))
+        self.assertIn("page_name='Index'", text)
+        self.assertIn("page='Other'", text)
+        self.assertEqual(
+            text,
+            "Error (validation_error): page_name and page are the same "
+            "parameter (page is an alias), but they differ: "
+            "page_name='Index', page='Other'. Provide exactly one of "
+            "them.\n\n"
+            "Action: Pass page_name (or its alias page), not both, and "
+            "retry.",
+        )
+        self.assertEqual(self.calls, [])
+
+    def test_equal_keys_are_dispatched(self):
+        result = self._call({"page_name": "Index", "page": "Index"})
+        self.assertFalse(result.isError)
+        self.assertEqual(
+            self.calls, [{"page_name": "Index", "page": "Index"}]
+        )
+
+    def test_a_wiki_tool_without_a_page_is_not_held_to_it(self):
+        """wiki_search takes no page at all: a call without one is not
+        refused."""
+
+        async def ok_handler(client, args):
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text="ok")]
+            )
+
+        spec = next(
+            s
+            for s in with_strict_schema(with_page_alias(ALL_SPECS))
+            if s.tool.name == "wiki_search"
+        )
+        registry = ToolRegistry(
+            [
+                ToolSpec(
+                    tool=spec.tool,
+                    permissions=spec.permissions,
+                    handler=ok_handler,
+                )
+            ]
+        )
+        result = asyncio.run(
+            registry.call_tool(
+                "wiki_search", {"query": "x"}, MagicMock()
+            )
+        )
+        self.assertFalse(result.isError)
+
+    def test_every_aliased_tool_says_one_of_the_two_is_required(self):
+        """The schema cannot say it any more, so the description does:
+        every tool that took the alias opens with the constraint line."""
+        aliased = [
+            s
+            for s in with_page_alias(ALL_SPECS)
+            if "page" in (s.tool.inputSchema.get("properties") or {})
+        ]
+        self.assertEqual(len(aliased), 13)
+        for spec in aliased:
+            with self.subTest(tool=spec.tool.name):
+                self.assertTrue(
+                    (spec.tool.description or "").startswith(
+                        "Input constraint: Provide exactly one of "
+                        "page_name or page (page is an alias for "
+                        "page_name).\n\n"
+                    )
+                )
 
 
 class TestAllToolsCarryReadOnlyHint(unittest.TestCase):

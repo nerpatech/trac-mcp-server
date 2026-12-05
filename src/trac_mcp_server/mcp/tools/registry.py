@@ -145,6 +145,11 @@ class ToolRegistry:
         spec = self._specs.get(name)
         if spec is None:
             raise ValueError(f"Unknown tool: {name}")
+        problem = _page_key_problem(
+            name, arguments or {}, spec.tool.inputSchema
+        )
+        if problem is not None:
+            return build_error_response("validation_error", *problem)
         args = _normalize_arg_aliases(name, arguments or {})
         try:
             return await spec.handler(client, args)
@@ -232,6 +237,49 @@ def _normalize_arg_aliases(name: str, args: dict) -> dict:
         if alias in args and canonical not in args:
             args = {**args, canonical: args[alias]}
     return args
+
+
+def _page_key_problem(
+    name: str, args: dict, schema: dict[str, Any] | None
+) -> tuple[str, str] | None:
+    """Why a ``wiki_*`` call's page keys are unusable, as (message,
+    corrective action), or None.
+
+    The page alias (#97) means a tool that needs a page takes it as
+    ``page_name`` or ``page``, and exactly one of the two must name it. The
+    advertised schema cannot say so: a top-level ``anyOf`` makes the
+    Anthropic API refuse every request that carries the tool (Trac #313),
+    so ``with_page_alias`` leaves both keys optional and the rule is
+    enforced here, before ``_normalize_arg_aliases`` fills one from the
+    other:
+
+    - both given and different: refused for any ``wiki_*`` tool -- the
+      caller named two pages and the server cannot tell which was meant;
+    - neither given: refused for a tool whose schema carries the ``page``
+      alias, which ``with_page_alias`` adds only to tools that require
+      ``page_name``. A ``wiki_*`` tool that takes no page is not touched.
+    """
+    if not name.startswith("wiki_"):
+        return None
+    has_name = "page_name" in args
+    has_page = "page" in args
+    if has_name and has_page:
+        if args["page_name"] != args["page"]:
+            return (
+                "page_name and page are the same parameter (page is an "
+                f"alias), but they differ: page_name={args['page_name']!r}, "
+                f"page={args['page']!r}. Provide exactly one of them.",
+                "Pass page_name (or its alias page), not both, and retry.",
+            )
+        return None
+    properties = (schema or {}).get("properties") or {}
+    if not (has_name or has_page) and "page" in properties:
+        return (
+            f"{name} needs a wiki page: provide exactly one of 'page_name' "
+            "or 'page' (page is an alias for page_name). Neither was given.",
+            "Pass page_name (or its alias page) and retry.",
+        )
+    return None
 
 
 def _entity_name_from_args(name: str, args: dict) -> str | None:
@@ -331,6 +379,15 @@ def with_instance_param(
     return result
 
 
+# Opens the description of every tool `with_page_alias` rewrites. A client
+# used to derive an "Input constraint" line from the old top-level `anyOf`;
+# with that gone (Trac #313) the server states it itself.
+PAGE_KEY_CONSTRAINT = (
+    "Input constraint: Provide exactly one of page_name or page "
+    "(page is an alias for page_name).\n\n"
+)
+
+
 def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
     """Let a `wiki_*` tool's schema accept `page` as well as `page_name`.
 
@@ -340,8 +397,14 @@ def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
     `page`-only call before the alias can ever run -- `_ARG_ALIASES`'
     `wiki_` entry was correct but unreachable. For every `wiki_*` spec
     whose schema requires `page_name`, adds an optional `page` property
-    and replaces the plain `page_name` requirement with an `anyOf`
-    accepting either key, so an aliased call survives validation.
+    and drops `page_name` from `required`, so an aliased call survives
+    validation.
+
+    It adds no top-level `anyOf` for "one of the two" (Trac #313): the
+    Anthropic API refuses every request carrying a tool whose schema has
+    `anyOf`, `oneOf` or `allOf` at the top level. The rule is enforced by
+    `_page_key_problem` at dispatch instead, and stated in the tool's
+    description, which opens with `PAGE_KEY_CONSTRAINT`.
 
     Args:
         specs: Tool specs to augment.
@@ -376,13 +439,12 @@ def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
         new_schema["required"] = [
             r for r in required if r != "page_name"
         ]
-        new_schema["anyOf"] = [
-            *(schema.get("anyOf") or []),
-            {"required": ["page_name"]},
-            {"required": ["page"]},
-        ]
         new_tool = spec.tool.model_copy(
-            update={"inputSchema": new_schema}
+            update={
+                "inputSchema": new_schema,
+                "description": PAGE_KEY_CONSTRAINT
+                + (spec.tool.description or ""),
+            }
         )
         result.append(
             ToolSpec(
