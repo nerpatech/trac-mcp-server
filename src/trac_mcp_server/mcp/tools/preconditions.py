@@ -58,6 +58,19 @@ async def check_base_ts(
         if isinstance(current_attrs, dict)
         else None
     )
+    if current_ts is None or current_ts == "":
+        # ticket_get prints "Change token (base_ts): None" for a read
+        # with no _ts, so str() on both sides would call that a match.
+        return build_error_response(
+            "version_conflict",
+            f"Ticket #{ticket_id} returned no change token (_ts), so "
+            f"this call cannot be verified against base_ts -- "
+            f"{not_done}.",
+            f"Re-read with ticket_get(ticket_id={ticket_id}) on the "
+            f"instance you meant to target and retry only once it "
+            f"reports a real _ts. If it never does, the Trac server's "
+            f"RPC plugin is not supplying _ts.",
+        )
     if str(current_ts) == str(base_ts):
         return None
     return build_error_response(

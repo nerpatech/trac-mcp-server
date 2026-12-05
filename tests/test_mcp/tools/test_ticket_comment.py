@@ -223,6 +223,32 @@ class TicketCommentBaseTsTestCase(unittest.TestCase):
         self.assertIn("999", text_of(result))
         client.edit_ticket_comment.assert_not_called()
 
+    def test_ticket_read_without_ts_refuses_even_for_base_ts_none(self):
+        """A ticket read that carries no `_ts` must not match the
+        literal "None" ticket_get prints for it (#291 review)."""
+        client = MagicMock()
+        client.get_ticket = MagicMock(
+            return_value=[7, "created", "modified", {}]
+        )
+        client.edit_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_edit(
+                client,
+                {
+                    "ticket_id": 7,
+                    "cnum": 3,
+                    "comment": "fixed",
+                    "base_ts": "None",
+                },
+            )
+        )
+        self.assertTrue(result.isError)
+        body = text_of(result)
+        self.assertIn("version_conflict", body)
+        self.assertIn("no change token", body)
+        self.assertIn("comment 3 was NOT edited", body)
+        client.edit_ticket_comment.assert_not_called()
+
     def test_previous_text_snippet_is_included(self):
         """Ticket #104 item 3: visible even when the call succeeds."""
         client = _client_at_ts("100")
@@ -299,6 +325,28 @@ class TicketCommentDeleteBaseTsTestCase(unittest.TestCase):
         body = text_of(result)
         self.assertIn("version_conflict", body)
         self.assertIn("999", body)
+        self.assertIn("comment 3 was NOT deleted", body)
+        client.delete_ticket_comment.assert_not_called()
+
+    def test_ticket_read_without_ts_refuses_even_for_base_ts_none(self):
+        """A ticket read that carries no `_ts` must not match the
+        literal "None" ticket_get prints for it (#291 review): a
+        wrong-instance delete would otherwise pass."""
+        client = MagicMock()
+        client.get_ticket = MagicMock(
+            return_value=[7, "created", "modified", {}]
+        )
+        client.delete_ticket_comment = MagicMock(return_value=True)
+        result = run(
+            _handle_delete(
+                client,
+                {"ticket_id": 7, "cnum": 3, "base_ts": "None"},
+            )
+        )
+        self.assertTrue(result.isError)
+        body = text_of(result)
+        self.assertIn("version_conflict", body)
+        self.assertIn("no change token", body)
         self.assertIn("comment 3 was NOT deleted", body)
         client.delete_ticket_comment.assert_not_called()
 

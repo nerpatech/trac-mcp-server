@@ -152,6 +152,22 @@ class TestHandleDelete(unittest.TestCase):
         self.assertIn("ticket #42 was NOT deleted", text)
         client.delete_ticket.assert_not_called()
 
+    def test_handle_delete_ticket_read_without_ts(self):
+        """No `_ts` on the read must not match the literal "None"
+        ticket_get prints for it (#291 review)."""
+        client = _delete_client()
+        client.get_ticket.return_value = [42, "created", "modified", {}]
+        result = asyncio.run(
+            _handle_delete(client, {"ticket_id": 42, "base_ts": "None"})
+        )
+
+        self.assertTrue(result.isError)
+        text = result.content[0].text
+        self.assertIn("version_conflict", text)
+        self.assertIn("no change token", text)
+        self.assertIn("ticket #42 was NOT deleted", text)
+        client.delete_ticket.assert_not_called()
+
     def test_handle_delete_ticket_not_found(self):
         """Test _handle_delete handles ticket not found via registry error translation."""
         client = _delete_client()

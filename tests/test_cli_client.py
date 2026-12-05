@@ -16,6 +16,7 @@ import os
 import shlex
 import sys
 import time
+import warnings
 import xmlrpc.client
 from contextlib import contextmanager
 from pathlib import Path
@@ -2572,32 +2573,50 @@ def test_live_ticket_comment_edit_long_body_and_expect_file(
         finally:
             if ticket_id is not None:
                 # ticket_delete requires the ticket's current _ts (#291).
-                got = asyncio.run(
-                    cli.call_tool(
-                        url,
-                        _TOKEN,
-                        "ticket_get",
-                        {
-                            "ticket_id": ticket_id,
-                            "include_comments": False,
-                            "instance": "/trac_test",
-                        },
+                # A cleanup failure must never replace the test's own
+                # failure, so it only warns.
+                left = None
+                try:
+                    got = asyncio.run(
+                        cli.call_tool(
+                            url,
+                            _TOKEN,
+                            "ticket_get",
+                            {
+                                "ticket_id": ticket_id,
+                                "include_comments": False,
+                                "instance": "/trac_test",
+                            },
+                        )
                     )
-                )
-                asyncio.run(
-                    cli.call_tool(
-                        url,
-                        _TOKEN,
-                        "ticket_delete",
-                        {
-                            "ticket_id": ticket_id,
-                            "base_ts": str(
-                                (got.structuredContent or {}).get("_ts")
-                            ),
-                            "instance": "/trac_test",
-                        },
+                    ts = (got.structuredContent or {}).get("_ts")
+                    if got.isError:
+                        left = "ticket_get returned an error"
+                    elif not ts:
+                        left = "ticket_get returned no _ts"
+                    else:
+                        deleted = asyncio.run(
+                            cli.call_tool(
+                                url,
+                                _TOKEN,
+                                "ticket_delete",
+                                {
+                                    "ticket_id": ticket_id,
+                                    "base_ts": str(ts),
+                                    "instance": "/trac_test",
+                                },
+                            )
+                        )
+                        if deleted.isError:
+                            left = "ticket_delete returned an error"
+                except Exception as exc:
+                    left = f"{type(exc).__name__}: {exc}"
+                if left:
+                    warnings.warn(
+                        f"live cleanup left ticket #{ticket_id} on "
+                        f"/trac_test: {left}",
+                        stacklevel=1,
                     )
-                )
 
 
 # ---------------------------------------------------------------------------

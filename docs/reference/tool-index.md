@@ -14,7 +14,7 @@ Every tool below also accepts an optional `instance` argument to route the call 
 | `ticket_get` | Get ticket details by ID |
 | `ticket_create` | Create new tickets |
 | `ticket_update` | Update existing tickets |
-| `ticket_delete` | Delete tickets |
+| `ticket_delete` | Delete a ticket permanently (needs `base_ts`; requires TICKET_ADMIN) |
 | `ticket_changelog` | Get ticket change history |
 | `ticket_fields` | List available ticket fields |
 | `ticket_actions` | Get available ticket actions |
@@ -38,7 +38,7 @@ These four need the `tracrpc_comment` Trac plugin on the server (see [plugins/RE
 |------|-------------|
 | `ticket_comment_reply` | Post a threaded reply to a ticket comment, optionally quoting the parent |
 | `ticket_comment_edit` | Correct the text of an existing ticket comment (the old text is kept as a revision; needs `base_ts`) |
-| `ticket_comment_delete` | Delete a ticket comment permanently (refuses one posted with field changes unless forced; requires TICKET_ADMIN) |
+| `ticket_comment_delete` | Delete a ticket comment permanently (refuses one posted with field changes unless forced; requires TICKET_ADMIN; needs `base_ts`) |
 | `ticket_comment_history` | Read the edit revisions of a ticket comment, oldest first |
 
 ### Ticket Admin (6)
