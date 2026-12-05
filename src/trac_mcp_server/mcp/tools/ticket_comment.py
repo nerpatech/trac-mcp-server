@@ -20,7 +20,9 @@ fresh ``ticket.get`` before the edit: an omitted ``instance`` argument used
 to resolve to the wrong Trac instance's ticket at the same number and
 silently overwrite an unrelated comment there (auto_pm's own August write-up,
 lost for thirty seconds before the operator noticed and restored it). See
-``_handle_edit`` for why this is a client-side check, not a server-side lock.
+``preconditions.check_base_ts`` for why this is a client-side check, not a
+server-side lock. Ticket #291 gave ``ticket_comment_delete`` the same
+required ``base_ts`` and the same check.
 """
 
 import xmlrpc.client
@@ -32,6 +34,7 @@ from ...core.async_utils import run_sync
 from ...core.client import TracClient
 from ...core.faults import is_missing_method_fault
 from .errors import build_error_response, compact_time
+from .preconditions import check_base_ts
 from .registry import ToolSpec
 from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
 
@@ -117,7 +120,11 @@ TICKET_COMMENT_TOOLS = [
             "because Trac would also REVERT those changes -- deleting the "
             "comment that accompanied a close reopens the ticket. Pass "
             "force=true only after reading what the refusal names. Requires "
-            "TICKET_ADMIN."
+            "TICKET_ADMIN. Requires base_ts (ticket_get's _ts on THIS "
+            "ticket_id/instance): the underlying RPC has no precondition of "
+            "its own, so without it a call that resolves to the wrong "
+            "instance or ticket deletes an unrelated comment there, "
+            "irreversibly (ticket #291)."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -138,8 +145,23 @@ TICKET_COMMENT_TOOLS = [
                     ),
                     "default": False,
                 },
+                "base_ts": {
+                    "type": "string",
+                    "description": (
+                        "Change token from a ticket_get() call on THIS "
+                        "ticket_id, made on THIS instance, immediately "
+                        "before this delete (a numeric string -- pass it "
+                        "through as-is). Rejected with a version_conflict "
+                        "error if it does not match the ticket's current "
+                        "_ts -- which is also what happens when the "
+                        "instance/ticket_id resolved to a ticket other "
+                        "than the one just read. Required: the delete RPC "
+                        "has no server-side precondition, so omitting it "
+                        "would leave every irreversible call unprotected."
+                    ),
+                },
             },
-            "required": ["ticket_id", "cnum"],
+            "required": ["ticket_id", "cnum", "base_ts"],
         },
     ),
     types.Tool(
@@ -247,55 +269,6 @@ def _translate_missing_method(err: xmlrpc.client.Fault, method: str):
     return None
 
 
-async def _check_base_ts(
-    client: TracClient, ticket_id: int, cnum: int, base_ts: str
-) -> types.CallToolResult | None:
-    """Ticket #104's precondition: refuse unless ``base_ts`` matches
-    ticket #``ticket_id``'s CURRENT ``_ts``, read fresh right now.
-
-    ``editComment`` (the ``tracrpc_comment`` plugin's RPC) takes no
-    precondition of its own -- unlike ``ticket.update``, which rejects a
-    stale ``_ts`` server-side (see ``TracClient.update_ticket``). This
-    reads the ticket again and compares by hand instead, which leaves a
-    narrow window between this check and the edit call where a genuine
-    concurrent change could still slip through uncaught. Accepted for
-    the same reason ``update_ticket``'s own legacy fallback documents a
-    similar gap: the incident this exists for (an omitted ``instance``
-    argument resolving to the wrong Trac instance's same-numbered
-    ticket) produces a ``_ts`` that differs by the whole history of a
-    DIFFERENT ticket, not by a race measured in milliseconds, so this
-    catches it every time it actually matters.
-
-    Returns ``None`` when the ticket matches, or a refusal to return.
-    """
-    current = await run_sync(client.get_ticket, ticket_id)
-    if not isinstance(current, list) or len(current) < 4:
-        return build_error_response(
-            "server_error",
-            "Invalid ticket data format",
-            "Contact Trac administrator.",
-        )
-    current_attrs = current[3]
-    current_ts = (
-        current_attrs.get("_ts")
-        if isinstance(current_attrs, dict)
-        else None
-    )
-    if str(current_ts) == str(base_ts):
-        return None
-    return build_error_response(
-        "version_conflict",
-        f"Ticket #{ticket_id}'s current base_ts is {current_ts}, not "
-        f"the {base_ts} this call supplied -- comment {cnum} was NOT "
-        f"edited. Either the ticket changed since you read it, or this "
-        f"instance/ticket_id pair resolved to a different ticket than "
-        f"the one you intended.",
-        f"Re-read with ticket_get(ticket_id={ticket_id}) on the "
-        f"instance you meant to target, confirm it is the right "
-        f"ticket, and retry with the fresh base_ts from that response.",
-    )
-
-
 async def _handle_edit(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
@@ -307,7 +280,12 @@ async def _handle_edit(
         return error
     ticket_id, cnum, comment, base_ts = values
 
-    conflict = await _check_base_ts(client, ticket_id, cnum, base_ts)
+    conflict = await check_base_ts(
+        client,
+        ticket_id,
+        base_ts,
+        not_done=f"comment {cnum} was NOT edited",
+    )
     if conflict is not None:
         return conflict
 
@@ -363,11 +341,20 @@ async def _handle_delete(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
     """Handle ticket_comment_delete."""
-    values, error = _require(args, "ticket_id", "cnum")
+    values, error = _require(args, "ticket_id", "cnum", "base_ts")
     if error:
         return error
-    ticket_id, cnum = values
+    ticket_id, cnum, base_ts = values
     force = bool(args.get("force", False))
+
+    conflict = await check_base_ts(
+        client,
+        ticket_id,
+        base_ts,
+        not_done=f"comment {cnum} was NOT deleted",
+    )
+    if conflict is not None:
+        return conflict
 
     try:
         await run_sync(
@@ -386,8 +373,10 @@ async def _handle_delete(
                 e.faultString,
                 (
                     "Re-read the ticket and confirm the field changes may be "
-                    "reverted, then retry with force=true. Prefer editing the "
-                    "comment instead if the record should be kept."
+                    "reverted, then retry with force=true. Nothing changed, "
+                    "so the same base_ts is still valid for that retry. "
+                    "Prefer editing the comment instead if the record "
+                    "should be kept."
                 ),
             )
         raise

@@ -533,13 +533,14 @@ With an `action` and a non-empty `resolution`, the tool looks up the action's in
 
 ## ticket_delete
 
-**Description:** Delete a ticket permanently. Warning: This cannot be undone. Requires TICKET_ADMIN permission and `tracopt.ticket.deleter` enabled in trac.ini.
+**Description:** Delete a ticket permanently. Warning: This cannot be undone. Requires TICKET_ADMIN permission and `tracopt.ticket.deleter` enabled in trac.ini. Requires `base_ts` (`ticket_get`'s `_ts` on THIS `ticket_id`/instance): the underlying RPC has no precondition of its own, so without it a call that resolves to the wrong instance deletes an unrelated ticket there (ticket #291).
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `ticket_id` | integer | **Yes** | - | Ticket number to delete (minimum: 1) |
+| `base_ts` | string | **Yes** | - | Change token from a `ticket_get()` call on THIS `ticket_id`, made on THIS instance, immediately before the delete (a numeric string -- pass it through as-is). Rejected with `version_conflict` if it does not match the ticket's current `_ts`, which is also what happens when the instance/`ticket_id` resolved to a different ticket than the one just read. |
 
 **Success Response:**
 ```json
@@ -567,12 +568,29 @@ With an `action` and a non-empty `resolution`, the tool looks up the action's in
   }
   ```
 
+- **validation_error:** `ticket_id` or `base_ts` missing (nothing is read or deleted)
+  ```json
+  {
+    "type": "text",
+    "text": "Error (validation_error): base_ts is required\n\nAction: Provide base_ts: ticket_get's _ts for this ticket_id on this instance."
+  }
+  ```
+
+- **version_conflict:** `base_ts` does not match the ticket's current `_ts`; the ticket was NOT deleted
+  ```json
+  {
+    "type": "text",
+    "text": "Error (version_conflict): Ticket #42's current base_ts is 1700000999000000, not the 1700000000000000 this call supplied -- ticket #42 was NOT deleted. Either the ticket changed since you read it, or this instance/ticket_id pair resolved to a different ticket than the one you intended.\n\nAction: Re-read with ticket_get(ticket_id=42) on the instance you meant to target, confirm it is the right ticket, and retry with the fresh base_ts from that response."
+  }
+  ```
+
 **Example Call:**
 ```json
 {
   "name": "ticket_delete",
   "arguments": {
-    "ticket_id": 42
+    "ticket_id": 42,
+    "base_ts": "1700000000000000"
   }
 }
 ```
@@ -1432,7 +1450,7 @@ The `Replaced (previous text)` line is the first 80 characters of the prior revi
 
 ## ticket_comment_delete
 
-**Description:** Delete a ticket comment permanently. Cannot be undone. Refuses when the comment was posted together with field changes, because Trac would also REVERT those changes -- deleting the comment that accompanied a close reopens the ticket. Pass force=true only after reading what the refusal names. Requires TICKET_ADMIN.
+**Description:** Delete a ticket comment permanently. Cannot be undone. Refuses when the comment was posted together with field changes, because Trac would also REVERT those changes -- deleting the comment that accompanied a close reopens the ticket. Pass force=true only after reading what the refusal names. Requires TICKET_ADMIN. Requires `base_ts` (`ticket_get`'s `_ts` on THIS `ticket_id`/instance): the underlying RPC has no precondition of its own, so without it a call that resolves to the wrong instance or ticket deletes an unrelated comment there, irreversibly (ticket #291).
 
 **Permission:** TICKET_ADMIN. **Needs the `tracrpc_comment` Trac plugin** (`plugins/tracrpc_comment/`, see [plugins/README.md](../../plugins/README.md)); without it the call answers `method_not_available` with an install hint.
 
@@ -1442,6 +1460,7 @@ The `Replaced (previous text)` line is the first 80 characters of the prior revi
 |------|------|----------|---------|-------------|
 | `ticket_id` | integer | **Yes** | - | Ticket number (minimum: 1) |
 | `cnum` | integer | **Yes** | - | Comment number as ticket_changelog reports it. Do not count rows -- numbering has gaps. (minimum: 1) |
+| `base_ts` | string | **Yes** | - | Change token from a `ticket_get()` call on THIS `ticket_id`, made on THIS instance, immediately before the delete (a numeric string -- pass it through as-is). Rejected with `version_conflict` if it does not match the ticket's current `_ts`, which is also what happens when the instance/`ticket_id` resolved to a different ticket than the one just read. |
 | `force` | boolean | No | `false` | Delete even though bundled field changes will be reverted. Default false. |
 
 **Success Response:**
@@ -1460,7 +1479,15 @@ With `force=true` the text ends `Bundled field changes were reverted.` The tool 
   ```json
   {
     "type": "text",
-    "text": "Error (bundled_change_refused): [the server's refusal, naming the fields that would be reverted]\n\nAction: Re-read the ticket and confirm the field changes may be reverted, then retry with force=true. Prefer editing the comment instead if the record should be kept."
+    "text": "Error (bundled_change_refused): [the server's refusal, naming the fields that would be reverted]\n\nAction: Re-read the ticket and confirm the field changes may be reverted, then retry with force=true. Nothing changed, so the same base_ts is still valid for that retry. Prefer editing the comment instead if the record should be kept."
+  }
+  ```
+
+- **version_conflict:** `base_ts` does not match the ticket's current `_ts`; the comment was NOT deleted
+  ```json
+  {
+    "type": "text",
+    "text": "Error (version_conflict): Ticket #42's current base_ts is 1700000999000000, not the 1700000000000000 this call supplied -- comment 3 was NOT deleted. Either the ticket changed since you read it, or this instance/ticket_id pair resolved to a different ticket than the one you intended.\n\nAction: Re-read with ticket_get(ticket_id=42) on the instance you meant to target, confirm it is the right ticket, and retry with the fresh base_ts from that response."
   }
   ```
 
@@ -1472,11 +1499,11 @@ With `force=true` the text ends `Bundled field changes were reverted.` The tool 
   }
   ```
 
-- **validation_error:** Missing `ticket_id` or `cnum`
+- **validation_error:** Missing `ticket_id`, `cnum` or `base_ts` (nothing is read or deleted)
   ```json
   {
     "type": "text",
-    "text": "Error (validation_error): cnum is required\n\nAction: Provide cnum."
+    "text": "Error (validation_error): base_ts is required\n\nAction: Provide base_ts."
   }
   ```
 
@@ -1486,7 +1513,8 @@ With `force=true` the text ends `Bundled field changes were reverted.` The tool 
   "name": "ticket_comment_delete",
   "arguments": {
     "ticket_id": 42,
-    "cnum": 3
+    "cnum": 3,
+    "base_ts": "1700000000000000"
   }
 }
 ```

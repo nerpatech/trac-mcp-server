@@ -2571,6 +2571,19 @@ def test_live_ticket_comment_edit_long_body_and_expect_file(
             assert again.read_bytes() == edited.read_bytes()
         finally:
             if ticket_id is not None:
+                # ticket_delete requires the ticket's current _ts (#291).
+                got = asyncio.run(
+                    cli.call_tool(
+                        url,
+                        _TOKEN,
+                        "ticket_get",
+                        {
+                            "ticket_id": ticket_id,
+                            "include_comments": False,
+                            "instance": "/trac_test",
+                        },
+                    )
+                )
                 asyncio.run(
                     cli.call_tool(
                         url,
@@ -2578,6 +2591,9 @@ def test_live_ticket_comment_edit_long_body_and_expect_file(
                         "ticket_delete",
                         {
                             "ticket_id": ticket_id,
+                            "base_ts": str(
+                                (got.structuredContent or {}).get("_ts")
+                            ),
                             "instance": "/trac_test",
                         },
                     )

@@ -61,57 +61,59 @@ class TestTicketDeleteSchema(unittest.TestCase):
         description = tool.description or ""
         self.assertIn("delete", description.lower())
         self.assertIn("TICKET_ADMIN", description)
+        self.assertIn("base_ts", description)
+        self.assertIn("291", description)
         schema = tool.inputSchema
         self.assertIn("ticket_id", schema["properties"])
-        self.assertEqual(schema["required"], ["ticket_id"])
+        self.assertIn("base_ts", schema["properties"])
+        self.assertEqual(schema["required"], ["ticket_id", "base_ts"])
         self.assertEqual(
             schema["properties"]["ticket_id"]["type"], "integer"
         )
         self.assertEqual(
             schema["properties"]["ticket_id"]["minimum"], 1
         )
+        self.assertEqual(
+            schema["properties"]["base_ts"]["type"], "string"
+        )
+
+
+def _delete_client(current_ts="100"):
+    """A client whose ``get_ticket`` reports ``current_ts`` (ticket #291's
+    precondition read) and whose ``delete_ticket`` succeeds."""
+    client = MagicMock()
+    client.config = Config(
+        trac_url="http://test", username="test", password="test"
+    )
+    client.get_ticket = MagicMock(
+        return_value=[42, "created", "modified", {"_ts": current_ts}]
+    )
+    client.delete_ticket = MagicMock(return_value=True)
+    return client
 
 
 class TestHandleDelete(unittest.TestCase):
     """Tests for _handle_delete handler."""
 
-    def setUp(self):
-        self.mock_client = MagicMock()
-
     def test_handle_delete_success(self):
-        """Test _handle_delete deletes ticket successfully."""
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
-        ) as mock_run_sync:
-            # First call: get_ticket (existence check), Second call: delete_ticket
-            mock_run_sync.return_value = True
+        """A matching base_ts deletes the ticket."""
+        client = _delete_client("100")
 
-            result = asyncio.run(
-                _handle_delete(self.mock_client, {"ticket_id": 42})
-            )
+        result = asyncio.run(
+            _handle_delete(client, {"ticket_id": 42, "base_ts": "100"})
+        )
 
-            self.assertIsInstance(result, types.CallToolResult)
-            self.assertEqual(len(result.content), 1)
-            self.assertIn("Deleted ticket #42", result.content[0].text)
-
-            # Verify both get_ticket (existence check) and delete_ticket were called
-            self.assertEqual(mock_run_sync.call_count, 2)
-            # First call: existence check with get_ticket
-            first_call_args = mock_run_sync.call_args_list[0][0]
-            self.assertEqual(
-                first_call_args[0], self.mock_client.get_ticket
-            )
-            self.assertEqual(first_call_args[1], 42)
-            # Second call: delete_ticket
-            second_call_args = mock_run_sync.call_args_list[1][0]
-            self.assertEqual(
-                second_call_args[0], self.mock_client.delete_ticket
-            )
-            self.assertEqual(second_call_args[1], 42)
+        self.assertIsInstance(result, types.CallToolResult)
+        self.assertFalse(result.isError)
+        self.assertEqual(len(result.content), 1)
+        self.assertIn("Deleted ticket #42", result.content[0].text)
+        client.get_ticket.assert_called_once_with(42)
+        client.delete_ticket.assert_called_once_with(42)
 
     def test_handle_delete_missing_ticket_id(self):
         """Test _handle_delete returns error when ticket_id is missing."""
-        result = asyncio.run(_handle_delete(self.mock_client, {}))
+        client = _delete_client()
+        result = asyncio.run(_handle_delete(client, {"base_ts": "100"}))
 
         self.assertIsInstance(result, types.CallToolResult)
         self.assertTrue(result.isError)
@@ -120,101 +122,102 @@ class TestHandleDelete(unittest.TestCase):
             "Error (validation_error)", result.content[0].text
         )
         self.assertIn("ticket_id is required", result.content[0].text)
+        client.get_ticket.assert_not_called()
+        client.delete_ticket.assert_not_called()
+
+    def test_handle_delete_missing_base_ts(self):
+        """Ticket #291: refuse before touching the ticket at all."""
+        client = _delete_client()
+        result = asyncio.run(_handle_delete(client, {"ticket_id": 42}))
+
+        self.assertTrue(result.isError)
+        self.assertIn(
+            "Error (validation_error)", result.content[0].text
+        )
+        self.assertIn("base_ts is required", result.content[0].text)
+        client.get_ticket.assert_not_called()
+        client.delete_ticket.assert_not_called()
+
+    def test_handle_delete_mismatched_base_ts(self):
+        """The instance/ticket_id pair resolved to another ticket."""
+        client = _delete_client("999")
+        result = asyncio.run(
+            _handle_delete(client, {"ticket_id": 42, "base_ts": "100"})
+        )
+
+        self.assertTrue(result.isError)
+        text = result.content[0].text
+        self.assertIn("version_conflict", text)
+        self.assertIn("999", text)
+        self.assertIn("ticket #42 was NOT deleted", text)
+        client.delete_ticket.assert_not_called()
 
     def test_handle_delete_ticket_not_found(self):
         """Test _handle_delete handles ticket not found via registry error translation."""
-        config = Config(
-            trac_url="http://test", username="test", password="test"
+        client = _delete_client()
+        client.get_ticket.side_effect = xmlrpc.client.Fault(
+            404, "Ticket 99999 not found"
         )
-        mock_client = MagicMock()
-        mock_client.config = config
 
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
-        ) as mock_run_sync:
-            mock_run_sync.side_effect = xmlrpc.client.Fault(
-                404, "Ticket 99999 not found"
+        registry = ToolRegistry(TICKET_WRITE_SPECS)
+        result = asyncio.run(
+            registry.call_tool(
+                "ticket_delete",
+                {"ticket_id": 99999, "base_ts": "100"},
+                client,
             )
+        )
 
-            registry = ToolRegistry(TICKET_WRITE_SPECS)
-            result = asyncio.run(
-                registry.call_tool(
-                    "ticket_delete", {"ticket_id": 99999}, mock_client
-                )
-            )
-
-            assert isinstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
-            self.assertEqual(len(result.content), 1)
-            self.assertIn("Error (not_found)", result.content[0].text)
+        assert isinstance(result, types.CallToolResult)
+        self.assertTrue(result.isError)
+        self.assertEqual(len(result.content), 1)
+        self.assertIn("Error (not_found)", result.content[0].text)
+        client.delete_ticket.assert_not_called()
 
     def test_handle_delete_permission_denied(self):
         """Test _handle_delete handles permission denied with specific error message."""
-        config = Config(
-            trac_url="http://test", username="test", password="test"
+        client = _delete_client("100")
+        client.delete_ticket.side_effect = xmlrpc.client.Fault(
+            403, "Permission denied: TICKET_ADMIN required"
         )
-        mock_client = MagicMock()
-        mock_client.config = config
 
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
-        ) as mock_run_sync:
-            # First call (get_ticket) succeeds, second call (delete_ticket) raises permission error
-            mock_run_sync.side_effect = [
-                True,  # get_ticket succeeds
-                xmlrpc.client.Fault(
-                    403, "Permission denied: TICKET_ADMIN required"
-                ),  # delete_ticket fails
-            ]
+        registry = ToolRegistry(TICKET_WRITE_SPECS)
+        result = asyncio.run(
+            registry.call_tool(
+                "ticket_delete",
+                {"ticket_id": 42, "base_ts": "100"},
+                client,
+            )
+        )
 
-            registry = ToolRegistry(TICKET_WRITE_SPECS)
-            result = asyncio.run(
-                registry.call_tool(
-                    "ticket_delete", {"ticket_id": 42}, mock_client
-                )
-            )
-
-            assert isinstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
-            self.assertEqual(len(result.content), 1)
-            self.assertIn(
-                "Error (permission_denied)", result.content[0].text
-            )
-            self.assertIn(
-                "TICKET_ADMIN permission", result.content[0].text
-            )
-            self.assertIn(
-                "tracopt.ticket.deleter", result.content[0].text
-            )
+        assert isinstance(result, types.CallToolResult)
+        self.assertTrue(result.isError)
+        self.assertEqual(len(result.content), 1)
+        self.assertIn(
+            "Error (permission_denied)", result.content[0].text
+        )
+        self.assertIn("TICKET_ADMIN permission", result.content[0].text)
+        self.assertIn("tracopt.ticket.deleter", result.content[0].text)
 
     def test_handle_delete_real_403_shape_is_permission_denied(self):
         """TracXMLRPC's real PermissionError, Fault(403, ...), is
         classified by its code (Trac #191)."""
-        mock_client = MagicMock()
+        client = _delete_client("100")
+        client.delete_ticket.side_effect = xmlrpc.client.Fault(
+            403,
+            "TICKET_ADMIN privileges are required to perform "
+            "this operation on Ticket #5",
+        )
 
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
-        ) as mock_run_sync:
-            mock_run_sync.side_effect = [
-                True,
-                xmlrpc.client.Fault(
-                    403,
-                    "TICKET_ADMIN privileges are required to perform "
-                    "this operation on Ticket #5",
-                ),
-            ]
+        result = asyncio.run(
+            _handle_delete(client, {"ticket_id": 5, "base_ts": "100"})
+        )
 
-            result = asyncio.run(
-                _handle_delete(mock_client, {"ticket_id": 5})
-            )
-
-            self.assertTrue(result.isError)
-            self.assertIn(
-                "Error (permission_denied)", result.content[0].text
-            )
-            self.assertIn(
-                "tracopt.ticket.deleter", result.content[0].text
-            )
+        self.assertTrue(result.isError)
+        self.assertIn(
+            "Error (permission_denied)", result.content[0].text
+        )
+        self.assertIn("tracopt.ticket.deleter", result.content[0].text)
 
     def test_handle_delete_code_1_quoted_name_is_not_permission(self):
         """A code-1 fault is any TracError, and a name it quotes that
@@ -226,19 +229,17 @@ class TestHandleDelete(unittest.TestCase):
             "'Invalid ticket field 'PermissionNotes'' while "
             "executing 'ticket.delete()'",
         )
-        mock_client = MagicMock()
+        client = _delete_client("100")
+        client.delete_ticket.side_effect = fault
 
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
-        ) as mock_run_sync:
-            mock_run_sync.side_effect = [True, fault]
-
-            with self.assertRaises(xmlrpc.client.Fault) as ctx:
-                asyncio.run(
-                    _handle_delete(mock_client, {"ticket_id": 5})
+        with self.assertRaises(xmlrpc.client.Fault) as ctx:
+            asyncio.run(
+                _handle_delete(
+                    client, {"ticket_id": 5, "base_ts": "100"}
                 )
+            )
 
-            self.assertIs(ctx.exception, fault)
+        self.assertIs(ctx.exception, fault)
 
 
 # ---------------------------------------------------------------------------

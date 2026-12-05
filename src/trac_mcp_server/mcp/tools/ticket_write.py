@@ -23,6 +23,7 @@ from ...core.client import (
 )
 from .constants import DEFAULT_TICKET_TYPE, TICKET_TYPE_LIST
 from .errors import build_error_response, classify_fault, compact_time
+from .preconditions import check_base_ts
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
 from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
@@ -216,7 +217,15 @@ TICKET_WRITE_TOOLS = [
     ),
     types.Tool(
         name="ticket_delete",
-        description="Delete a ticket permanently. Warning: This cannot be undone. Requires TICKET_ADMIN permission and 'tracopt.ticket.deleter' enabled in trac.ini.",
+        description=(
+            "Delete a ticket permanently. Warning: This cannot be undone. "
+            "Requires TICKET_ADMIN permission and 'tracopt.ticket.deleter' "
+            "enabled in trac.ini. Requires base_ts (ticket_get's _ts on "
+            "THIS ticket_id/instance): the underlying RPC has no "
+            "precondition of its own, so without it a call that resolves "
+            "to the wrong instance deletes an unrelated ticket there "
+            "(ticket #291)."
+        ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=True,
@@ -230,9 +239,24 @@ TICKET_WRITE_TOOLS = [
                     "type": "integer",
                     "description": "Ticket number to delete",
                     "minimum": 1,
-                }
+                },
+                "base_ts": {
+                    "type": "string",
+                    "description": (
+                        "Change token from a ticket_get() call on THIS "
+                        "ticket_id, made on THIS instance, immediately "
+                        "before this delete (a numeric string -- pass it "
+                        "through as-is). Rejected with a version_conflict "
+                        "error if it does not match the ticket's current "
+                        "_ts -- which is also what happens when the "
+                        "instance/ticket_id resolved to a ticket other "
+                        "than the one just read. Required: the delete RPC "
+                        "has no server-side precondition, so omitting it "
+                        "would leave every irreversible call unprotected."
+                    ),
+                },
             },
-            "required": ["ticket_id"],
+            "required": ["ticket_id", "base_ts"],
         },
     ),
 ]
@@ -1178,8 +1202,26 @@ async def _handle_delete(
             "Provide ticket_id parameter.",
         )
 
-    # Verify ticket exists before attempting deletion
-    await run_sync(client.get_ticket, ticket_id)
+    base_ts = args.get("base_ts")
+    if base_ts is None:
+        return build_error_response(
+            "validation_error",
+            "base_ts is required",
+            "Provide base_ts: ticket_get's _ts for this ticket_id on "
+            "this instance.",
+        )
+
+    # Precondition (ticket #291). Its get_ticket is also the existence
+    # check: a missing ticket raises the server's Fault, which the
+    # registry translates as before.
+    conflict = await check_base_ts(
+        client,
+        ticket_id,
+        base_ts,
+        not_done=f"ticket #{ticket_id} was NOT deleted",
+    )
+    if conflict is not None:
+        return conflict
 
     # Delete the ticket
     try:
