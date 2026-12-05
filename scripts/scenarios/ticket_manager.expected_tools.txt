@@ -32,4 +32,5 @@ ticket_get
 ticket_render_check
 ticket_search
 ticket_update
+user_activity
 wiki_file_detect_format
