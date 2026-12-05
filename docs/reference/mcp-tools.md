@@ -177,14 +177,14 @@ gate off the text line reads
 
 ## ticket_search
 
-**Description:** Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs.
+**Description:** Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs. The total is the full number of matches; max_results (max 100) limits how many are listed.
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `query` | string | No | `"status!=closed"` | Trac query string (e.g., `status=new`, `owner=alice`, `status!=closed&keywords~=urgent`) |
-| `max_results` | integer | No | `10` | Maximum results to return (min: 1, max: 100) |
+| `max_results` | integer | No | `10` | Maximum results to list (min: 1, max: 100); the reported total is still the full match count. To see matches past 100, narrow the query (e.g. `id=101..200`) |
 
 **Success Response:**
 ```json

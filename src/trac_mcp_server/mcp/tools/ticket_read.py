@@ -11,11 +11,7 @@ from typing import Any
 
 import mcp.types as types
 
-from ...core.async_utils import (
-    gather_limited,
-    run_sync,
-    run_sync_limited,
-)
+from ...core.async_utils import run_sync
 from ...core.client import TracClient
 from ...core.faults import is_missing_method_fault
 from .errors import build_error_response, format_timestamp
@@ -31,7 +27,7 @@ DEFAULT_MAX_COMMENTS = 50
 TICKET_READ_TOOLS = [
     types.Tool(
         name="ticket_search",
-        description="Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs.",
+        description="Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs. The total is the full number of matches; max_results (max 100) limits how many are listed.",
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
             destructiveHint=False,
@@ -47,7 +43,7 @@ TICKET_READ_TOOLS = [
                 },
                 "max_results": {
                     "type": "integer",
-                    "description": "Maximum results to return (default: 10, max: 100)",
+                    "description": "Maximum results to list (default: 10, max: 100); the reported total is still the full match count",
                     "default": 10,
                     "minimum": 1,
                     "maximum": 100,
@@ -159,6 +155,26 @@ def _ticket_url(client: TracClient, ticket_id: int) -> str:
     return f"{client.config.trac_url.rstrip('/')}/ticket/{ticket_id}"
 
 
+def _unpaged(query: str) -> str:
+    """Return ``query`` with paging switched off, unless the caller paged.
+
+    Trac pages ``ticket.query`` at ``items_per_page`` (100 by default), so
+    a query that says nothing about paging returns at most 100 ids and the
+    count of matches can never exceed 100. The TracXMLRPC docstring of
+    ``ticket.query`` says "Using max=0 will turn off paging", so ``&max=0``
+    is appended (``max=0`` alone for an empty query) -- the same thing
+    ``ticket_list`` does (Trac /trac_mcp_server #290).
+
+    A query that already has a ``max`` or ``page`` parameter is returned
+    unchanged: the caller asked for that page. Only a parameter NAME (the
+    text before its first ``=``) counts, so ``keywords~=maxim`` is not one.
+    """
+    names = {part.split("=", 1)[0] for part in query.split("&")}
+    if names & {"max", "page"}:
+        return query
+    return f"{query}&max=0" if query else "max=0"
+
+
 async def _handle_search(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
@@ -170,7 +186,7 @@ async def _handle_search(
     max_results = min(max(1, max_results), 100)
 
     # Search for tickets
-    ticket_ids = await run_sync(client.search_tickets, query)
+    ticket_ids = await run_sync(client.search_tickets, _unpaged(query))
 
     if not ticket_ids:
         return types.CallToolResult(
@@ -187,41 +203,31 @@ async def _handle_search(
             },
         )
 
-    # Limit results
+    # total is the full match count; max_results limits only what is
+    # fetched and listed.
     total = len(ticket_ids)
     ticket_ids = ticket_ids[:max_results]
 
-    # Fetch basic info for each ticket in parallel (bounded by semaphore)
+    # One multicall for the shown tickets. An id that failed to load is
+    # absent from the dict; a transport error raises.
+    loaded = await run_sync(client.get_tickets, ticket_ids)
+
     failed_ids: list[int] = []
-
-    async def _fetch_ticket(tid: int) -> dict[str, Any] | None:
-        """Fetch a single ticket, returning None on failure."""
-        try:
-            ticket_data = await run_sync_limited(client.get_ticket, tid)
-            attrs = ticket_data[
-                3
-            ]  # [id, created, modified, attributes]
-            return {
-                "id": tid,
-                "summary": attrs.get("summary") or "",
-                "status": attrs.get("status") or "",
-                "owner": attrs.get("owner") or "",
-                "milestone": attrs.get("milestone") or "",
-                "url": _ticket_url(client, tid),
-            }
-        except Exception:
-            failed_ids.append(tid)
-            return None
-
-    fetched = await gather_limited(
-        [_fetch_ticket(tid) for tid in ticket_ids]
-    )
-
     results = []
     tickets_json = []
-    for item in fetched:
-        if item is None:
+    for tid in ticket_ids:
+        if tid not in loaded:
+            failed_ids.append(tid)
             continue
+        attrs = loaded[tid][3]  # [id, created, modified, attributes]
+        item = {
+            "id": tid,
+            "summary": attrs.get("summary") or "",
+            "status": attrs.get("status") or "",
+            "owner": attrs.get("owner") or "",
+            "milestone": attrs.get("milestone") or "",
+            "url": _ticket_url(client, tid),
+        }
         results.append(
             f"- #{item['id']}: {item['summary']} (status: {item['status']}, owner: {item['owner']}, milestone: {item['milestone']}) - {item['url']}"
         )
@@ -235,7 +241,14 @@ async def _handle_search(
 
     response_text = header + "\n" + "\n".join(results)
     if total > max_results:
-        response_text += "\n\nUse max_results to see more."
+        if max_results < 100:
+            response_text += "\n\nUse max_results to see more."
+        else:
+            response_text += (
+                "\n\nmax_results stops at 100; narrow the query (by "
+                "milestone, component, owner or an id range like "
+                "id=101..200) to see the rest."
+            )
     if failed_ids:
         failed_list = ", ".join(f"#{tid}" for tid in failed_ids)
         response_text += (

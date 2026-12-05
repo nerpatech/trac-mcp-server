@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import mcp.types as types
 import pytest
+import requests
 
 from trac_mcp_server.config import Config
 from trac_mcp_server.core.async_utils import RunBudget
@@ -3370,339 +3371,351 @@ class TestHandleTicketSearch:
     def _run(self, coro):
         return asyncio.run(coro)
 
-    def test_search_default_query(self):
-        """Search with no args uses default query and returns ticket summaries."""
-        client = MagicMock(spec=TracClient)
-
-        mock_data = [
-            {
-                "id": 1,
-                "summary": "Bug A",
-                "status": "new",
-                "owner": "alice",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/1",
-            },
-            {
-                "id": 2,
-                "summary": "Bug B",
-                "status": "assigned",
-                "owner": "bob",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/2",
-            },
-            {
-                "id": 3,
-                "summary": "Bug C",
-                "status": "new",
-                "owner": "charlie",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/3",
-            },
+    @staticmethod
+    def _ticket(tid, **attrs):
+        """One ticket.get result: [id, created, modified, attributes]."""
+        base = {
+            "summary": f"Ticket {tid}",
+            "status": "new",
+            "owner": "alice",
+            "milestone": "",
+        }
+        base.update(attrs)
+        return [
+            tid,
+            "20260101T00:00:00",
+            "20260101T00:00:00",
+            base,
         ]
 
-        def _close_coros_and_return(coros):
-            for coro in coros:
-                coro.close()
-            return mock_data
+    def _search(self, client, args, ids, tickets=None):
+        """Run _handle_search with run_sync routed on the function called.
 
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.gather_limited",
-                side_effect=_close_coros_and_return,
-            ) as _mock_gather,
+        ``ids`` is what ticket.query returns; ``tickets`` is the
+        ``{id: ticket.get result}`` dict get_tickets returns (default:
+        every id loads). Returns the result.
+        """
+        if tickets is None:
+            tickets = {tid: self._ticket(tid) for tid in ids}
+
+        async def _fake_run_sync(func, *a, **kw):
+            if func is client.search_tickets:
+                return list(ids)
+            if func is client.get_tickets:
+                return {
+                    tid: tickets[tid] for tid in a[0] if tid in tickets
+                }
+            raise AssertionError(
+                f"unexpected run_sync target: {func!r}"
+            )
+
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync",
+            side_effect=_fake_run_sync,
         ):
-            mock_run_sync.return_value = [1, 2, 3]
+            return self._run(_handle_search(client, args))
 
-            result = self._run(_handle_search(client, {}))
+    def test_search_default_query(self):
+        """Search with no args uses default query and returns ticket summaries."""
+        client = _spec_client()
+        tickets = {
+            1: self._ticket(1, summary="Bug A", owner="alice"),
+            2: self._ticket(
+                2, summary="Bug B", status="assigned", owner="bob"
+            ),
+            3: self._ticket(3, summary="Bug C", owner="charlie"),
+        }
 
-            assert isinstance(result, types.CallToolResult)
-            text = result.content[0].text
-            assert "Found 3 tickets" in text
-            assert "#1" in text
-            assert "#2" in text
-            assert "#3" in text
-            # Default query
-            mock_run_sync.assert_called_once()
-            call_args = mock_run_sync.call_args[0]
-            assert call_args[0] == client.search_tickets
-            assert call_args[1] == "status!=closed"
+        result = self._search(client, {}, [1, 2, 3], tickets)
+
+        assert isinstance(result, types.CallToolResult)
+        text = result.content[0].text
+        assert "Found 3 tickets" in text
+        assert "Bug A" in text
+        assert "Bug B" in text
+        assert "Bug C" in text
+        assert "#1" in text
+        assert "#2" in text
+        assert "#3" in text
+        assert [
+            t["id"] for t in result.structuredContent["tickets"]
+        ] == [
+            1,
+            2,
+            3,
+        ]
 
     def test_search_custom_query_with_max_results(self):
         """Custom query and max_results are forwarded correctly."""
-        client = MagicMock(spec=TracClient)
+        client = _spec_client()
 
-        mock_data = [
-            {
-                "id": 10,
-                "summary": "T10",
-                "status": "closed",
-                "owner": "x",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/10",
-            },
-            {
-                "id": 20,
-                "summary": "T20",
-                "status": "closed",
-                "owner": "x",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/20",
-            },
-            {
-                "id": 30,
-                "summary": "T30",
-                "status": "closed",
-                "owner": "x",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/30",
-            },
-            {
-                "id": 40,
-                "summary": "T40",
-                "status": "closed",
-                "owner": "x",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/40",
-            },
-            {
-                "id": 50,
-                "summary": "T50",
-                "status": "closed",
-                "owner": "x",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/50",
-            },
+        result = self._search(
+            client,
+            {"query": "status=closed", "max_results": 5},
+            [10, 20, 30, 40, 50, 60],
+        )
+
+        assert isinstance(result, types.CallToolResult)
+        text = result.content[0].text
+        assert "Found 6 tickets" in text
+        assert "showing 5" in text
+        assert "Use max_results to see more." in text
+        assert result.structuredContent["total"] == 6
+        assert result.structuredContent["showing"] == 5
+        assert [
+            t["id"] for t in result.structuredContent["tickets"]
+        ] == [
+            10,
+            20,
+            30,
+            40,
+            50,
         ]
-
-        def _close_coros_and_return(coros):
-            for coro in coros:
-                coro.close()
-            return mock_data
-
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.gather_limited",
-                side_effect=_close_coros_and_return,
-            ) as _mock_gather,
-        ):
-            mock_run_sync.return_value = [10, 20, 30, 40, 50, 60]
-
-            result = self._run(
-                _handle_search(
-                    client, {"query": "status=closed", "max_results": 5}
-                )
-            )
-
-            assert isinstance(result, types.CallToolResult)
-            text = result.content[0].text
-            assert "Found 6 tickets" in text
-            assert "showing 5" in text
-            # Verify query passed correctly
-            call_args = mock_run_sync.call_args[0]
-            assert call_args[1] == "status=closed"
-            # Verify structured content
-            assert result.structuredContent["total"] == 6
-            assert result.structuredContent["showing"] == 5
 
     def test_search_empty_results(self):
         """Empty search returns no-tickets message."""
-        client = MagicMock(spec=TracClient)
-
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-        ) as mock_run_sync:
-            mock_run_sync.return_value = []
-
-            result = self._run(_handle_search(client, {}))
-
-            assert isinstance(result, types.CallToolResult)
-            text = result.content[0].text
-            assert "No tickets found" in text
-            assert result.structuredContent["tickets"] == []
-            assert result.structuredContent["total"] == 0
-
-    def test_search_with_ticket_details(self):
-        """Search fetches details for each ticket via gather_limited."""
-        client = MagicMock(spec=TracClient)
-
-        mock_data = [
-            {
-                "id": 7,
-                "summary": "Feature request",
-                "status": "new",
-                "owner": "dev1",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/7",
-            },
-            {
-                "id": 8,
-                "summary": "Enhancement",
-                "status": "accepted",
-                "owner": "dev2",
-                "milestone": "",
-                "url": "https://trac.example.com/ticket/8",
-            },
-        ]
-
-        def _close_coros_and_return(coros):
-            for coro in coros:
-                coro.close()
-            return mock_data
-
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.gather_limited",
-                side_effect=_close_coros_and_return,
-            ) as mock_gather,
-        ):
-            mock_run_sync.return_value = [7, 8]
-
-            result = self._run(_handle_search(client, {}))
-
-            text = result.content[0].text
-            assert "Feature request" in text
-            assert "Enhancement" in text
-            assert "status: new" in text
-            assert "owner: dev1" in text
-            # Verify gather_limited was called
-            mock_gather.assert_called_once()
-
-    def test_search_partial_fetch_failure_reports_failed_ids(self):
-        """A ticket that fails to fetch is excluded but explained, not silently dropped.
-
-        Reproduces the ticket_search total/showing mismatch from ticket #22:
-        total=2, showing=1 with no indication a fetch failed.
-        """
         client = _spec_client()
 
-        def _get_ticket_side_effect(tid):
-            if tid == 15:
-                raise xmlrpc.client.Fault(500, "temporary failure")
-            return [
-                tid,
-                "20260101T00:00:00",
-                "20260101T00:00:00",
-                {
-                    "summary": f"Ticket {tid}",
-                    "status": "new",
-                    "owner": "alice",
-                },
-            ]
+        result = self._search(client, {}, [])
 
-        async def _fake_run_sync_limited(func, *args, **kwargs):
-            return _get_ticket_side_effect(*args, **kwargs)
+        assert isinstance(result, types.CallToolResult)
+        text = result.content[0].text
+        assert "No tickets found" in text
+        assert result.structuredContent["tickets"] == []
+        assert result.structuredContent["total"] == 0
+        client.get_tickets.assert_not_called()
 
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync_limited",
-                side_effect=_fake_run_sync_limited,
+    def test_search_with_ticket_details(self):
+        """Search shows the details of each ticket get_tickets returned."""
+        client = _spec_client()
+        tickets = {
+            7: self._ticket(7, summary="Feature request", owner="dev1"),
+            8: self._ticket(
+                8,
+                summary="Enhancement",
+                status="accepted",
+                owner="dev2",
             ),
-        ):
-            mock_run_sync.return_value = [10, 15]
+        }
 
+        result = self._search(client, {}, [7, 8], tickets)
+
+        text = result.content[0].text
+        assert "Feature request" in text
+        assert "Enhancement" in text
+        assert "status: new" in text
+        assert "owner: dev1" in text
+        assert "status: accepted" in text
+
+    def _sent_queries(self, args):
+        """Every query string _handle_search sends to search_tickets
+        (the search matches nothing, so nothing is fetched)."""
+        client = _spec_client()
+        sent = []
+
+        async def _fake_run_sync(func, *a, **kw):
+            if func is client.search_tickets:
+                sent.append(a[0])
+                return []
+            raise AssertionError(f"unexpected target {func!r}")
+
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync",
+            side_effect=_fake_run_sync,
+        ):
+            self._run(_handle_search(client, args))
+        return sent
+
+    def test_search_wire_query_is_unpaged(self):
+        """Trac pages ticket.query at 100 unless max=0 is in the query,
+        so the handler appends it; a caller's own max or page is kept
+        (Trac #290). Asserts on the argument run_sync hands to
+        search_tickets."""
+        cases = [
+            ({}, "status!=closed&max=0"),
+            ({"query": "owner=x"}, "owner=x&max=0"),
+            ({"query": "status=new&max=5"}, "status=new&max=5"),
+            ({"query": "status=new&page=2"}, "status=new&page=2"),
+            ({"query": ""}, "max=0"),
+            # "max" inside a value or a longer name is not the param.
+            ({"query": "keywords~=maxim"}, "keywords~=maxim&max=0"),
+            ({"query": "summary=max=1"}, "summary=max=1&max=0"),
+            ({"query": "maxx=1"}, "maxx=1&max=0"),
+        ]
+        for args, expected in cases:
+            assert self._sent_queries(args) == [expected], args
+
+    def test_search_total_counts_past_100(self):
+        """340 matches: total is 340, only max_results are fetched, in
+        one get_tickets call and no per-ticket get_ticket (Trac #290)."""
+        client = _spec_client()
+        ids = list(range(1, 341))
+        calls = []
+
+        async def _fake_run_sync(func, *a, **kw):
+            if func is client.search_tickets:
+                return list(ids)
+            if func is client.get_tickets:
+                calls.append(list(a[0]))
+                return {tid: self._ticket(tid) for tid in a[0]}
+            raise AssertionError(f"unexpected target {func!r}")
+
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync",
+            side_effect=_fake_run_sync,
+        ):
             result = self._run(_handle_search(client, {}))
 
-            assert isinstance(result, types.CallToolResult)
-            assert result.structuredContent["total"] == 2
-            assert result.structuredContent["showing"] == 1
-            assert result.structuredContent["failed_ids"] == [15]
-            assert "#10" in result.content[0].text
-            assert (
-                "#15" not in result.content[0].text.split("Warning")[0]
+        assert result.structuredContent["total"] == 340
+        assert result.structuredContent["showing"] == 10
+        assert calls == [ids[:10]]
+        client.get_ticket.assert_not_called()
+        text = result.content[0].text
+        assert "Found 340 tickets (showing 10):" in text
+        assert "Use max_results to see more." in text
+
+    def test_search_hint_when_max_results_is_already_100(self):
+        """With max_results at its 100 ceiling, "use max_results" is
+        useless: the text says it stops at 100 and to narrow the query."""
+        client = _spec_client()
+
+        result = self._search(
+            client, {"max_results": 100}, list(range(1, 341))
+        )
+
+        assert result.structuredContent["total"] == 340
+        assert result.structuredContent["showing"] == 100
+        text = result.content[0].text
+        assert "Found 340 tickets (showing 100):" in text
+        assert "Use max_results to see more." not in text
+        assert "max_results stops at 100" in text
+        assert "narrow the query" in text
+        assert "id=101..200" in text
+
+    def test_search_hint_over_100_with_smaller_max_results(self):
+        """total > 100 but max_results < 100 can still be raised, so the
+        plain hint stays."""
+        client = _spec_client()
+
+        result = self._search(
+            client, {"max_results": 20}, list(range(1, 151))
+        )
+
+        text = result.content[0].text
+        assert "Use max_results to see more." in text
+        assert "narrow the query" not in text
+
+    def test_search_no_hint_when_everything_is_shown(self):
+        """No hint when total <= max_results."""
+        client = _spec_client()
+
+        result = self._search(client, {}, [1, 2, 3])
+
+        assert "max_results" not in result.content[0].text
+
+    def test_search_partial_fetch_failure_reports_failed_ids(self):
+        """A ticket absent from get_tickets' result is excluded but
+        explained, not silently dropped; the others keep their order.
+
+        Reproduces the ticket_search total/showing mismatch from ticket #22:
+        total=3, showing=2 with no indication a fetch failed.
+        """
+        client = _spec_client()
+        tickets = {10: self._ticket(10), 20: self._ticket(20)}
+
+        result = self._search(client, {}, [10, 15, 20], tickets)
+
+        assert isinstance(result, types.CallToolResult)
+        assert result.structuredContent["total"] == 3
+        assert result.structuredContent["showing"] == 2
+        assert result.structuredContent["failed_ids"] == [15]
+        assert [
+            t["id"] for t in result.structuredContent["tickets"]
+        ] == [
+            10,
+            20,
+        ]
+        text = result.content[0].text
+        assert "#10" in text
+        assert "#15" not in text.split("Warning")[0]
+        assert "failed to load 1 ticket(s)" in text
+        assert "#15" in text
+
+    def test_search_results_follow_the_order_of_the_ids(self):
+        """get_tickets returns a dict; the listing keeps the order Trac
+        returned the ids in, whatever order the dict has."""
+        client = _spec_client()
+        tickets = {tid: self._ticket(tid) for tid in (3, 1, 2)}
+
+        result = self._search(client, {}, [1, 2, 3], tickets)
+
+        assert [
+            t["id"] for t in result.structuredContent["tickets"]
+        ] == [
+            1,
+            2,
+            3,
+        ]
+
+    def test_search_transport_error_propagates(self):
+        """A transport error from get_tickets is an error response, not
+        every id marked failed."""
+        client = _spec_client()
+
+        async def _fake_run_sync(func, *a, **kw):
+            if func is client.search_tickets:
+                return [1, 2]
+            raise requests.ConnectionError("refused")
+
+        registry = ToolRegistry(TICKET_READ_SPECS)
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync",
+            side_effect=_fake_run_sync,
+        ):
+            result = self._run(
+                registry.call_tool("ticket_search", {}, client)
             )
-            assert (
-                "failed to load 1 ticket(s)" in result.content[0].text
-            )
-            assert "#15" in result.content[0].text
+
+        assert result.isError is True
+        assert "failed to load" not in result.content[0].text
 
     def test_search_url_keeps_instance_path(self):
         """A trac_url with an instance path keeps it in each result's
         url: https://trac.example.com/proj/ticket/10."""
         client = _spec_client("https://trac.example.com/proj")
 
-        async def _fake_run_sync_limited(func, *args, **kwargs):
-            return [
-                args[0],
-                "20260101T00:00:00",
-                "20260101T00:00:00",
-                {
-                    "summary": "Pathed",
-                    "status": "new",
-                    "owner": "alice",
-                },
-            ]
+        result = self._search(client, {}, [10])
 
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync_limited",
-                side_effect=_fake_run_sync_limited,
-            ),
-        ):
-            mock_run_sync.return_value = [10]
-
-            result = self._run(_handle_search(client, {}))
-
-            url = "https://trac.example.com/proj/ticket/10"
-            assert result.structuredContent["tickets"][0]["url"] == url
-            assert url in result.content[0].text
+        url = "https://trac.example.com/proj/ticket/10"
+        assert result.structuredContent["tickets"][0]["url"] == url
+        assert url in result.content[0].text
 
     def test_search_unset_fields_show_empty_not_none(self):
         """Trac returns the key with value None for a field never set;
         the line and structuredContent show "" (Trac #141)."""
         client = _spec_client()
+        tickets = {
+            10: self._ticket(
+                10,
+                summary=None,
+                status=None,
+                owner=None,
+                milestone=None,
+            )
+        }
 
-        async def _fake_run_sync_limited(func, *args, **kwargs):
-            return [
-                args[0],
-                "20260101T00:00:00",
-                "20260101T00:00:00",
-                {
-                    "summary": None,
-                    "status": None,
-                    "owner": None,
-                    "milestone": None,
-                },
-            ]
+        result = self._search(client, {}, [10], tickets)
 
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync_limited",
-                side_effect=_fake_run_sync_limited,
-            ),
-        ):
-            mock_run_sync.return_value = [10]
-
-            result = self._run(_handle_search(client, {}))
-
-            text = result.content[0].text
-            assert "None" not in text
-            # The shape, not just the token: labels kept, slots empty.
-            assert (
-                "- #10:  (status: , owner: , milestone: ) - "
-                "https://trac.example.com/ticket/10"
-            ) in text.splitlines()
-            ticket = result.structuredContent["tickets"][0]
-            for name in ("summary", "status", "owner", "milestone"):
-                assert ticket[name] == "", name
+        text = result.content[0].text
+        assert "None" not in text
+        # The shape, not just the token: labels kept, slots empty.
+        assert (
+            "- #10:  (status: , owner: , milestone: ) - "
+            "https://trac.example.com/ticket/10"
+        ) in text.splitlines()
+        ticket = result.structuredContent["tickets"][0]
+        for name in ("summary", "status", "owner", "milestone"):
+            assert ticket[name] == "", name
 
     def test_search_lists_the_milestone_of_each_ticket(self):
         """Each line and each structured ticket carries the milestone, so
@@ -3710,52 +3723,31 @@ class TestHandleTicketSearch:
         ticket belongs to which without one ticket_get per ticket."""
         client = _spec_client()
         milestones = {10: "v2.0", 11: "v2.1", 12: ""}
+        tickets = {
+            tid: self._ticket(tid, milestone=m)
+            for tid, m in milestones.items()
+        }
 
-        async def _fake_run_sync_limited(func, *args, **kwargs):
-            return [
-                args[0],
-                "20260101T00:00:00",
-                "20260101T00:00:00",
-                {
-                    "summary": f"Ticket {args[0]}",
-                    "status": "new",
-                    "owner": "alice",
-                    "milestone": milestones[args[0]],
-                },
-            ]
+        result = self._search(
+            client, {"query": "milestone^=v2."}, [10, 11, 12], tickets
+        )
 
-        with (
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync"
-            ) as mock_run_sync,
-            patch(
-                "trac_mcp_server.mcp.tools.ticket_read.run_sync_limited",
-                side_effect=_fake_run_sync_limited,
-            ),
-        ):
-            mock_run_sync.return_value = [10, 11, 12]
-
-            result = self._run(
-                _handle_search(client, {"query": "milestone^=v2."})
-            )
-
-            lines = result.content[0].text.splitlines()
-            assert (
-                "- #10: Ticket 10 (status: new, owner: alice, "
-                "milestone: v2.0) - https://trac.example.com/ticket/10"
-            ) in lines
-            assert (
-                "- #11: Ticket 11 (status: new, owner: alice, "
-                "milestone: v2.1) - https://trac.example.com/ticket/11"
-            ) in lines
-            assert (
-                "- #12: Ticket 12 (status: new, owner: alice, "
-                "milestone: ) - https://trac.example.com/ticket/12"
-            ) in lines
-            assert [
-                t["milestone"]
-                for t in result.structuredContent["tickets"]
-            ] == ["v2.0", "v2.1", ""]
+        lines = result.content[0].text.splitlines()
+        assert (
+            "- #10: Ticket 10 (status: new, owner: alice, "
+            "milestone: v2.0) - https://trac.example.com/ticket/10"
+        ) in lines
+        assert (
+            "- #11: Ticket 11 (status: new, owner: alice, "
+            "milestone: v2.1) - https://trac.example.com/ticket/11"
+        ) in lines
+        assert (
+            "- #12: Ticket 12 (status: new, owner: alice, "
+            "milestone: ) - https://trac.example.com/ticket/12"
+        ) in lines
+        assert [
+            t["milestone"] for t in result.structuredContent["tickets"]
+        ] == ["v2.0", "v2.1", ""]
 
     def test_search_xmlrpc_fault(self):
         """XML-RPC fault during search produces structured error."""
