@@ -1731,19 +1731,24 @@ class TracWikiRenderer(mistune.BaseRenderer):
         if not rest.startswith("<!--"):
             return html + "\n"
         blocks: list[str] = []
-        while rest.startswith("<!--"):
-            end = rest.find("-->", 2)
+        # An index, not a shrinking slice: a line of thousands of comments
+        # would copy the rest of the block once per comment.
+        pos, size = 0, len(rest)
+        while rest.startswith("<!--", pos):
+            end = rest.find("-->", pos + 2)
             unterminated = end == -1
             if unterminated:
-                body, rest = rest[4:], ""
+                body, pos = rest[pos + 4 :], size
             else:
-                body, rest = rest[4:end], rest[end + 3 :].lstrip(" \t")
+                body, pos = rest[pos + 4 : end], end + 3
+                while pos < size and rest[pos] in " \t":
+                    pos += 1
             block = self._comment_block(body)
             if block:
                 blocks.append(block)
             if unterminated:
                 self.html_comment_events.append("unterminated")
-        tail = rest + "\n" if rest.strip() else ""
+        tail = rest[pos:] + "\n" if rest[pos:].strip() else ""
         if not blocks:
             return tail
         # Text on the closing line follows the last block on the next line,
