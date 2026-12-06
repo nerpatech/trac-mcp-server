@@ -559,7 +559,7 @@ def _after_scheme_run(
     whitespace, and gives up at once on a character the pattern never
     allows (`[`, `]`, `>`, `)`).
 
-    With `delimiters_end_token` a `*` ends the token as whitespace does,
+    With `delimiters_end_token` a `*` (or `~`) ends the token as whitespace does,
     and so does a `_` unless the character before it is alphanumeric
     (`str.isalnum()`, so Unicode letters and digits count): as in
     CommonMark, an intraword `_` cannot open or close emphasis, while an
@@ -568,8 +568,9 @@ def _after_scheme_run(
     is a boundary there and the token starts after it (`*x:['a']*` reads
     `x:`; `x:*['a']*` reads nothing). mistune 3.4 parses emphasis over the
     whole source and leaves the delimiters in `src`, so the 3.4 path asks
-    for the same boundary. `~` is not one: no strikethrough plugin is
-    enabled, so it is text. Known residual: an unclosed `*` or `_`
+    for the same boundary. So does `~` (the `~~` of a strikethrough, #294:
+    Trac reads `~~x:[0]~~` as a strike-out around the scheme run `x:`,
+    measured on Trac 1.6). Known residual: an unclosed `*` or `_`
     directly before a bare `word:` (`_x:[0]`) is a boundary here, where 3.2
     reads the whole token; bare `word:` prefixes are being redesigned on
     #264."""
@@ -579,7 +580,7 @@ def _after_scheme_run(
         c = src[i - 1]
         if c.isspace() or (
             delimiters_end_token
-            and (c == "*" or (c == "_" and not _intraword(src, i - 1)))
+            and (c in "*~" or (c == "_" and not _intraword(src, i - 1)))
         ):
             break
         if c in "[]>)":
@@ -958,6 +959,7 @@ def _numeric_bracket_links(md: Any) -> None:
 # addressed by dotted path because a bare name raises ValueError.
 _MISTUNE_PLUGINS = [
     "table",
+    "strikethrough",
     "mistune.plugins.table.table_in_list",
     "mistune.plugins.table.table_in_quote",
     _quoted_bracket_links,
@@ -1389,6 +1391,15 @@ class TracWikiRenderer(mistune.BaseRenderer):
         out.append(escape(text[last:]))
         return "".join(out)
 
+    def strikethrough(self, text: str) -> str:
+        """Render ``~~text~~`` as Trac's strike-out toggle (ticket #294).
+        GFM and LLM Markdown use it constantly, and `html_to_markdown`
+        writes ``<del>`` as ``~~``; before the plugin was enabled the pair
+        reached `text()` as literal prose and Trac struck it through by
+        accident. Children render as emphasis's do. A ``~~`` that pairs
+        with nothing is still literal and gets the toggle escape."""
+        return f"~~{text}~~"
+
     def emphasis(self, text: str) -> str:
         """Render italic text (single emphasis)."""
         return f"''{text}''"
@@ -1530,6 +1541,15 @@ class TracWikiRenderer(mistune.BaseRenderer):
             if child.get("type") == "blank_line":
                 continue  # renders as "" and must not split two paragraphs
             rendered = self.render_tokens([child], state)
+            # A `{{{#!comment}}}` block (#294) starts only at the start of a
+            # line; a tight item's text ends with no newline, so the block
+            # would land on that text's line and render as visible text.
+            if (
+                rendered.startswith("{{{#!comment")
+                and pieces
+                and not pieces[-1].endswith("\n")
+            ):
+                rendered = "\n" + rendered
             is_paragraph = _is_paragraph_token(child)
             if (
                 is_paragraph
@@ -1748,13 +1768,34 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 blocks.append(block)
             if unterminated:
                 self.html_comment_events.append("unterminated")
-        tail = rest[pos:] + "\n" if rest[pos:].strip() else ""
+        tail = self._drop_comments(rest[pos:])
+        tail = tail.rstrip() + "\n\n" if tail.strip() else ""
         if not blocks:
             return tail
         # Text on the closing line follows the last block on the next line,
         # not after a blank line: inside a list item a blank line would end
         # the list (measured on Trac 1.6), a plain line continues the item.
         return "\n\n".join(blocks) + ("\n" if tail else "\n\n") + tail
+
+    def _drop_comments(self, text: str) -> str:
+        """``text`` without its complete ``<!-- ... -->`` comments, each
+        recorded as an inline drop, like `inline_html` (ticket #294). One
+        with no ``-->`` stays as text; found by ``find``, so a run of
+        openers with no closer is not rescanned."""
+        out: list[str] = []
+        pos = 0
+        while True:
+            start = text.find("<!--", pos)
+            if start == -1:
+                break
+            end = text.find("-->", start + 2)
+            if end == -1:
+                break
+            out.append(text[pos:start])
+            self.html_comment_events.append("inline")
+            pos = end + 3
+        out.append(text[pos:])
+        return "".join(out)
 
     def _comment_block(self, body: str) -> str:
         """One HTML comment's body as a ``{{{#!comment}}}`` block (no
@@ -2612,20 +2653,21 @@ def _has_html_tag(text: str) -> bool:
 
 
 # What `convert_with_warnings` says about each kind of HTML comment event
-# `block_html` / `inline_html` record (ticket #294); `{n}` is how many of that
-# kind there were.
+# `block_html` / `inline_html` record (ticket #294); `{n}` is replaced with how
+# many of that kind there were. Plain `str.replace`, not `str.format`, because
+# the texts hold literal braces.
 _HTML_COMMENT_WARNINGS = {
     "written": (
         "{n} HTML comment block(s) written as hidden "
-        "{{{{{{#!comment}}}}}} blocks."
+        "{{{#!comment}}} blocks."
     ),
     "inline": (
         "{n} inline HTML comment(s) dropped (TracWiki has no inline "
         "comment)."
     ),
     "dropped": (
-        "{n} HTML comment block(s) dropped: the body has a `}}}}` / "
-        "`{{{{` line that would break a {{{{{{#!comment}}}}}} block."
+        "{n} HTML comment block(s) dropped: the body has a `}}}` / "
+        "`{{{` line that would break a {{{#!comment}}} block."
     ),
     "unterminated": (
         "An unterminated HTML comment (`<!--` with no `-->`) hides "
@@ -2709,8 +2751,8 @@ def convert_with_warnings(
     # appearance, counting every one of that kind.
     for kind in dict.fromkeys(html_comment_events):
         warnings.append(
-            _HTML_COMMENT_WARNINGS[kind].format(
-                n=html_comment_events.count(kind)
+            _HTML_COMMENT_WARNINGS[kind].replace(
+                "{n}", str(html_comment_events.count(kind))
             )
         )
 

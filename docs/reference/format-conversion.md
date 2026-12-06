@@ -383,7 +383,7 @@ TracWiki:  O(n!^2) and snake!__case!__name and it!''s and a !// b
 > **Note:** Trac reads `'''''`, `'''`, `''`, `**`, `//`, `__`, `~~`, `,,` and `^`
 > as inline on/off toggles anywhere in prose (superscript, underline, italic,
 > ...). Markdown's own emphasis is converted before this, so a token left in
-> the text is literal and is prefixed with `!` as well (ticket #294), under the same exceptions
+> the text is literal and is prefixed with `!` as well (ticket #294; `~~x~~` is Markdown strikethrough and converts to Trac's `~~x~~`, only an unpaired `~~` is escaped), under the same exceptions
 > as CamelCase words (code, a link's label, a bare URL or TracLink, `[[...]]`).
 > A Markdown `\*\*stars\*\*` (literal stars) is stored `!**stars!**`.
 

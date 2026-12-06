@@ -3264,3 +3264,78 @@ def test_converted_quote_runs_pass_the_gate_end_to_end():
         )
         == []
     )
+
+
+# ---------------------------------------------------------------------
+# Ticket #294 review R2: the bold decision is count-based. The stored
+# TracWiki holds markup (code, links, emphasis) where the render holds
+# plain text, so a span keyed on the source text never matched the
+# render's key and the blocking check refused a correct write.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tracwiki, html",
+    [
+        ("a !** `x` !** b", "<p>a ** <code>x</code> ** b</p>"),
+        (
+            "a !** [http://u l] !** b",
+            '<p>a ** <a href="/u">l</a> ** b</p>',
+        ),
+        ("a !** ''e'' !** b", "<p>a ** <em>e</em> ** b</p>"),
+    ],
+    ids=["code", "link", "emphasis"],
+)
+def test_an_escaped_bold_pair_around_markup_is_not_refused(
+    tracwiki, html
+):
+    assert _bold_findings(html, tracwiki) == []
+
+
+def test_converted_bold_pair_around_markup_is_not_refused():
+    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.preview.gate import classify
+
+    for markdown, html in [
+        (r"a \*\* `x` \*\* b", "<p>a ** <code>x</code> ** b</p>"),
+        (
+            r"a \*\* [l](http://u) \*\* b",
+            '<p>a ** <a href="http://u">l</a> ** b</p>',
+        ),
+        (r"a \*\* *e* \*\* b", "<p>a ** <em>e</em> ** b</p>"),
+    ]:
+        tracwiki = markdown_to_tracwiki(markdown)
+        warnings = build_warnings(
+            markdown,
+            tracwiki,
+            extract_facts(html),
+            probes={},
+            check_targets=False,
+            source_format="markdown",
+        )
+        blocking, _ = classify(warnings)
+        assert blocking == [], (markdown, tracwiki, blocking)
+
+
+def test_one_escaped_pair_and_one_unescaped_bold_still_refuses_either_order():
+    html = "<p>**a** and **b**</p>"
+    for tracwiki in ("!**a!** and **b**", "**a** and !**b!**"):
+        assert len(_bold_findings(html, tracwiki)) == 1, tracwiki
+
+
+def test_an_odd_escaped_token_skips_floor_half():
+    # Three tokens: one pair skipped, a second match is reported.
+    html = "<p>**a** **b**</p>"
+    assert len(_bold_findings(html, "!**a!** !**")) == 1
+    assert _bold_findings(html, "!**a!** !**b!**") == []
+
+
+def test_the_evidence_names_the_match_no_escaped_span_explains():
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "!**x!** and **y**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**y**"]
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "**x** and !**y!**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**x**"]

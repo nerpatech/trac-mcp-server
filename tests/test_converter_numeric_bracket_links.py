@@ -247,9 +247,10 @@ EMPHASIS_AND_HTML = {
         "x:_[0]_",
         "x:''![0]''",
     ),
-    # `~` is no delimiter (no strikethrough plugin), so `~~x:` is no scheme
-    # run and the shape is escaped.
-    "tildes are not delimiters": ("~~x:[0]~~", "!~~x:![0]!~~"),
+    # `~~` is strikethrough (#294), a delimiter like `_`: `x:` is a scheme
+    # run all the same, so the shape is not escaped. Escaped, Trac reads
+    # `~~x:![0]~~` as an InterTrac link to `![0` (measured on Trac 1.6).
+    "strikethrough before a scheme run": ("~~x:[0]~~", "~~x:[0]~~"),
     # `<a name=q>` sets `in_link` in mistune, but is no link label.
     "inside an inline-html anchor": (
         "<a name=q> y[0] z",

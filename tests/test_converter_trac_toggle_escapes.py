@@ -216,6 +216,77 @@ class TestNoNewWarnings:
         assert result.text == "O(n!^2) and it!''s and a!//b"
 
 
+class TestStrikethrough:
+    """R3: Markdown `~~x~~` is strikethrough (GFM; html_to_markdown writes
+    `<del>` as `~~`), so it is converted, not escaped. Only a `~~` that
+    pairs with nothing is literal text and gets the toggle escape."""
+
+    def test_pair_is_strikethrough(self):
+        assert markdown_to_tracwiki("x ~~old~~ y") == "x ~~old~~ y"
+
+    def test_escaped_tildes_are_literal(self):
+        assert markdown_to_tracwiki(r"\~\~x\~\~") == "!~~x!~~"
+        assert (
+            markdown_to_tracwiki(r"a \~\~tilde\~\~ b")
+            == "a !~~tilde!~~ b"
+        )
+
+    def test_unpaired_is_escaped(self):
+        assert markdown_to_tracwiki("a~~b") == "a!~~b"
+        assert markdown_to_tracwiki("a ~~ b") == "a !~~ b"
+
+    def test_inner_tokens_are_escaped_like_in_emphasis(self):
+        assert markdown_to_tracwiki("~~a^b~~") == "~~a!^b~~"
+
+    def test_children_render_like_emphasis(self):
+        assert (
+            markdown_to_tracwiki("~~a **b** `c`~~")
+            == "~~a '''b''' `c`~~"
+        )
+
+    def test_in_a_list_item_and_a_table_cell(self):
+        assert markdown_to_tracwiki("- a ~~b~~ c") == " * a ~~b~~ c"
+        out = markdown_to_tracwiki("| h |\n|---|\n| ~~x~~ y |\n")
+        assert out == "||=h=||\n||~~x~~ y||"
+
+    def test_in_a_heading(self):
+        assert markdown_to_tracwiki("# a ~~b~~ c") == "= a ~~b~~ c ="
+
+    def test_a_strikethrough_in_a_link_label_is_left_as_written(self):
+        assert (
+            markdown_to_tracwiki("[a ~~b~~](http://x)")
+            == "[http://x a ~~b~~]"
+        )
+
+    def test_no_warning(self):
+        assert convert_with_warnings("x ~~old~~ y").warnings == []
+
+    def test_round_trip_of_html_to_markdown_del(self):
+        from trac_mcp_server.converters.html_to_markdown import (
+            trac_html_to_markdown,
+        )
+
+        exported = trac_html_to_markdown(
+            "<p>a <del>gone</del> b ~literal~ and ~~two~~</p>"
+        )
+        markdown = getattr(exported, "text", exported)
+        assert (
+            markdown.strip()
+            == r"a ~~gone~~ b \~literal\~ and \~\~two\~\~"
+        )
+        assert (
+            markdown_to_tracwiki(markdown)
+            == "a ~~gone~~ b ~literal~ and !~~two!~~"
+        )
+
+    @pytest.mark.parametrize("flavor", ["chatgpt", "gemini"])
+    def test_every_flavour_converts_it(self, flavor):
+        assert (
+            markdown_to_tracwiki("x ~~old~~ y", flavor=flavor)
+            == "x ~~old~~ y"
+        )
+
+
 # -- Live: the real renderer on /trac_test ---------------------------------
 
 _LIVE_INPUTS = [

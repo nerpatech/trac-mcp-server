@@ -16,16 +16,22 @@ block early and the rest of the comment would render as wiki markup, so such
 a comment is dropped with a warning instead.
 """
 
+import pytest
+
 from trac_mcp_server.converters.markdown_to_tracwiki import (
     convert_with_warnings,
     markdown_to_tracwiki,
 )
 
-WRITTEN = "{n} HTML comment block(s) written as hidden {{{{{{#!comment}}}}}} blocks."
-INLINE = "{n} inline HTML comment(s) dropped (TracWiki has no inline comment)."
+# Literal texts (no `.format`, whose brace rules once printed `}}` for `}}}`);
+# `%d` stands for the count.
+WRITTEN = (
+    "%d HTML comment block(s) written as hidden {{{#!comment}}} blocks."
+)
+INLINE = "%d inline HTML comment(s) dropped (TracWiki has no inline comment)."
 DROPPED = (
-    "{n} HTML comment block(s) dropped: the body has a `}}}}` / `{{{{` line "
-    "that would break a {{{{{{#!comment}}}}}} block."
+    "%d HTML comment block(s) dropped: the body has a `}}}` / `{{{` line "
+    "that would break a {{{#!comment}}} block."
 )
 UNTERMINATED = (
     "An unterminated HTML comment (`<!--` with no `-->`) hides everything "
@@ -46,12 +52,12 @@ class TestTheTicketInputs:
             result.text
             == "{{{#!comment\nTODO: internal note\n}}}\n\nVisible text."
         )
-        assert result.warnings == [WRITTEN.format(n=1)]
+        assert result.warnings == [WRITTEN % 1]
 
     def test_inline_comment_is_dropped(self):
         result = convert_with_warnings("para <!-- hidden --> end")
         assert result.text == "para  end"
-        assert result.warnings == [INLINE.format(n=1)]
+        assert result.warnings == [INLINE % 1]
 
 
 class TestBlockComments:
@@ -85,7 +91,7 @@ class TestBlockComments:
             result.text
             == "{{{#!comment\nc\n}}}\ntrailing words\n\nNext"
         )
-        assert result.warnings == [WRITTEN.format(n=1)]
+        assert result.warnings == [WRITTEN % 1]
 
     def test_two_consecutive_comments_are_two_blocks(self):
         result = convert_with_warnings("<!-- a -->\n<!-- b -->\n\nT")
@@ -93,7 +99,7 @@ class TestBlockComments:
             result.text
             == "{{{#!comment\na\n}}}\n\n{{{#!comment\nb\n}}}\n\nT"
         )
-        assert result.warnings == [WRITTEN.format(n=2)]
+        assert result.warnings == [WRITTEN % 2]
 
     def test_two_comments_on_one_line_are_two_blocks(self):
         result = convert_with_warnings("<!-- a --><!-- b -->\n\nT")
@@ -101,7 +107,7 @@ class TestBlockComments:
             result.text
             == "{{{#!comment\na\n}}}\n\n{{{#!comment\nb\n}}}\n\nT"
         )
-        assert result.warnings == [WRITTEN.format(n=2)]
+        assert result.warnings == [WRITTEN % 2]
 
     def test_comment_between_paragraphs(self):
         assert (
@@ -145,7 +151,7 @@ class TestBlockComments:
         assert (
             result.text == "{{{#!comment\n{{{#!python `}}}`\n}}}\n\nT"
         )
-        assert result.warnings == [WRITTEN.format(n=1)]
+        assert result.warnings == [WRITTEN % 1]
 
 
 class TestRefusedBodies:
@@ -154,12 +160,12 @@ class TestRefusedBodies:
             "<!--\nnote\n}}}\nmore\n-->\n\nT"
         )
         assert result.text == "T"
-        assert result.warnings == [DROPPED.format(n=1)]
+        assert result.warnings == [DROPPED % 1]
 
     def test_unclosed_opener_drops_the_comment_with_a_warning(self):
         result = convert_with_warnings("<!--\n{{{#!python\n-->\n\nT")
         assert result.text == "T"
-        assert result.warnings == [DROPPED.format(n=1)]
+        assert result.warnings == [DROPPED % 1]
 
     def test_a_good_comment_beside_a_dropped_one_is_kept(self):
         result = convert_with_warnings(
@@ -167,14 +173,14 @@ class TestRefusedBodies:
         )
         assert result.text == "{{{#!comment\nok\n}}}\n\nT"
         assert result.warnings == [
-            WRITTEN.format(n=1),
-            DROPPED.format(n=1),
+            WRITTEN % 1,
+            DROPPED % 1,
         ]
 
     def test_text_after_a_dropped_comment_still_passes_through(self):
         result = convert_with_warnings("<!--\n}}}\n--> tail\n\nT")
         assert result.text == "tail\n\nT"
-        assert result.warnings == [DROPPED.format(n=1)]
+        assert result.warnings == [DROPPED % 1]
 
 
 class TestUnterminated:
@@ -187,12 +193,12 @@ class TestUnterminated:
             == "Intro\n\n{{{#!comment\nnever closed\n\nmore text\n\n"
             "# Heading\n}}}"
         )
-        assert result.warnings == [WRITTEN.format(n=1), UNTERMINATED]
+        assert result.warnings == [WRITTEN % 1, UNTERMINATED]
 
     def test_an_unterminated_comment_with_a_bad_body_is_dropped(self):
         result = convert_with_warnings("Intro\n\n<!-- open\n}}}\nrest")
         assert result.text == "Intro"
-        assert result.warnings == [DROPPED.format(n=1), UNTERMINATED]
+        assert result.warnings == [DROPPED % 1, UNTERMINATED]
 
 
 class TestInlineComments:
@@ -202,7 +208,7 @@ class TestInlineComments:
     def test_several_are_counted_in_one_warning(self):
         result = convert_with_warnings("a <!-- 1 --> b <!-- 2 --> c")
         assert result.text == "a  b  c"
-        assert result.warnings == [INLINE.format(n=2)]
+        assert result.warnings == [INLINE % 2]
 
     def test_a_comment_is_not_html_tags_detected(self):
         result = convert_with_warnings("a <!-- c --> b")
@@ -222,9 +228,9 @@ class TestWarningsOrder:
         )
         result = convert_with_warnings(md)
         assert result.warnings == [
-            INLINE.format(n=2),
-            WRITTEN.format(n=2),
-            DROPPED.format(n=1),
+            INLINE % 2,
+            WRITTEN % 2,
+            DROPPED % 1,
         ]
 
     def test_no_comment_no_comment_warning(self):
@@ -286,7 +292,7 @@ class TestNesting:
             result.text
             == " * a\n\n   {{{#!comment\n   open\n   }}}\n * b"
         )
-        assert result.warnings == [WRITTEN.format(n=1), UNTERMINATED]
+        assert result.warnings == [WRITTEN % 1, UNTERMINATED]
 
 
 class TestInATable:
@@ -297,3 +303,117 @@ class TestInATable:
     def test_a_cell_holding_only_a_comment_is_empty(self):
         md = "| a |\n|---|\n| <!-- c --> |\n"
         assert markdown_to_tracwiki(md) == "||=a=||\n|| ||"
+
+
+class TestWarningTexts:
+    def test_the_dropped_text_prints_the_braces_exactly(self):
+        result = convert_with_warnings("<!--\n}}}\n-->\n\nT")
+        assert result.warnings == [
+            "1 HTML comment block(s) dropped: the body has a `}}}` / `{{{` "
+            "line that would break a {{{#!comment}}} block."
+        ]
+
+    def test_the_written_text_prints_the_braces_exactly(self):
+        result = convert_with_warnings("<!-- c -->")
+        assert result.warnings == [
+            "1 HTML comment block(s) written as hidden {{{#!comment}}} "
+            "blocks."
+        ]
+
+
+class TestCommentAfterTextInAnItem:
+    """R1: a block after the item's text starts on its own line (a `{{{`
+    after text on the marker line renders as visible text on Trac 1.6)."""
+
+    @pytest.mark.parametrize(
+        "markdown, expected",
+        [
+            (
+                "- one\n  <!-- c -->\n- two",
+                " * one\n   {{{#!comment\n   c\n   }}}\n * two",
+            ),
+            (
+                "1. one\n   <!-- c -->\n2. two",
+                " 1. one\n    {{{#!comment\n    c\n    }}}\n 2. two",
+            ),
+            (
+                "- a\n  - one\n    <!-- c -->\n  - two",
+                " * a\n   * one\n     {{{#!comment\n     c\n     }}}\n"
+                "   * two",
+            ),
+            (
+                "- one\n  two\n  <!-- c -->\n- three",
+                " * one\n   two\n   {{{#!comment\n   c\n   }}}\n * three",
+            ),
+            (
+                "- one\n  <!--\n  l1\n  l2\n  -->\n- two",
+                " * one\n   {{{#!comment\n   l1\n   l2\n   }}}\n * two",
+            ),
+            (
+                "10. x\n11. one\n    <!-- c -->\n12. two",
+                " 10. x\n 11. one\n    {{{#!comment\n    c\n    }}}\n"
+                " 12. two",
+            ),
+        ],
+        ids=[
+            "bullet",
+            "ordered",
+            "nested",
+            "soft-break-text",
+            "multi-line",
+            "ordered-two-digit",
+        ],
+    )
+    def test_block_goes_on_its_own_line(self, markdown, expected):
+        result = convert_with_warnings(markdown)
+        assert result.text == expected
+        assert result.warnings == [WRITTEN % 1]
+
+    def test_after_a_paragraph_and_after_a_list_it_still_hides_as_before(
+        self,
+    ):
+        assert (
+            markdown_to_tracwiki("- one\n\n  <!-- c -->\n- two")
+            == " * one\n\n   {{{#!comment\n   c\n   }}}\n * two"
+        )
+        assert (
+            markdown_to_tracwiki("- a\n  - b\n\n  <!-- c -->\n- d")
+            == " * a\n   * b\n\n   {{{#!comment\n   c\n   }}}\n * d"
+        )
+
+
+class TestCommentsAfterText:
+    """R4: a block that continues after its leading comments loses the
+    complete comments in the rest, like inline ones."""
+
+    def test_a_second_comment_after_text_is_dropped_and_counted(self):
+        result = convert_with_warnings("<!-- a --> text <!-- b -->")
+        assert result.text == "{{{#!comment\na\n}}}\ntext"
+        assert result.warnings == [WRITTEN % 1, INLINE % 1]
+
+    def test_several_in_the_rest(self):
+        result = convert_with_warnings(
+            "<!-- a --> x <!-- b --> y <!-- c --> z"
+        )
+        assert result.text == "{{{#!comment\na\n}}}\nx  y  z"
+        assert result.warnings == [WRITTEN % 1, INLINE % 2]
+
+    def test_an_unterminated_one_in_the_rest_is_left_as_text(self):
+        result = convert_with_warnings("<!-- a --> x <!-- b")
+        assert result.text == "{{{#!comment\na\n}}}\nx <!-- b"
+
+    def test_two_leading_comments_with_a_space_between_are_two_blocks(
+        self,
+    ):
+        result = convert_with_warnings("<!-- a --> <!-- b -->\n\nT")
+        assert (
+            result.text
+            == "{{{#!comment\na\n}}}\n\n{{{#!comment\nb\n}}}\n\nT"
+        )
+
+    def test_comment_after_text_in_a_dropped_leading_comment(self):
+        result = convert_with_warnings(
+            "<!--\n}}}\n--> x <!-- b -->\n\nT"
+        )
+        assert result.text == "x\n\nT"
+        assert result.warnings == [DROPPED % 1, INLINE % 1]
