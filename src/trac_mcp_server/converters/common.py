@@ -344,6 +344,11 @@ class ConversionResult:
             which the Markdown-source checks must read. None for the
             default flavour (the source is converted as given) and for
             every other conversion
+        indentation_losses: For a Markdown -> TracWiki conversion made
+            by ``trac-convert``, the code-block indentation losses
+            (``find_code_block_indentation_loss``, #68) found in it,
+            kept structured so ``--to-wiki`` can refuse on them (#295);
+            empty otherwise
     """
 
     text: str
@@ -353,6 +358,7 @@ class ConversionResult:
     warnings: list[str] = field(default_factory=list)
     title: str | None = None
     normalised_source: str | None = None
+    indentation_losses: list[dict] = field(default_factory=list)
 
     # Backward compatibility: tracwiki property returns text
     @property

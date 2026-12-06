@@ -40,7 +40,11 @@ from ..converters.front_matter import (
     split_front_matter,
 )
 from ..converters.html_to_markdown import trac_html_to_markdown
-from ..converters.markdown_to_tracwiki import convert_with_warnings
+from ..converters.markdown_to_tracwiki import (
+    convert_with_warnings,
+    describe_list_item_split,
+    find_list_item_splits,
+)
 from ..core.attachment_payload import coerce_attachment_payload
 from ..core.client import TracClient, WikiPageStoredReadbackFailed
 from ..link_rewrites import (
@@ -49,6 +53,7 @@ from ..link_rewrites import (
     link_map_arg,
     parse_pairs,
 )
+from ..preview.checks import _allowed_codes
 from ..version import cli_version
 from . import assets as export_assets
 
@@ -58,7 +63,7 @@ from . import assets as export_assets
 EXIT_OK = 0
 EXIT_RUNTIME_ERROR = 1  # I/O, clipboard, mutual-exclusion
 EXIT_USAGE_ERROR = 2  # argparse default (not raised by us directly)
-EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text()
+EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text(), or --to-wiki refused a conversion that loses code-block indentation (#295)
 EXIT_TRAC = 4  # Trac client errors (auth, network, protocol) — used by --check-trac and Phases 21-23
 # --to-wiki stored the page, but reading back its new version failed
 # (Trac /trac_mcp_server #140). Distinct from EXIT_TRAC, which means
@@ -1038,9 +1043,10 @@ def convert_text(
         # Ticket #68: a TracWiki `{{{ }}}` block in Markdown input has
         # its body indentation eaten, and nothing else in this pipeline
         # says so -- the conversion succeeds and the output looks
-        # plausible. Reported here rather than raised: unlike the MCP
-        # write tools, this binary stores nothing, so the caller still
-        # holds the input and a stderr line is enough to act on.
+        # plausible. Here it is only reported as a warning, which is
+        # right for stdout, `-o FILE` and `--to-clipboard`: the caller
+        # still holds the input. `--to-wiki` stores the page, so `main`
+        # refuses on `result.indentation_losses` before writing (#295).
         # The Markdown that was converted, for a flavour its normalised
         # text (#216).
         converted_markdown = (
@@ -1048,12 +1054,24 @@ def convert_text(
             if result.normalised_source is not None
             else text
         )
-        result.warnings.extend(
-            describe_indentation_loss(loss)
-            for loss in find_code_block_indentation_loss(
-                converted_markdown, result.text
-            )
+        losses = find_code_block_indentation_loss(
+            converted_markdown, result.text
         )
+        result.indentation_losses = losses
+        result.warnings.extend(
+            describe_indentation_loss(loss) for loss in losses
+        )
+        # Ticket #125: advisory only, as in wiki_file_push;
+        # `preview-checks: allow list_item_split` opts out (#58).
+        if "list_item_split" not in _allowed_codes(
+            converted_markdown, text
+        ):
+            result.warnings.extend(
+                describe_list_item_split(split)
+                for split in find_list_item_splits(
+                    converted_markdown, flavor=flavor
+                )
+            )
         return result
     if render_html is None:
         raise TracConnectionRequired(_TRAC_REQUIRED_MESSAGE)
@@ -1090,7 +1108,9 @@ def main(argv: list[str] | None = None) -> int:
       raised internally by argparse (not by this function directly).
     - 3 (EXIT_CONVERSION_ERROR): the converter raised an unexpected
       exception; a ``trac-convert: conversion failed: <reason>`` message
-      is written to stderr (no traceback).
+      is written to stderr (no traceback). Also ``--to-wiki`` refusing a
+      Markdown conversion that loses code-block indentation (#295):
+      ``trac-convert: refusing to store ...``, nothing stored.
     - 4 (EXIT_TRAC): Trac connectivity, auth, or protocol error from
       --check-trac, --from-wiki, --to-wiki, or the rendering step of
       TracWiki -> Markdown (Trac renders the text and trac-convert
@@ -1463,6 +1483,23 @@ def main(argv: list[str] | None = None) -> int:
 
     # --- write output ---
     if args.to_wiki is not None:
+        # Ticket #295: the page is about to be stored, so a conversion
+        # that strips code-block indentation (#68) is refused, as
+        # wiki_file_push refuses it. An error, so printed under --quiet.
+        if result.indentation_losses:
+            sys.stderr.write(
+                "trac-convert: refusing to store: conversion would strip"
+                " code-block indentation and store syntactically invalid"
+                " content. "
+                + " ".join(
+                    describe_indentation_loss(loss)
+                    for loss in result.indentation_losses
+                )
+                + "\n  pass --from tracwiki to store the file verbatim"
+                " without conversion, or rewrite the block as a Markdown"
+                " fence\n"
+            )
+            return EXIT_CONVERSION_ERROR
         info, write_rc = _put_wiki_page(
             args.to_wiki, result.text, args.wiki_comment, args
         )
