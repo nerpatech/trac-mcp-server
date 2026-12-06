@@ -1121,6 +1121,7 @@ def test_to_wiki_stored_but_readback_failed_still_prints_the_warnings(
         lambda *a, **k: _types.SimpleNamespace(
             text="x\n",
             warnings=["macro [[Foo]] was dropped"],
+            indentation_losses=[],
             source_format="markdown",
         ),
     )

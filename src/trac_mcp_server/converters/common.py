@@ -344,6 +344,11 @@ class ConversionResult:
             which the Markdown-source checks must read. None for the
             default flavour (the source is converted as given) and for
             every other conversion
+        indentation_losses: For a Markdown -> TracWiki conversion made
+            by ``trac-convert``, the code-block indentation losses
+            (``find_code_block_indentation_loss``, #68) found in it,
+            kept structured so ``--to-wiki`` can refuse on them (#295);
+            empty otherwise
     """
 
     text: str
@@ -353,6 +358,7 @@ class ConversionResult:
     warnings: list[str] = field(default_factory=list)
     title: str | None = None
     normalised_source: str | None = None
+    indentation_losses: list[dict] = field(default_factory=list)
 
     # Backward compatibility: tracwiki property returns text
     @property
@@ -922,15 +928,22 @@ def find_code_block_indentation_loss(
     return losses
 
 
-def describe_indentation_loss(loss: dict) -> str:
+def describe_indentation_loss(
+    loss: dict, *, advice: bool = True
+) -> str:
     """One-line message for a `find_code_block_indentation_loss` entry,
-    shared by every surface that reports one as plain text."""
-    return (
+    shared by every surface that reports one as plain text.
+
+    `advice=False` omits the trailing remedy sentence, for a caller that
+    states its own (the `trac-convert --to-wiki` refusal, #295)."""
+    text = (
         f"Code block line {loss['line']} lost leading whitespace in "
         f"conversion ({loss['source_indent']} -> "
         f"{loss['converted_indent']} spaces): {loss['content']!r}. The "
         "stored code would be syntactically invalid -- a TracWiki "
         "{{{ }}} block in Markdown input is not recognised as a code "
-        "construct, so its indentation is eaten. Push it as TracWiki, "
-        "or write the block as a Markdown fence."
+        "construct, so its indentation is eaten."
     )
+    if advice:
+        text += " Push it as TracWiki, or write the block as a Markdown fence."
+    return text
