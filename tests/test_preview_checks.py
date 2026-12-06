@@ -3100,3 +3100,242 @@ def test_bracket_form_without_hash_in_tail_is_unchanged(token, tail):
         _bracket_form_for_captured_token(token, tail)
         == f"[{token} #87]{tail}"
     )
+
+
+# ---------------------------------------------------------------------
+# Ticket #294: the converter now escapes Trac's inline toggles in prose
+# (`**` -> `!**`, `''` -> `!''`, ...). Trac shows the token as typed, so
+# `literal_markup_in_render` (blocking) must not read the Markdown bold
+# the author meant as text, and `quote_run_in_prose` must not read a
+# quote run the source escaped as emphasis that failed to convert.
+# ---------------------------------------------------------------------
+
+
+def _bold_findings(html, tracwiki=""):
+    return [
+        w
+        for w in _literal_markup_findings(html, tracwiki)
+        if w["evidence"]["matched"].startswith("**")
+    ]
+
+
+def test_escaped_bold_is_not_literal_markup():
+    assert (
+        _literal_markup_findings(
+            "<p>Literal **stars** here</p>", "Literal !**stars!** here"
+        )
+        == []
+    )
+
+
+def test_unescaped_bold_still_blocks():
+    found = _bold_findings(
+        "<p>Literal **y** here</p>", "Literal **y** here"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**y**"]
+    assert found[0]["severity"] == "error"
+
+
+def test_with_no_source_an_escaped_looking_bold_still_blocks():
+    found = _bold_findings("<p>**stars**</p>", "")
+    assert [w["evidence"]["matched"] for w in found] == ["**stars**"]
+
+
+def test_an_escaped_bold_does_not_hide_an_unescaped_one_beside_it():
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "!**x!** and **y**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**y**"]
+
+
+def test_an_escape_of_other_text_does_not_whitelist_a_bold():
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "!**y!** and **x**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**x**"]
+
+
+def test_one_escaped_occurrence_skips_one_bold_match():
+    # Two escaped, three in the render: the third is reported.
+    html = "<p>**x** **x** **x**</p>"
+    assert _bold_findings(html, "!**x!** !**x!**") != []
+    assert _bold_findings(html, "!**x!** !**x!** !**x!**") == []
+
+
+def test_an_escaped_bold_with_another_escape_inside_is_skipped():
+    # `a__b` is written `a!__b`; the render shows `**a__b**`.
+    assert _bold_findings("<p>**a__b**</p>", "!**a!__b!**") == []
+
+
+def test_an_escape_inside_code_does_not_whitelist_a_bold():
+    found = _bold_findings(
+        "<p>**x**</p><pre>y</pre>", "{{{\n!**x!**\n}}}\n**x**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**x**"]
+    found = _bold_findings("<p>**x**</p>", "`!**x!**` and **x**")
+    assert [w["evidence"]["matched"] for w in found] == ["**x**"]
+
+
+def test_converted_escaped_stars_pass_the_gate_end_to_end():
+    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.preview.gate import classify
+
+    markdown = r"Literal \*\*stars\*\* and \_\_under\_\_"
+    tracwiki = markdown_to_tracwiki(markdown)
+    assert tracwiki == "Literal !**stars!** and !__under!__"
+    warnings = build_warnings(
+        markdown,
+        tracwiki,
+        extract_facts("<p>Literal **stars** and __under__</p>"),
+        probes={},
+        check_targets=False,
+        source_format="markdown",
+    )
+    blocking, _ = classify(warnings)
+    assert blocking == [], blocking
+    assert [
+        w
+        for w in warnings
+        if w["code"] == "broken_inline_markup_in_render"
+    ] == []
+
+
+def _quote_run_findings(html, tracwiki=""):
+    return [
+        w
+        for w in build_warnings(
+            None,
+            tracwiki,
+            extract_facts(html),
+            probes={},
+            check_targets=False,
+        )
+        if w["code"] == "broken_inline_markup_in_render"
+        and w["evidence"]["pattern"] == "quote_run_in_prose"
+    ]
+
+
+@pytest.mark.parametrize(
+    "tracwiki, rendered",
+    [
+        ("it!''s", "it''s"),
+        ("a!'''b", "a'''b"),
+        ("a!'''''b", "a'''''b"),
+        ("x!'''''!''y", "x'''''''y"),
+        ("x!''''y", "x''''y"),
+    ],
+    ids=["two", "three", "five", "seven", "four"],
+)
+def test_an_escaped_quote_run_is_not_broken_emphasis(
+    tracwiki, rendered
+):
+    assert _quote_run_findings(f"<p>{rendered}</p>", tracwiki) == []
+
+
+def test_an_unescaped_quote_run_still_warns_beside_an_escaped_one():
+    found = _quote_run_findings(
+        "<p>it''s and '''bold'' stayed</p>",
+        "it!''s and '''bold'' stayed",
+    )
+    assert len(found) == 1
+    assert found[0]["severity"] == "warning"
+
+
+def test_one_escaped_quote_run_skips_one_render_run():
+    html = "<p>a''b c''d</p>"
+    assert _quote_run_findings(html, "a!''b c!''d") == []
+    assert len(_quote_run_findings(html, "a!''b c''d")) == 1
+
+
+def test_a_run_length_the_source_did_not_escape_still_warns():
+    # The source escaped a pair; the render holds a run of three.
+    assert len(_quote_run_findings("<p>a'''b</p>", "a!''b")) == 1
+
+
+def test_converted_quote_runs_pass_the_gate_end_to_end():
+    from trac_mcp_server.converters import markdown_to_tracwiki
+
+    markdown = "it''s and x'''''''y and z''''w"
+    tracwiki = markdown_to_tracwiki(markdown)
+    assert tracwiki == "it!''s and x!'''''!''y and z!''''w"
+    assert (
+        _quote_run_findings(
+            "<p>it''s and x'''''''y and z''''w</p>", tracwiki
+        )
+        == []
+    )
+
+
+# ---------------------------------------------------------------------
+# Ticket #294 review R2: the bold decision is count-based. The stored
+# TracWiki holds markup (code, links, emphasis) where the render holds
+# plain text, so a span keyed on the source text never matched the
+# render's key and the blocking check refused a correct write.
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tracwiki, html",
+    [
+        ("a !** `x` !** b", "<p>a ** <code>x</code> ** b</p>"),
+        (
+            "a !** [http://u l] !** b",
+            '<p>a ** <a href="/u">l</a> ** b</p>',
+        ),
+        ("a !** ''e'' !** b", "<p>a ** <em>e</em> ** b</p>"),
+    ],
+    ids=["code", "link", "emphasis"],
+)
+def test_an_escaped_bold_pair_around_markup_is_not_refused(
+    tracwiki, html
+):
+    assert _bold_findings(html, tracwiki) == []
+
+
+def test_converted_bold_pair_around_markup_is_not_refused():
+    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.preview.gate import classify
+
+    for markdown, html in [
+        (r"a \*\* `x` \*\* b", "<p>a ** <code>x</code> ** b</p>"),
+        (
+            r"a \*\* [l](http://u) \*\* b",
+            '<p>a ** <a href="http://u">l</a> ** b</p>',
+        ),
+        (r"a \*\* *e* \*\* b", "<p>a ** <em>e</em> ** b</p>"),
+    ]:
+        tracwiki = markdown_to_tracwiki(markdown)
+        warnings = build_warnings(
+            markdown,
+            tracwiki,
+            extract_facts(html),
+            probes={},
+            check_targets=False,
+            source_format="markdown",
+        )
+        blocking, _ = classify(warnings)
+        assert blocking == [], (markdown, tracwiki, blocking)
+
+
+def test_one_escaped_pair_and_one_unescaped_bold_still_refuses_either_order():
+    html = "<p>**a** and **b**</p>"
+    for tracwiki in ("!**a!** and **b**", "**a** and !**b!**"):
+        assert len(_bold_findings(html, tracwiki)) == 1, tracwiki
+
+
+def test_an_odd_escaped_token_skips_floor_half():
+    # Three tokens: one pair skipped, a second match is reported.
+    html = "<p>**a** **b**</p>"
+    assert len(_bold_findings(html, "!**a!** !**")) == 1
+    assert _bold_findings(html, "!**a!** !**b!**") == []
+
+
+def test_the_evidence_names_the_match_no_escaped_span_explains():
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "!**x!** and **y**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**y**"]
+    found = _bold_findings(
+        "<p>**x** and **y**</p>", "**x** and !**y!**"
+    )
+    assert [w["evidence"]["matched"] for w in found] == ["**x**"]

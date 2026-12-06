@@ -99,7 +99,7 @@ def test_auto_convert_forwards_the_flavor():
             source_format="markdown",
         )
     )
-    assert default.text == "Energy (E=mc^2) here"
+    assert default.text == "Energy (E=mc!^2) here"
 
 
 # -- chatgpt 3a: inline math --------------------------------------------------
@@ -110,13 +110,13 @@ INLINE_MATH_ROWS = [
         "single",
         "Energy \\(E=mc^2\\) here",
         "Energy `E=mc^2` here",
-        "Energy (E=mc^2) here",
+        "Energy (E=mc!^2) here",
     ),
     (
         "doubled",
         "Energy \\\\(E=mc^2\\\\) here",
         "Energy `E=mc^2` here",
-        "Energy \\(E=mc^2\\) here",
+        "Energy \\(E=mc!^2\\) here",
     ),
     (
         "doubled unescapes underscore and star",

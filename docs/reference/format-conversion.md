@@ -231,6 +231,8 @@ The converter detects potentially lossy conversions and returns warnings:
 
 **Markdown to TracWiki:**
 - HTML tags (may not render correctly)
+- HTML comments: written as hidden `{{{#!comment}}}` blocks, dropped when
+  inline or when the body would break the block, or unterminated (ticket #294)
 - TOC macros (use `[[PageOutline]]` instead)
 
 **TracWiki to Markdown:** the translator's warnings name every lossy
@@ -371,6 +373,36 @@ TracWiki:  !WiFi credentials live in .env.
 > (ticket #27). This does not apply inside code spans/blocks, inside a
 > link's own display text (a TracWiki link label is never re-parsed for
 > WikiFormatting), or inside `[[...]]` / restored macro syntax.
+
+**Trac's inline toggles:**
+```
+Markdown:  O(n^2) and snake__case__name and it''s and a // b
+TracWiki:  O(n!^2) and snake!__case!__name and it!''s and a !// b
+```
+
+> **Note:** Trac reads `'''''`, `'''`, `''`, `**`, `//`, `__`, `~~`, `,,` and `^`
+> as inline on/off toggles anywhere in prose (superscript, underline, italic,
+> ...). Markdown's own emphasis is converted before this, so a token left in
+> the text is literal and is prefixed with `!` as well (ticket #294; `~~x~~` is Markdown strikethrough and converts to Trac's `~~x~~`, only an unpaired `~~` is escaped), under the same exceptions
+> as CamelCase words (code, a link's label, a bare URL or TracLink, `[[...]]`).
+> A Markdown `\*\*stars\*\*` (literal stars) is stored `!**stars!**`.
+
+**HTML comments:**
+```
+Markdown:  <!-- TODO: internal note -->
+
+TracWiki:  {{{#!comment
+           TODO: internal note
+           }}}
+```
+
+> **Note:** Trac escapes the `<` of a comment passed through, so the note
+> would be published as visible text (ticket #294). A block comment is
+> written as a `{{{#!comment}}}` block, which renders nothing (not
+> `#!htmlcomment`, which refuses a body holding `--`); an inline comment is
+> dropped, as TracWiki has none. Each is reported in `warnings`, and a
+> comment whose body has a stray `}}}` or an unclosed `{{{` line is dropped
+> with a warning rather than breaking the block.
 
 ---
 
