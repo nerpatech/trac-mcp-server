@@ -265,13 +265,18 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         client.get_timeline_filters = MagicMock(
             return_value=[("ticket", "Tickets")]
         )
-        fault_string = (
+        # The shape XmlRpcPlugin really sends for a TracError subclass with
+        # a `code`: the message wrapped, under that code (413 here).
+        message = (
             "[timeline-window-too-wide max_daysback=90] the requested "
             "window is 400 days; this Trac's [timeline] max_daysback "
             "allows at most 90."
         )
+        fault_string = (
+            "'%s' while executing 'timeline.getEvents()'" % message
+        )
         client.get_timeline_events = MagicMock(
-            side_effect=xmlrpc.client.Fault(2, fault_string)
+            side_effect=xmlrpc.client.Fault(413, fault_string)
         )
         result = run(
             _handle_search(client, {"start": 100, "stop": 200})
@@ -279,7 +284,8 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         self.assertTrue(result.isError)
         text = text_of(result)
         self.assertIn("Error (validation_error)", text)
-        self.assertIn(fault_string, text)
+        self.assertIn(message, text)
+        self.assertNotIn("while executing", text)
         self.assertIn("90", text.split("Action:")[1])
         self.assertIn("Narrow start/stop", text.split("Action:")[1])
 

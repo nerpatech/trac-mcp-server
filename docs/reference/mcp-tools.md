@@ -3282,7 +3282,7 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
 
 ## timeline_search
 
-**Description:** Search the Trac timeline -- tickets, wiki edits, changesets, milestones and more, ordered together and author-attributed. Each event's title/description/url are rendered server-side as plain text, not TracWiki or Markdown. The server refuses a window wider than its [timeline] max_daysback (Trac default 90 days), so a longer range is read in windows.
+**Description:** Search the Trac timeline -- tickets, wiki edits, changesets, milestones and more, ordered together and author-attributed. Each event's title/description/url are rendered server-side as plain text, not TracWiki or Markdown. The server refuses a window wider than its [timeline] max_daysback + 1 days (Trac default 90, so 91 days), so a longer range is read in windows.
 
 **Permission:** TIMELINE_VIEW. **Needs the `tracrpc_comment` Trac plugin** (`plugins/tracrpc_comment/`, see [plugins/README.md](../../plugins/README.md)): stock XmlRpcPlugin has no timeline methods. Without it the call answers `method_not_available` with an install hint (see the error below).
 
@@ -3342,11 +3342,11 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
   ```
   With `filters` passed the missing method is `timeline.getEvents`.
 
-- **validation_error (window too wide):** `stop - start` exceeds the Trac's `[timeline] max_daysback` (default 90; a negative value lifts the limit). The plugin refuses rather than clamps, because a clamped answer would look like the whole range. The message carries the cap in a `[timeline-window-too-wide max_daysback=N]` marker; read the range in windows of at most N days
+- **validation_error (window too wide):** `stop - start` exceeds `max_daysback + 1` days, the span Trac's own /timeline shows for the Trac's `[timeline] max_daysback` (default 90, so 91 days; a negative value lifts the limit). The plugin refuses rather than clamps, because a clamped answer would look like the whole range. The message carries the cap in a `[timeline-window-too-wide max_daysback=N]` marker; read the range in windows of at most N days
   ```json
   {
     "type": "text",
-    "text": "Error (validation_error): [timeline-window-too-wide max_daysback=90] the requested window is 400 days; this Trac's [timeline] max_daysback allows at most 90. Narrow start/stop, or page through the range in windows of at most 90 days.\n\nAction: This Trac allows a window of at most 90 days. Narrow start/stop, or page through the range in windows of at most 90 days."
+    "text": "Error (validation_error): [timeline-window-too-wide max_daysback=90] the requested window is 400 days; this Trac's [timeline] max_daysback allows at most max_daysback + 1 days (91), the span Trac's own /timeline shows. Narrow start/stop, or page through the range in windows of at most 90 days.\n\nAction: This Trac allows a window of at most 90 days. Narrow start/stop, or page through the range in windows of at most 90 days."
   }
   ```
 

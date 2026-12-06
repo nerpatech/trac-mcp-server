@@ -18,7 +18,7 @@ import mcp.types as types
 
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
-from ...core.faults import is_missing_method_fault
+from ...core.faults import is_missing_method_fault, unwrap_tracrpc_fault
 from .errors import build_error_response, compact_time
 from .registry import ToolSpec
 
@@ -51,8 +51,8 @@ TIMELINE_TOOLS = [
             "author-attributed. Each event's title/description/url are "
             "rendered server-side as plain text, not TracWiki or "
             "Markdown. The server refuses a window wider than its "
-            "[timeline] max_daysback (Trac default 90 days), so a longer "
-            "range is read in windows."
+            "[timeline] max_daysback + 1 days (Trac default 90, so 91 "
+            "days), so a longer range is read in windows."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
@@ -150,12 +150,15 @@ async def _handle_search(
             max_results,
         )
     except xmlrpc.client.Fault as e:
-        too_wide = _WINDOW_TOO_WIDE.search(e.faultString or "")
+        # XmlRpcPlugin wraps a TracError's message as
+        # "'<msg>' while executing '<method>()'"; show the bare message.
+        unwrapped = unwrap_tracrpc_fault(e)
+        too_wide = _WINDOW_TOO_WIDE.search(unwrapped.faultString or "")
         if too_wide:
             days = too_wide.group(1)
             return build_error_response(
                 "validation_error",
-                e.faultString,
+                unwrapped.faultString,
                 "This Trac allows a window of at most %s days. Narrow "
                 "start/stop, or page through the range in windows of at "
                 "most %s days." % (days, days),

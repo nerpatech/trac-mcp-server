@@ -19,7 +19,7 @@ Adds XML-RPC methods that XmlRpcPlugin does not expose:
 | `ticket.getCommentHistory` | read a comment's edit revisions |
 | `ticket.replyToComment` | post a **threaded** reply |
 | `ticket.getChangeAt` | the comment of the change set stored at one microsecond `_ts` (#132) |
-| `timeline.getEvents` / `timeline.getFilters` | the Trac timeline; `getEvents` refuses a window wider than `[timeline] max_daysback` (default 90 days; negative = unlimited) with `[timeline-window-too-wide max_daysback=N]` (#298) |
+| `timeline.getEvents` / `timeline.getFilters` | the Trac timeline; `getEvents` refuses a window wider than `max_daysback + 1` days, the span Trac's own /timeline shows (`[timeline] max_daysback`, default 90; negative = unlimited), under fault code 413 with `[timeline-window-too-wide max_daysback=N]` (#298) |
 | `wiki.putPageIfVersion` | a `wiki.putPage` that refuses a stale version (#129) |
 
 Three components, each enabled by the `tracrpc_comment.*` pattern below:

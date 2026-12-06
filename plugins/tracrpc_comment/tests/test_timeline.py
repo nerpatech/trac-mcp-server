@@ -12,7 +12,12 @@ from trac.perm import PermissionSystem
 from trac.test import EnvironmentStub, MockRequest
 from trac.timeline.api import ITimelineEventProvider
 from trac.util.datefmt import utc
-from tracrpc_comment.timeline import MAX_EVENTS_CAP, TimelineRPC
+from tracrpc_comment.timeline import (
+    MAX_EVENTS_CAP,
+    WINDOW_FAULT_CODE,
+    TimelineRPC,
+    TimelineWindowTooWide,
+)
 
 WHEN = datetime(2026, 9, 17, 12, 0, 0, tzinfo=utc)
 
@@ -103,12 +108,16 @@ class ManyProvider(Component):
     implements(ITimelineEventProvider)
 
     render_calls = 0
+    event_calls = 0
+    filter_calls = 0
     fail_ns = ()
 
     def get_timeline_filters(self, req):
+        ManyProvider.filter_calls += 1
         yield ("many", "Many events")
 
     def get_timeline_events(self, req, start, stop, filters):
+        ManyProvider.event_calls += 1
         if "many" not in (filters or []):
             return
         for n in range(50):
@@ -144,6 +153,36 @@ class MidIterationFailureProvider(Component):
         return "midfail"
 
 
+class MalformedEventsProvider(Component):
+    """Yields malformed events between two good ones."""
+
+    implements(ITimelineEventProvider)
+
+    def get_timeline_filters(self, req):
+        yield ("malformed", "Malformed events")
+
+    def get_timeline_events(self, req, start, stop, filters):
+        if "malformed" not in (filters or []):
+            return
+        yield ("malformed", WHEN, "erin", {"n": 1})
+        yield ("short",)
+        yield None
+        yield {"kind": "dict"}
+        yield ("naive", datetime(2024, 1, 1), "erin", {"n": 2})
+        yield ("nodate", None, "erin", {"n": 3})
+        yield ("strdate", "2024-01-01", "erin", {"n": 4})
+        yield ("six", WHEN, "erin", {"n": 5}, None, None)
+        yield (
+            "malformed",
+            WHEN - timedelta(minutes=1),
+            "erin",
+            {"n": 6},
+        )
+
+    def render_timeline_event(self, context, field, event):
+        return "malformed %s" % field
+
+
 class TimelineRPCTestCase(unittest.TestCase):
     def setUp(self):
         self.env = EnvironmentStub(
@@ -161,6 +200,8 @@ class TimelineRPCTestCase(unittest.TestCase):
         self.start = WHEN - timedelta(days=1)
         self.stop = WHEN + timedelta(days=1)
         ManyProvider.render_calls = 0
+        ManyProvider.event_calls = 0
+        ManyProvider.filter_calls = 0
         ManyProvider.fail_ns = ()
 
     def tearDown(self):
@@ -251,9 +292,9 @@ class TimelineRPCTestCase(unittest.TestCase):
             self._req(), stop - timedelta(days=days), stop, **kw
         )
 
-    def test_window_wider_than_max_daysback_is_refused(self):
+    def test_window_wider_than_the_cap_is_refused(self):
         self.env.config.set("timeline", "max_daysback", "90")
-        with self.assertRaises(TracError) as cm:
+        with self.assertRaises(TimelineWindowTooWide) as cm:
             self._window(400, filters=["fake"])
         message = str(cm.exception)
         self.assertTrue(
@@ -263,26 +304,62 @@ class TimelineRPCTestCase(unittest.TestCase):
             message,
         )
         self.assertIn("400 days", message)
+        self.assertIn("max_daysback + 1 days", message)
+
+    def test_refusal_has_its_own_fault_code(self):
+        with self.assertRaises(TimelineWindowTooWide) as cm:
+            self._window(400, filters=["fake"])
+        self.assertEqual(WINDOW_FAULT_CODE, cm.exception.code)
+        self.assertNotIn(WINDOW_FAULT_CODE, (1, 403, 404, 409, -32601))
+        self.assertIsInstance(cm.exception, TracError)
 
     def test_default_max_daysback_is_90(self):
         with self.assertRaises(TracError) as cm:
-            self._window(91, filters=["fake"])
+            self._window(92, filters=["fake"])
         self.assertIn("max_daysback=90]", str(cm.exception))
 
     def test_refusal_happens_before_any_provider_is_queried(self):
         with self.assertRaises(TracError):
             self._window(400, filters=["many"])
+        self.assertEqual(0, ManyProvider.event_calls)
         self.assertEqual(0, ManyProvider.render_calls)
 
-    def test_window_of_exactly_max_daysback_is_accepted(self):
+    def test_window_of_max_daysback_plus_one_days_is_accepted(self):
+        # Trac's own /timeline shows daysback + 1 days.
         self.env.config.set("timeline", "max_daysback", "90")
-        events = self._window(90, filters=["fake"])
+        events = self._window(91, filters=["fake"])
         self.assertEqual(3, len(events))
+
+    def test_a_microsecond_over_the_span_is_refused(self):
+        self.env.config.set("timeline", "max_daysback", "90")
+        stop = WHEN
+        start = stop - timedelta(days=91, microseconds=1)
+        with self.assertRaises(TimelineWindowTooWide) as cm:
+            self.rpc.getEvents(self._req(), start, stop, ["fake"])
+        # Rounded up, so a refused window never reads as the allowance.
+        self.assertIn("92 days", str(cm.exception))
 
     def test_negative_max_daysback_is_unlimited(self):
         self.env.config.set("timeline", "max_daysback", "-1")
         events = self._window(365 * 5, filters=["fake"])
         self.assertEqual(3, len(events))
+
+    def test_malformed_events_are_skipped_not_fatal(self):
+        events = self._events(filters=["malformed"])
+        self.assertEqual(
+            ["malformed", "malformed"], [e["kind"] for e in events]
+        )
+
+    def test_malformed_events_mixed_with_other_providers(self):
+        events = self._events(filters=["fake", "malformed"])
+        self.assertEqual(5, len(events))
+        self.assertEqual(
+            2, len([e for e in events if e["kind"] == "malformed"])
+        )
+
+    def test_effective_filters_are_computed_once(self):
+        self._events(filters=None)
+        self.assertEqual(1, ManyProvider.filter_calls)
 
     def test_empty_filters_return_before_the_window_check(self):
         self.assertEqual([], self._window(400, filters=[]))
