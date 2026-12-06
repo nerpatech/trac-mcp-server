@@ -90,12 +90,12 @@ Adding a new scenario requires no code changes -- just add the file pair.
 
 | Scenario | Permissions | Expected Tools | Description |
 |----------|-------------|:--------------:|-------------|
-| `readonly` | TICKET_VIEW, WIKI_VIEW, MILESTONE_VIEW | 29 | Read-only agent, no modifications |
-| `ticket_manager` | 10 perms (all ticket + all milestone) | 35 | Ticket/milestone management, no wiki |
+| `readonly` | TICKET_VIEW, WIKI_VIEW, MILESTONE_VIEW | 30 | Read-only agent, no modifications |
+| `ticket_manager` | every ticket permission except `TICKET_EDIT_COMMENT`, plus all milestone permissions | 36 | Ticket/milestone management, no wiki |
 | `wiki_editor` | WIKI_VIEW, WIKI_CREATE, WIKI_MODIFY | 18 | Wiki editing, no tickets or milestones |
-| `full_access` | All 14 permissions | 52 | Unrestricted access to all tools |
+| `full_access` | All 16 permissions | 55 | Unrestricted access to all tools |
 
-System tools (`ping`, `get_server_time`, `list_instances`, `wiki_file_detect_format`) require no permissions and are always available. Tool counts above are pinned to the reference `.expected_tools.txt` files under `scripts/scenarios/` -- regenerate them with `--update-refs` (see below) after adding, removing, or re-permissioning a tool; `agent_scenarios.py` fails loudly on drift, so a stale table here is just documentation lag, not a live risk.
+System tools (`ping`, `get_server_time`, `list_instances`, `wiki_file_detect_format`) require no permissions and are always available. Tool counts above are pinned to the reference `.expected_tools.txt` files under `scripts/scenarios/` -- regenerate them with `--update-refs` (see below) after adding, removing, or re-permissioning a tool. Nothing runs `agent_scenarios.py` automatically; drift is caught in CI by `tests/test_mcp/test_resource_permissions.py` (`test_expected_tools_reference_matches_the_registry` for the reference files and `test_full_access_permissions_cover_every_tool_permission` for `full_access.permissions`). The script itself still has to be run by hand against a live server.
 
 #### Example Permission File
 
@@ -177,6 +177,8 @@ When `--update-refs` is used, the runner overwrites the `.expected_tools.txt` fi
 |------|---------|
 | 0 | All tests/scenarios passed |
 | 1 | One or more tests/scenarios failed, or a fatal error occurred |
+
+A failed `--live` call counts as a scenario failure (exit 1), even when the scenario's tool list matches its reference. `--update-refs` makes no live calls, so combining it with `--live` is refused (exit 2).
 
 ## Example Workflow
 

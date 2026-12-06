@@ -1,5 +1,5 @@
 # Full access agent persona
-# All Trac permissions -- unrestricted tool access.
+# Every permission any tool requires -- unrestricted tool access.
 TICKET_VIEW
 TICKET_CREATE
 TICKET_MODIFY
@@ -14,3 +14,5 @@ MILESTONE_VIEW
 MILESTONE_CREATE
 MILESTONE_MODIFY
 MILESTONE_DELETE
+TICKET_EDIT_COMMENT
+TIMELINE_VIEW

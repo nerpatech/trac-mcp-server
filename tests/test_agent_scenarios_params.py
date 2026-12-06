@@ -23,7 +23,10 @@ import sys
 from pathlib import Path
 
 import pytest
+from mcp import types
 from mcp.client.stdio import get_default_environment
+
+from trac_mcp_server.mcp.tools.errors import build_error_response
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "agent_scenarios.py"
@@ -154,3 +157,83 @@ def test_password_is_no_longer_an_option(capsys):
 
     assert excinfo.value.code == 2
     assert "--password" in capsys.readouterr().err
+
+
+def test_update_refs_with_live_exits_2(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        scenarios.parse_args(["--update-refs", "--live"])
+
+    assert excinfo.value.code == 2
+    assert "cannot be combined" in capsys.readouterr().err
+
+
+def test_update_refs_and_live_alone_are_accepted():
+    assert scenarios.parse_args(["--update-refs"]).update_refs
+    assert scenarios.parse_args(["--live"]).live
+
+
+def _ok(text):
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)],
+        isError=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "ok"),
+    [
+        (_ok("3 tickets"), True),
+        (_ok('{"error_type": "none"} listed'), True),
+        (
+            types.CallToolResult(
+                content=[types.TextContent(type="text", text="boom")],
+                isError=True,
+            ),
+            False,
+        ),
+        (
+            build_error_response(
+                "not_found", "Ticket #1 not found", "Search first."
+            ),
+            False,
+        ),
+    ],
+    ids=[
+        "plain",
+        "mentions-error_type",
+        "is-error",
+        "build_error_response",
+    ],
+)
+def test_live_call_ok_follows_is_error_only(result, ok):
+    assert scenarios.live_call_ok(result) is ok
+
+
+def test_failed_live_tools_are_sorted_and_tolerate_none():
+    assert scenarios.failed_live_tools(None) == []
+    assert scenarios.failed_live_tools(
+        {"b": False, "a": False, "c": True}
+    ) == [
+        "a",
+        "b",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("actual", "expected", "live", "passed"),
+    [
+        ({"a", "b"}, {"a", "b"}, None, True),
+        ({"a", "b"}, {"a", "b"}, {}, True),
+        ({"a", "b"}, {"a", "b"}, {"a": True, "b": True}, True),
+        ({"a", "b"}, {"a", "b"}, {"a": True, "b": False}, False),
+        ({"a"}, {"a", "b"}, {"a": True}, False),
+        ({"a", "b"}, {"a"}, {}, False),
+    ],
+)
+def test_scenario_passed_needs_matching_lists_and_ok_live_calls(
+    actual, expected, live, passed
+):
+    """A failed ``--live`` call fails the scenario (Trac /trac_mcp_server
+    #296)."""
+    module = _load_script()
+    assert module.scenario_passed(actual, expected, live) is passed

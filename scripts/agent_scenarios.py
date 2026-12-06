@@ -37,7 +37,7 @@ from mcp.client.stdio import (
 
 from trac_mcp_server import __version__ as PACKAGE_VERSION
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # Locate the scenarios directory relative to this script
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -55,6 +55,33 @@ SAFE_CALLS: dict[str, dict] = {
     "milestone_list": {},
     "wiki_file_detect_format": {"file_path": "/dev/null"},
 }
+
+
+def scenario_passed(
+    actual_set: set[str],
+    expected_set: set[str],
+    live_results: dict[str, bool] | None,
+) -> bool:
+    """A scenario passes when the tool lists match and every ``--live``
+    call (if any were made) succeeded (Trac /trac_mcp_server #296)."""
+    return actual_set == expected_set and all(
+        (live_results or {}).values()
+    )
+
+
+def live_call_ok(result: types.CallToolResult) -> bool:
+    """A ``--live`` call succeeded when the server did not flag it as an
+    error. ``isError`` is the protocol's signal (``build_error_response``
+    sets it); the text is not searched, since a successful result may
+    mention "error_type" (Trac /trac_mcp_server #296)."""
+    return not result.isError
+
+
+def failed_live_tools(
+    live_results: dict[str, bool] | None,
+) -> list[str]:
+    """Names of the tools whose ``--live`` call failed, sorted."""
+    return sorted(t for t, ok in (live_results or {}).items() if not ok)
 
 
 @dataclass
@@ -256,7 +283,6 @@ async def run_scenario(
                 expected_set = set(expected_tools)
                 extra = sorted(actual_set - expected_set)
                 missing = sorted(expected_set - actual_set)
-                passed = actual_set == expected_set
 
                 # Live tool calls
                 live_results: dict[str, bool] | None = None
@@ -270,16 +296,7 @@ async def run_scenario(
                             result = await session.call_tool(
                                 tool_name, call_args
                             )
-                            # Extract text to check for error indicators
-                            text = "\n".join(
-                                c.text
-                                for c in result.content
-                                if isinstance(c, types.TextContent)
-                            )
-                            is_ok = (
-                                not result.isError
-                                and "error_type" not in text.lower()
-                            )
+                            is_ok = live_call_ok(result)
                             live_results[tool_name] = is_ok
                             log.debug(
                                 "Scenario %s: %s call %s -> %s",
@@ -299,7 +316,9 @@ async def run_scenario(
 
                 return ScenarioResult(
                     name=name,
-                    passed=passed,
+                    passed=scenario_passed(
+                        actual_set, expected_set, live_results
+                    ),
                     expected_tools=expected_tools,
                     actual_tools=actual_tools,
                     extra_tools=extra,
@@ -416,6 +435,9 @@ async def async_main(args: argparse.Namespace) -> int:
             print(
                 f"  PASS: {len(result.actual_tools)} tools match expected"
             )
+        elif not (result.extra_tools or result.missing_tools):
+            failed_live = failed_live_tools(result.live_results)
+            print(f"  FAIL: live call failed: {', '.join(failed_live)}")
         else:
             print("  FAIL: tool list mismatch")
             if result.extra_tools:
@@ -456,19 +478,27 @@ async def async_main(args: argparse.Namespace) -> int:
                 if s.error:
                     print(f"  - {s.name}: {s.error}")
                 else:
-                    extra_str = (
-                        f" +{len(s.extra_tools)}"
-                        if s.extra_tools
-                        else ""
-                    )
-                    missing_str = (
-                        f" -{len(s.missing_tools)}"
-                        if s.missing_tools
-                        else ""
-                    )
-                    print(
-                        f"  - {s.name}: mismatch{extra_str}{missing_str}"
-                    )
+                    parts = []
+                    if s.extra_tools or s.missing_tools:
+                        extra_str = (
+                            f" +{len(s.extra_tools)}"
+                            if s.extra_tools
+                            else ""
+                        )
+                        missing_str = (
+                            f" -{len(s.missing_tools)}"
+                            if s.missing_tools
+                            else ""
+                        )
+                        parts.append(
+                            f"mismatch{extra_str}{missing_str}"
+                        )
+                    failed_live = failed_live_tools(s.live_results)
+                    if failed_live:
+                        parts.append(
+                            f"live call failed: {', '.join(failed_live)}"
+                        )
+                    print(f"  - {s.name}: {'; '.join(parts)}")
 
     return 0 if suite.failed == 0 else 1
 
@@ -564,8 +594,18 @@ Examples:
     return parser
 
 
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse the command line; ``--update-refs`` with ``--live`` is
+    refused (exit 2), since the update path makes no live calls."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.update_refs and args.live:
+        parser.error("--update-refs and --live cannot be combined")
+    return args
+
+
 def main():
-    args = build_parser().parse_args()
+    args = parse_args()
     sys.exit(asyncio.run(async_main(args)))
 
 
