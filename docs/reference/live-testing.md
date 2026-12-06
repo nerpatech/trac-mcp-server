@@ -91,7 +91,7 @@ Adding a new scenario requires no code changes -- just add the file pair.
 | Scenario | Permissions | Expected Tools | Description |
 |----------|-------------|:--------------:|-------------|
 | `readonly` | TICKET_VIEW, WIKI_VIEW, MILESTONE_VIEW | 30 | Read-only agent, no modifications |
-| `ticket_manager` | 10 perms (all ticket + all milestone) | 36 | Ticket/milestone management, no wiki |
+| `ticket_manager` | every ticket permission except `TICKET_EDIT_COMMENT`, plus all milestone permissions | 36 | Ticket/milestone management, no wiki |
 | `wiki_editor` | WIKI_VIEW, WIKI_CREATE, WIKI_MODIFY | 18 | Wiki editing, no tickets or milestones |
 | `full_access` | All 16 permissions | 55 | Unrestricted access to all tools |
 
@@ -178,7 +178,7 @@ When `--update-refs` is used, the runner overwrites the `.expected_tools.txt` fi
 | 0 | All tests/scenarios passed |
 | 1 | One or more tests/scenarios failed, or a fatal error occurred |
 
-A failed `--live` call counts as a scenario failure (exit 1), even when the scenario's tool list matches its reference.
+A failed `--live` call counts as a scenario failure (exit 1), even when the scenario's tool list matches its reference. `--update-refs` makes no live calls, so combining it with `--live` is refused (exit 2).
 
 ## Example Workflow
 

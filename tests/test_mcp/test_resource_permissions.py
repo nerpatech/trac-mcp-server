@@ -272,13 +272,9 @@ def test_full_access_permissions_cover_every_tool_permission():
     name each permission any registered tool requires (Trac
     /trac_mcp_server #296: TICKET_EDIT_COMMENT and TIMELINE_VIEW were
     missing, hiding ticket_comment_edit and timeline_search)."""
-    granted = {
-        line.strip()
-        for line in (SCENARIOS / "full_access.permissions")
-        .read_text()
-        .splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    }
+    granted = load_permissions_file(
+        SCENARIOS / "full_access.permissions"
+    )
     required = set().union(*(spec.permissions for spec in SPECS))
     assert required, "registry specs declare no permissions"
     assert required <= granted, sorted(required - granted)
