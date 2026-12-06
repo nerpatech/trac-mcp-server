@@ -10,19 +10,41 @@ This module aggregates the ``ITimelineEventProvider`` extension point, which
 is the same source the /timeline page and its RSS feed are built from.
 """
 
-from trac.core import Component, ExtensionPoint, implements
+from datetime import datetime, timedelta
+
+from trac.core import Component, ExtensionPoint, TracError, implements
 from trac.timeline.api import ITimelineEventProvider
 from trac.util.html import plaintext
 from tracrpc.api import IXMLRPCHandler
 from tracrpc.util import web_context
 
-__all__ = ["TimelineRPC"]
+__all__ = ["TimelineRPC", "TimelineWindowTooWide", "WINDOW_FAULT_CODE"]
 
 # Refuse to build a response larger than this even if asked, so a wide
 # date range cannot turn into an unbounded XML payload.
 MAX_EVENTS_CAP = 1000
 
 DEFAULT_MAX_EVENTS = 100
+
+# Trac's own default for [timeline] max_daysback, which its UI clamps
+# `daysback` to. Read here from the same option, because the timeline module
+# that owns it may be disabled while this component is not.
+DEFAULT_MAX_DAYSBACK = 90
+
+WINDOW_MARKER = "[timeline-window-too-wide max_daysback=%d]"
+
+#: The XML-RPC ``faultCode`` of a refused window. As for
+#: ``wiki_put.CONFLICT_FAULT_CODE``, XmlRpcPlugin's ``send_rpc_error`` sends
+#: a plain ``TracError`` subclass under ``e.code or 1``. 413 (HTTP Payload
+#: Too Large) is used by neither XmlRpcPlugin (-32601, 403, 404, 1) nor
+#: ``wiki_put`` (409).
+WINDOW_FAULT_CODE = 413
+
+
+class TimelineWindowTooWide(TracError):
+    """``stop - start`` exceeds what ``[timeline] max_daysback`` allows."""
+
+    code = WINDOW_FAULT_CODE
 
 
 class TimelineRPC(Component):
@@ -83,6 +105,17 @@ class TimelineRPC(Component):
         from `timeline.getFilters`; omit it for all of them. `max_results`
         is capped at 1000.
 
+        The window must not be wider than `max_daysback + 1` days, the span
+        Trac's own /timeline shows for this Trac's `[timeline] max_daysback`
+        (default 90; a negative value lifts the limit). A wider window is
+        refused with a `TimelineWindowTooWide` (fault code 413) whose
+        message starts `[timeline-window-too-wide max_daysback=N]`, never
+        silently clamped: a clamped answer would look like the complete
+        history. Read a longer range in windows of at most N days.
+
+        Events a provider yields that are not a 4- or 5-tuple with a
+        timezone-aware `datetime` second member are skipped and logged.
+
         Each event is a struct with `kind`, `date`, `author`, `title`,
         `description` and `url`. `title` and `description` are plain text --
         the provider's own rendering with markup stripped -- and `url` is
@@ -101,44 +134,100 @@ class TimelineRPC(Component):
             # the opposite of what the caller asked for.
             return []
 
+        max_daysback = self.config.getint(
+            "timeline", "max_daysback", DEFAULT_MAX_DAYSBACK
+        )
+        span = stop - start
+        if max_daysback >= 0 and span > timedelta(
+            days=max_daysback + 1
+        ):
+            requested = -(
+                -span // timedelta(days=1)
+            )  # whole days, rounded up
+            raise TimelineWindowTooWide(
+                "%s the requested window is %d days; this Trac's [timeline] "
+                "max_daysback allows at most max_daysback + 1 days (%d), "
+                "the span Trac's own /timeline shows. Narrow start/stop, "
+                "or page through the range in windows of at most %d days."
+                % (
+                    WINDOW_MARKER % max_daysback,
+                    requested,
+                    max_daysback + 1,
+                    max_daysback,
+                )
+            )
+
         limit = min(max(int(max_results), 1), MAX_EVENTS_CAP)
         context = web_context(req, absurls=True)
 
-        collected = []
+        # Collect raw events only; rendering costs three provider calls per
+        # event, so it is done below for the events that are kept.
+        effective_filters = filters or self._all_filter_names(req)
+        raw = []
         for provider in self.event_providers:
             # Deliberately NOT trac.web.chrome.component_guard: that re-raises
             # after logging, so a single misbehaving provider would blank the
             # whole response. A timeline missing one source is far more useful
             # to the caller than no timeline, and the failure is logged.
             try:
-                events = provider.get_timeline_events(
-                    req,
-                    start,
-                    stop,
-                    filters or self._all_filter_names(req),
+                # Materialised inside the try: a generator that raises
+                # mid-iteration is skipped like one that raises at call time.
+                events = list(
+                    provider.get_timeline_events(
+                        req,
+                        start,
+                        stop,
+                        effective_filters,
+                    )
+                    or []
                 )
             except Exception:
                 self._log_provider_failure(
                     provider, "get_timeline_events"
                 )
                 continue
-            for event in events or []:
-                try:
-                    collected.append(
-                        self._render(context, provider, event)
-                    )
-                except Exception:
+            for event in events:
+                if not self._well_formed(event):
                     self._log_provider_failure(
-                        provider, "render_timeline_event"
+                        provider,
+                        "get_timeline_events (malformed event)",
+                        exc_info=False,
                     )
+                    continue
+                raw.append((event[1], provider, event))
 
-        collected.sort(key=lambda item: item["date"], reverse=True)
-        return collected[:limit]
+        raw.sort(key=lambda item: item[0], reverse=True)
+        collected = []
+        for _date, provider, event in raw:
+            if len(collected) >= limit:
+                break
+            try:
+                collected.append(self._render(context, provider, event))
+            except Exception:
+                # Skipped; the next event backfills it.
+                self._log_provider_failure(
+                    provider, "render_timeline_event"
+                )
+        return collected
 
     # Internal methods
 
     def _all_filter_names(self, req):
         return [name for name, _label in self.getFilters(req)]
+
+    @staticmethod
+    def _well_formed(event):
+        """A 4- or 5-tuple whose date is a timezone-aware datetime.
+
+        Anything else would fault the call, or fail the sort against the
+        aware dates of the other events.
+        """
+        return (
+            isinstance(event, (tuple, list))
+            and len(event) in (4, 5)
+            and isinstance(event[1], datetime)
+            and event[1].tzinfo is not None
+        )
 
     def _render(self, context, provider, event):
         """Turn one provider event tuple into a serializable struct.
@@ -171,10 +260,10 @@ class TimelineRPC(Component):
             ),
         }
 
-    def _log_provider_failure(self, provider, method):
+    def _log_provider_failure(self, provider, method, exc_info=True):
         self.log.warning(
             "timeline RPC: %s.%s failed, skipping",
             provider.__class__.__name__,
             method,
-            exc_info=True,
+            exc_info=exc_info,
         )

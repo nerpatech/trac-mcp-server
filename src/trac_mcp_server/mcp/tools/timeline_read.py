@@ -11,13 +11,14 @@ server-side and returns plain text -- not TracWiki or Markdown -- so this
 tool passes them through as-is rather than converting them (ticket #93).
 """
 
+import re
 import xmlrpc.client
 
 import mcp.types as types
 
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
-from ...core.faults import is_missing_method_fault
+from ...core.faults import is_missing_method_fault, unwrap_tracrpc_fault
 from .errors import build_error_response, compact_time
 from .registry import ToolSpec
 
@@ -27,6 +28,12 @@ _MISSING_METHOD_HINT = (
     "Install it from the trac-mcp-server repo's plugins/ directory and "
     "enable it with: trac-admin <env> config set components "
     "'tracrpc_comment.*' enabled"
+)
+
+# The plugin refuses a window wider than the Trac's [timeline] max_daysback
+# with a message that starts with this bracketed marker.
+_WINDOW_TOO_WIDE = re.compile(
+    r"\[timeline-window-too-wide max_daysback=(\d+)\]"
 )
 
 DEFAULT_MAX_RESULTS = 100
@@ -43,7 +50,9 @@ TIMELINE_TOOLS = [
             "changesets, milestones and more, ordered together and "
             "author-attributed. Each event's title/description/url are "
             "rendered server-side as plain text, not TracWiki or "
-            "Markdown."
+            "Markdown. The server refuses a window wider than its "
+            "[timeline] max_daysback + 1 days (Trac default 90, so 91 "
+            "days), so a longer range is read in windows."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
@@ -141,6 +150,19 @@ async def _handle_search(
             max_results,
         )
     except xmlrpc.client.Fault as e:
+        # XmlRpcPlugin wraps a TracError's message as
+        # "'<msg>' while executing '<method>()'"; show the bare message.
+        unwrapped = unwrap_tracrpc_fault(e)
+        too_wide = _WINDOW_TOO_WIDE.search(unwrapped.faultString or "")
+        if too_wide:
+            days = too_wide.group(1)
+            return build_error_response(
+                "validation_error",
+                unwrapped.faultString,
+                "This Trac allows a window of at most %s days. Narrow "
+                "start/stop, or page through the range in windows of at "
+                "most %s days." % (days, days),
+            )
         translated = _translate_missing_method(e, method)
         if translated:
             return translated
