@@ -3,12 +3,18 @@
 
 import unittest
 
+# Registers DefaultTicketPolicy (needed by PermissionRefusalTestCase). The
+# import is process-wide: TicketModule and DefaultTicketPolicy are then
+# registered for every plugin test module collected in the same pytest run
+# that enables "trac.*" (e.g. test_timeline.py).
+import trac.ticket.web_ui  # noqa: F401
 from trac.core import TracError
-from trac.perm import PermissionSystem
+from trac.perm import PermissionError, PermissionSystem
 from trac.test import EnvironmentStub, MockRequest
 from trac.ticket.model import Ticket
 from tracrpc_comment.ticket_comment import (
     TicketCommentRPC,
+    _comment_resource,
     _quote_of,
     _substantive_fields,
 )
@@ -281,6 +287,189 @@ class TicketCommentRPCTestCase(unittest.TestCase):
         self.assertEqual(
             [], self.rpc.getCommentHistory(self._req(), ticket.id, 99)
         )
+
+
+class PermissionRefusalTestCase(unittest.TestCase):
+    """A caller without the permission is refused by four of the five
+    in-method checks (#297); the fifth, getChangeAt's TICKET_VIEW, is
+    covered by ``test_ticket_view_is_required`` in test_get_change_at.py.
+
+    The methods register with permission ``None``, so ``req.perm(...)``
+    inside each one is the only enforcement. ``default_data`` grants
+    ``anonymous`` TICKET_VIEW and ``authenticated`` TICKET_MODIFY (a
+    meta-permission implying TICKET_APPEND); both are revoked so a user
+    "lacks" a permission for real, and each test asserts that first.
+    """
+
+    def setUp(self):
+        self.env = EnvironmentStub(
+            default_data=True, enable=["trac.*", "tracrpc_comment.*"]
+        )
+        # Trac 1.6's real default (trac/perm.py:340) is "DefaultWikiPolicy,
+        # DefaultTicketPolicy, DefaultPermissionPolicy, LegacyAttachment
+        # Policy"; EnvironmentStub (trac/test.py:378) overrides it and drops
+        # DefaultTicketPolicy, which would hide the author grant of
+        # TICKET_EDIT_COMMENT that a production Trac applies.
+        self.env.config.set(
+            "trac",
+            "permission_policies",
+            "DefaultTicketPolicy, DefaultPermissionPolicy",
+        )
+        self.perms = PermissionSystem(self.env)
+        self.perms.revoke_permission("anonymous", "TICKET_VIEW")
+        self.perms.revoke_permission("authenticated", "TICKET_MODIFY")
+        self.rpc = TicketCommentRPC(self.env)
+
+    def tearDown(self):
+        self.env.reset_db()
+
+    # helpers
+
+    def _grant(self, user, *actions):
+        for action in actions:
+            self.perms.grant_permission(user, action)
+
+    def _req(self, authname):
+        return MockRequest(self.env, authname=authname)
+
+    def _ticket_with_comment(self, author, text="original"):
+        ticket = Ticket(self.env)
+        ticket["summary"] = "a ticket"
+        ticket["status"] = "new"
+        ticket.insert()
+        ticket.save_changes(author, text)
+        return ticket
+
+    def _body(self, ticket_id, cnum=1):
+        change = Ticket(self.env, ticket_id).get_change(cnum)
+        return change["fields"]["comment"]["new"]
+
+    def _lacks(self, user, resource, *actions):
+        """Assert ``user`` lacks each action on ``resource``: not granted
+        directly and not granted by any policy. Pass the resource the code
+        under test checks (the comment resource for editComment)."""
+        perm = self._req(user).perm(resource)
+        for action in actions:
+            self.assertNotIn(
+                action, self.perms.get_user_permissions(user), action
+            )
+            self.assertFalse(perm.has_permission(action), action)
+
+    # editComment
+
+    def test_edit_refused_for_a_non_author_without_edit_comment(self):
+        self._grant("bob", "TICKET_VIEW", "TICKET_APPEND")
+        ticket = self._ticket_with_comment("alice")
+        self._lacks(
+            "bob", _comment_resource(ticket, 1), "TICKET_EDIT_COMMENT"
+        )
+
+        with self.assertRaises(PermissionError):
+            self.rpc.editComment(
+                self._req("bob"), ticket.id, 1, "hijack"
+            )
+
+        self.assertEqual("original", self._body(ticket.id))
+
+    def test_edit_allowed_for_the_author_holding_ticket_append(self):
+        self._grant("alice", "TICKET_VIEW", "TICKET_APPEND")
+        ticket = self._ticket_with_comment("alice")
+        # Not a blanket grant (absent on the ticket); only the author grant
+        # of DefaultTicketPolicy on the comment resource gives it.
+        self._lacks("alice", ticket.resource, "TICKET_EDIT_COMMENT")
+        self.assertTrue(
+            self._req("alice")
+            .perm(_comment_resource(ticket, 1))
+            .has_permission("TICKET_EDIT_COMMENT")
+        )
+
+        self.assertTrue(
+            self.rpc.editComment(
+                self._req("alice"), ticket.id, 1, "fixed"
+            )
+        )
+
+        self.assertEqual("fixed", self._body(ticket.id))
+
+    def test_edit_refused_for_the_author_without_ticket_append(self):
+        self._grant("carol", "TICKET_VIEW")
+        ticket = self._ticket_with_comment("carol")
+        self._lacks("carol", ticket.resource, "TICKET_APPEND")
+        self._lacks(
+            "carol", _comment_resource(ticket, 1), "TICKET_EDIT_COMMENT"
+        )
+
+        with self.assertRaises(PermissionError):
+            self.rpc.editComment(
+                self._req("carol"), ticket.id, 1, "mine"
+            )
+
+        self.assertEqual("original", self._body(ticket.id))
+
+    def test_edit_refused_for_an_anonymous_author_holding_ticket_append(
+        self,
+    ):
+        """DefaultTicketPolicy's author grant excludes ``anonymous``."""
+        self._grant("anonymous", "TICKET_VIEW", "TICKET_APPEND")
+        ticket = self._ticket_with_comment("anonymous")
+        self._lacks(
+            "anonymous",
+            _comment_resource(ticket, 1),
+            "TICKET_EDIT_COMMENT",
+        )
+
+        with self.assertRaises(PermissionError):
+            self.rpc.editComment(
+                self._req("anonymous"), ticket.id, 1, "mine"
+            )
+
+        self.assertEqual("original", self._body(ticket.id))
+
+    # deleteComment
+
+    def test_delete_refused_without_ticket_admin(self):
+        self._grant(
+            "mod",
+            "TICKET_VIEW",
+            "TICKET_APPEND",
+            "TICKET_MODIFY",
+            "TICKET_EDIT_COMMENT",
+            "TICKET_EDIT_CC",
+            "TICKET_EDIT_DESCRIPTION",
+        )
+        ticket = self._ticket_with_comment("mod")
+        self._lacks("mod", ticket.resource, "TICKET_ADMIN")
+
+        with self.assertRaises(PermissionError):
+            self.rpc.deleteComment(self._req("mod"), ticket.id, 1)
+
+        self.assertEqual("original", self._body(ticket.id))
+
+    # replyToComment
+
+    def test_reply_refused_without_ticket_append(self):
+        self._grant("viewer", "TICKET_VIEW")
+        ticket = self._ticket_with_comment("alice")
+        self._lacks("viewer", ticket.resource, "TICKET_APPEND")
+
+        with self.assertRaises(PermissionError):
+            self.rpc.replyToComment(
+                self._req("viewer"), ticket.id, 1, "an answer"
+            )
+
+        self.assertIsNone(Ticket(self.env, ticket.id).get_change(2))
+        self.assertIsNone(Ticket(self.env, ticket.id).get_change("1.2"))
+
+    # getCommentHistory
+
+    def test_history_refused_without_ticket_view(self):
+        ticket = self._ticket_with_comment("alice")
+        self._lacks("nobody", ticket.resource, "TICKET_VIEW")
+
+        with self.assertRaises(PermissionError):
+            self.rpc.getCommentHistory(
+                self._req("nobody"), ticket.id, 1
+            )
 
 
 if __name__ == "__main__":
