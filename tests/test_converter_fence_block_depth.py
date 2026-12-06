@@ -37,7 +37,7 @@ class TestTicketReproductions:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
         assert msg.startswith("markdown_to_tracwiki:")
-        assert "line 2 of the fence body, '}}}'" in msg
+        assert "line 2 of its body, '}}}'" in msg
         assert STRAY_MSG in msg
         assert "render the rest of the fence as wiki markup" in msg
         assert "(ticket #293)" in msg
@@ -50,7 +50,7 @@ class TestTicketReproductions:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
         assert msg.startswith("markdown_to_tracwiki:")
-        assert "line 1 of the fence body, '{{{#!python'" in msg
+        assert "line 1 of its body, '{{{#!python'" in msg
         assert UNCLOSED_MSG in msg
         assert "swallow the rest of the page" in msg
         assert "(ticket #293)" in msg
@@ -61,14 +61,14 @@ class TestTicketReproductions:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 6 of the fence body, '{{{'" in msg
+        assert "line 6 of its body, '{{{'" in msg
         assert UNCLOSED_MSG in msg
 
     def test_stray_closer_after_balanced_pair_is_refused(self):
         md = _fence("{{{\na\n}}}\n}}}")
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
-        assert "line 4 of the fence body, '}}}'" in str(exc.value)
+        assert "line 4 of its body, '}}}'" in str(exc.value)
 
 
 class TestTracRuleForOpenersAndClosers:
@@ -77,7 +77,7 @@ class TestTracRuleForOpenersAndClosers:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 2 of the fence body, '  }}}  '" in msg
+        assert "line 2 of its body, '  }}}  '" in msg
         assert STRAY_MSG in msg
 
     def test_indented_opener_counts(self):
@@ -85,7 +85,7 @@ class TestTracRuleForOpenersAndClosers:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 2 of the fence body, '  {{{'" in msg
+        assert "line 2 of its body, '  {{{'" in msg
         assert UNCLOSED_MSG in msg
 
     def test_space_before_processor_counts_as_opener(self):
@@ -93,7 +93,7 @@ class TestTracRuleForOpenersAndClosers:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 1 of the fence body, '{{{ #!python'" in msg
+        assert "line 1 of its body, '{{{ #!python'" in msg
         assert UNCLOSED_MSG in msg
 
     def test_opener_with_trailing_whitespace_counts(self):
@@ -120,6 +120,98 @@ class TestTracRuleForOpenersAndClosers:
     def test_closer_text_inside_a_longer_line_is_not_a_closer(self):
         out = markdown_to_tracwiki(_fence("a }}} b\nc"))
         assert out == "{{{\na }}} b\nc\n}}}"
+
+
+class TestLinesAreSplitLikeTrac:
+    """Trac walks `text.splitlines()` (formatter.py:1309), not `split("\\n")`."""
+
+    def test_u2028_before_a_closer_makes_a_stray_closer(self):
+        md = _fence("foo\u2028}}}\nbar")
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        msg = str(exc.value)
+        assert "line 2 of its body, '}}}'" in msg
+        assert STRAY_MSG in msg
+
+    def test_x85_before_an_opener_makes_an_unclosed_opener(self):
+        md = _fence("foo\x85{{{\nbar")
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        msg = str(exc.value)
+        assert "line 2 of its body, '{{{'" in msg
+        assert UNCLOSED_MSG in msg
+
+    def test_trailing_closer_text_on_a_line_is_still_not_a_closer(self):
+        md = "```\nfoo }}}\nbar\n```\n"
+        assert markdown_to_tracwiki(md) == "{{{\nfoo }}}\nbar\n}}}"
+
+
+class TestCheckRunsOnTheRestoredBody:
+    """A code span or `[[...]]` in the body is a sentinel until restored."""
+
+    def test_closer_inside_a_code_span_hides_the_opener(self):
+        md = "```\n{{{#!sh echo `}}}`\n```\n"
+        assert (
+            markdown_to_tracwiki(md) == "{{{\n{{{#!sh echo `}}}`\n}}}"
+        )
+
+    def test_closer_inside_a_macro_hides_the_opener(self):
+        md = "```\n{{{#!div [[x}}}]]\n```\n"
+        assert markdown_to_tracwiki(md) == "{{{\n{{{#!div [[x}}}]]\n}}}"
+
+    def test_unclosed_opener_with_a_macro_shows_the_macro_text(self):
+        md = "```\n{{{#!div [[PageOutline]]\n```\n"
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        msg = str(exc.value)
+        assert "'{{{#!div [[PageOutline]]'" in msg
+        assert "\x00" not in msg
+        assert UNCLOSED_MSG in msg
+
+    def test_stray_closer_line_with_a_code_span_shows_the_span(self):
+        md = "```\na `b`\n}}}\n```\n"
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        assert "\x00" not in str(exc.value)
+
+    def test_output_is_unchanged_for_a_balanced_body_with_a_macro(self):
+        md = "```\n{{{#!div [[PageOutline]]\n}}}\n```\n"
+        assert markdown_to_tracwiki(md) == (
+            "{{{\n{{{#!div [[PageOutline]]\n}}}\n}}}"
+        )
+
+
+class TestMessageNamesTheBlock:
+    def test_second_block_is_numbered_two(self):
+        md = "```\ngood\n```\n\ntext\n\n```\na\nb\n}}}\n```\n"
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        msg = str(exc.value)
+        assert msg.startswith(
+            "markdown_to_tracwiki: code block 2, line 3 of its body, '}}}'"
+        )
+
+    def test_info_string_is_named(self):
+        md = "```\ngood\n```\n\n```python\na\nb\n}}}\n```\n"
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(md)
+        assert str(exc.value).startswith(
+            "markdown_to_tracwiki: code block 2 (```python), "
+            "line 3 of its body, '}}}'"
+        )
+
+    def test_first_block_without_info_has_no_parenthesis(self):
+        with pytest.raises(ValueError) as exc:
+            markdown_to_tracwiki(_fence("{{{"))
+        assert str(exc.value).startswith(
+            "markdown_to_tracwiki: code block 1, line 1 of its body, '{{{'"
+        )
+
+    def test_the_count_is_per_conversion(self):
+        for _ in range(2):
+            with pytest.raises(ValueError) as exc:
+                markdown_to_tracwiki(_fence("}}}"))
+            assert "code block 1," in str(exc.value)
 
 
 class TestBalancedNestingUnchanged:
@@ -152,7 +244,7 @@ class TestWhereTheFenceSits:
         md = "```python\nx = 1\n}}}\ny = 2\n```"
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
-        assert "line 2 of the fence body, '}}}'" in str(exc.value)
+        assert "line 2 of its body, '}}}'" in str(exc.value)
 
     def test_with_info_string_unclosed_is_checked(self):
         with pytest.raises(ValueError) as exc:
@@ -168,7 +260,7 @@ class TestWhereTheFenceSits:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 2 of the fence body, '}}}'" in msg
+        assert "line 2 of its body, '}}}'" in msg
         assert STRAY_MSG in msg
 
     def test_in_a_block_quote_is_checked(self):
@@ -176,7 +268,7 @@ class TestWhereTheFenceSits:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         msg = str(exc.value)
-        assert "line 2 of the fence body, '}}}'" in msg
+        assert "line 2 of its body, '}}}'" in msg
         assert STRAY_MSG in msg
 
     def test_balanced_in_a_list_item_converts(self):

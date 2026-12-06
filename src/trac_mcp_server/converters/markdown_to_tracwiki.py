@@ -87,12 +87,15 @@ _TRAC_STARTBLOCK_RE = re.compile(
 
 
 def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
-    """Find the first line where a fence body would unbalance Trac's blocks.
+    """Find where a fence body would unbalance Trac's blocks.
 
-    Returns ``None`` for a balanced body, else ``(kind, line_number, text)``
-    with ``kind`` ``"stray"`` (a closer with no open level) or
-    ``"unclosed"`` (the LAST opener still open at the end of the body) and
-    ``line_number`` 1-based within the body.
+    Returns ``None`` for a balanced body, else ``(kind, line_number, text)``:
+    the first stray closer (``kind`` ``"stray"``, a closer with no open
+    level), or else the last opener still open at the end of the body
+    (``kind`` ``"unclosed"``). ``line_number`` is 1-based and counts the
+    lines of ``code.splitlines()``, the walk Trac's own
+    ``Formatter.format`` makes (formatter.py:1309), so a ``U+2028`` or
+    ``U+0085`` in the body starts a line here as it does there.
 
     Uses Trac's own rule (formatter.py:1181 and 1315-1319 of Trac 1.6): a
     line opens a level iff it has no ``}}}`` AND `_TRAC_STARTBLOCK_RE`
@@ -100,7 +103,7 @@ def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
     A line holding both ``{{{`` and ``}}}`` is neither (ticket #293).
     """
     openers: list[tuple[int, str]] = []
-    for number, line in enumerate(code.split("\n"), start=1):
+    for number, line in enumerate(code.splitlines(), start=1):
         if "}}}" not in line and _TRAC_STARTBLOCK_RE.match(line):
             openers.append((number, line))
         elif line.strip() == "}}}":
@@ -1288,6 +1291,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # order of appearance, with repeats (ticket #240). The name is as
         # typed, so it may still hold placeholder sentinels.
         self.downgraded_fences: list[tuple[str, str]] = []
+        # How many `block_code` calls this renderer has made, so a refusal
+        # can say which code block of the document it is (ticket #293).
+        self._code_blocks = 0
 
     def text(self, text: str) -> str:
         """Render plain text.
@@ -1586,19 +1592,32 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 "`trac-mcp wiki-pull PAGE FILE --format tracwiki`)."
             )
         code = code.rstrip("\n")
-        problem = _fence_body_depth_problem(code)
+        self._code_blocks += 1
+        # Decide on the text Trac will see: the body still holds the
+        # sentinels of any code span or `[[...]]` in it, which can hide a
+        # `}}}` (or a `{{{`). Only the check and the message use this; the
+        # emitted body is restored by the final pass as before.
+        problem = _fence_body_depth_problem(
+            _restore_bracket_syntax(code, self._placeholders)
+        )
         if problem is not None:
             kind, number, text = problem
+            fence = f"code block {self._code_blocks}"
+            if info and info.split():
+                shown = _restore_bracket_syntax(
+                    info.strip(), self._placeholders
+                )
+                fence += f" (```{shown})"
             if kind == "stray":
                 what = (
-                    f"line {number} of the fence body, {text!r}, is a "
+                    f"{fence}, line {number} of its body, {text!r}, is a "
                     "`}}}` with no `{{{` open before it, so Trac would "
                     "close the code block there and render the rest of "
                     "the fence as wiki markup"
                 )
             else:
                 what = (
-                    f"line {number} of the fence body, {text!r}, opens a "
+                    f"{fence}, line {number} of its body, {text!r}, opens a "
                     "`{{{` block that nothing closes, so Trac would "
                     "swallow the rest of the page into the code block"
                 )
