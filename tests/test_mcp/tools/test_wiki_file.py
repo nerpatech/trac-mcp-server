@@ -1513,13 +1513,14 @@ class TestPull:
 
         assert result.structuredContent["warnings"] == []
 
-    async def test_pull_tracwiki_with_no_version_has_no_pin_warning(
+    async def test_pull_tracwiki_with_a_version_has_no_pin_warning(
         self, tmp_path
     ):
-        """tracwiki reads no HTML, so there is nothing to pin."""
+        """tracwiki reads the source at the info's version (#292), so it
+        warns only when there is no version to read it at."""
         client = _make_client()
         client.get_wiki_page.return_value = "= Hello ="
-        client.get_wiki_page_info.return_value = {}
+        client.get_wiki_page_info.return_value = {"version": 4}
 
         result = await _registry.call_tool(
             "wiki_file_pull",
@@ -2543,8 +2544,8 @@ class TestPullReportedVersion:
         result, _ = await _pull(client, tmp_path, format=fmt)
         assert result.structuredContent["version"] == 1
         warned = result.structuredContent["warnings"]
-        # tracwiki reads no HTML and has never warned.
-        assert len(warned) == (0 if fmt == "tracwiki" else 1)
+        # tracwiki's source read is pinned too since #292, so it warns.
+        assert len(warned) == 1
 
 
 class TestPullWarningsHeading:
@@ -3234,4 +3235,307 @@ class TestPushEncoding:
         assert not result.isError, result.content
         assert (
             client.put_wiki_page.call_args[0][1] == "= Title =\nbody\n"
+        )
+
+
+# =============================================================================
+# Trac /trac_mcp_server #292: base_version on wiki_file_push, and a TracWiki
+# pull whose content and version are read at one version
+# =============================================================================
+
+
+def _push_tool():
+    return next(
+        s.tool
+        for s in WIKI_FILE_SPECS
+        if s.tool.name == "wiki_file_push"
+    )
+
+
+async def _base_push(client, **extra):
+    return await _registry.call_tool(
+        "wiki_file_push",
+        {
+            "content": "= X =\nnew\n",
+            "page_name": "X",
+            "format": "tracwiki",
+            **extra,
+        },
+        client,
+    )
+
+
+class TestPushBaseVersion:
+    """``base_version`` is the version the caller read; the push is
+    refused, with nothing written, when the page has moved on."""
+
+    async def test_an_equal_base_version_is_written_with_it(self):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.put_wiki_page.return_value = {"version": 6}
+
+        result = await _base_push(client, base_version=5)
+
+        assert not result.isError, result.content
+        assert result.structuredContent["action"] == "updated"
+        assert result.structuredContent["version"] == 6
+        client.put_wiki_page.assert_called_once()
+        assert client.put_wiki_page.call_args[0][3] == 5
+
+    async def test_a_stale_base_version_is_a_conflict_and_writes_nothing(
+        self,
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 6}
+
+        result = await _base_push(client, base_version=5)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (version_conflict)" in text
+        assert "version 6" in text
+        assert "based on version 5" in text
+        assert "stored nothing" in text
+        assert "wiki_file_pull" in text
+        assert "base_version=6" in text
+        client.put_wiki_page.assert_not_called()
+
+    async def test_a_base_version_ahead_of_the_page_is_a_conflict_too(
+        self,
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 3}
+
+        result = await _base_push(client, base_version=9)
+
+        assert result.isError
+        assert "Error (version_conflict)" in result.content[0].text
+        client.put_wiki_page.assert_not_called()
+
+    @pytest.mark.parametrize("probe", ["fault", 0, {}])
+    async def test_an_absent_page_with_a_base_version_is_not_created(
+        self, probe
+    ):
+        client = _make_client()
+        if probe == "fault":
+            client.get_wiki_page_info.side_effect = xmlrpc.client.Fault(
+                1, "Page X does not exist"
+            )
+        else:
+            client.get_wiki_page_info.return_value = probe
+
+        result = await _base_push(client, base_version=2)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (version_conflict)" in text
+        assert "does not exist" in text
+        assert "base_version 2" in text
+        assert "stored nothing" in text
+        assert "without base_version" in text
+        client.put_wiki_page.assert_not_called()
+
+    async def test_without_base_version_an_update_is_unchanged(self):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 6}
+        client.put_wiki_page.return_value = {"version": 7}
+
+        result = await _base_push(client)
+
+        assert not result.isError
+        assert result.structuredContent["action"] == "updated"
+        assert client.put_wiki_page.call_args[0][3] == 6
+
+    async def test_without_base_version_a_create_is_unchanged(self):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = 0
+        client.put_wiki_page.return_value = {"version": 1}
+
+        result = await _base_push(client)
+
+        assert not result.isError
+        assert result.structuredContent["action"] == "created"
+        assert client.put_wiki_page.call_args.kwargs["create_only"]
+
+    @pytest.mark.parametrize(
+        "bad", [True, False, 0, -1, "5", 2.5, [5], {}]
+    )
+    async def test_an_invalid_base_version_is_a_validation_error(
+        self, bad
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+
+        result = await _base_push(client, base_version=bad)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (validation_error)" in text
+        assert "base_version" in text
+        client.put_wiki_page.assert_not_called()
+
+    async def test_a_null_base_version_is_the_same_as_none_given(self):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.put_wiki_page.return_value = {"version": 6}
+
+        result = await _base_push(client, base_version=None)
+
+        assert not result.isError
+        assert client.put_wiki_page.call_args[0][3] == 5
+
+    async def test_a_change_after_the_probe_is_still_a_conflict(self):
+        """The probe agrees with base_version; a write in between is
+        caught by put_wiki_page's own re-check, as before."""
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.put_wiki_page.side_effect = WikiPageConflict(
+            "stale", "X", 5, 6
+        )
+
+        result = await _base_push(client, base_version=5)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (version_conflict)" in text
+        assert "Current version is 6" in text
+        assert "base_version=6" in text
+
+    async def test_the_plain_conflict_hint_names_base_version(self):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 3}
+        client.put_wiki_page.side_effect = WikiPageConflict(
+            "stale", "X", 3, 4
+        )
+
+        result = await _base_push(client)
+
+        text = result.content[0].text
+        assert "wiki_get(page_name='X')" in text
+        assert "base_version=4" in text
+
+    async def test_the_refused_export_names_base_version(self):
+        client = _make_client()
+
+        result = await _registry.call_tool(
+            "wiki_file_push",
+            {"content": _FM_EXPORT, "page_name": "TestPage"},
+            client,
+        )
+
+        assert result.isError
+        text = result.content[0].text
+        assert "wiki-pull" in text
+        assert "base_version" in text
+        assert "--base-version" in text
+
+    def test_the_schema_declares_base_version(self):
+        prop = _push_tool().inputSchema["properties"]["base_version"]
+        assert prop["type"] == "integer"
+        assert prop["minimum"] == 1
+        assert (
+            "base_version" not in _push_tool().inputSchema["required"]
+        )
+
+    def test_the_description_says_what_omitting_it_means(self):
+        text = " ".join(_push_tool().description.split())
+        assert "base_version" in text
+        assert "overwritten" in text
+        assert "current at push time" in text
+
+    def test_the_handler_docstring_no_longer_claims_optimistic_locking(
+        self,
+    ):
+        from trac_mcp_server.mcp.tools.wiki_file import _handle_push
+
+        doc = " ".join(_handle_push.__doc__.split())
+        assert "optimistic locking" not in doc
+        assert "base_version" in doc
+
+
+class TestPullTracwikiPinned:
+    """A TracWiki pull reads the info first and the source at its
+    version, so the version reported is the source's own."""
+
+    async def _pull_wiki(self, client, tmp_path, **extra):
+        return await _registry.call_tool(
+            "wiki_file_pull",
+            {
+                "page_name": "TestPage",
+                "file_path": str(tmp_path / "p.wiki"),
+                "format": "tracwiki",
+                **extra,
+            },
+            client,
+        )
+
+    async def test_info_is_read_before_the_source(self, tmp_path):
+        client = _make_client()
+        order = []
+        client.get_wiki_page_info.side_effect = lambda *a, **k: (
+            order.append("info") or {"version": 5}
+        )
+        client.get_wiki_page.side_effect = lambda *a, **k: (
+            order.append("content") or "= T =\n"
+        )
+
+        result = await self._pull_wiki(client, tmp_path)
+
+        assert not result.isError
+        assert order == ["info", "content"]
+
+    async def test_the_source_is_read_at_the_infos_version(
+        self, tmp_path
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.get_wiki_page.return_value = "= T =\n"
+
+        result = await self._pull_wiki(client, tmp_path)
+
+        client.get_wiki_page_info.assert_called_once_with(
+            "TestPage", None
+        )
+        client.get_wiki_page.assert_called_once_with("TestPage", 5)
+        assert result.structuredContent["version"] == 5
+        assert result.structuredContent["warnings"] == []
+
+    @pytest.mark.parametrize("info", [{}, 0, None, {"version": 0}])
+    async def test_unusable_info_reads_unpinned_and_warns(
+        self, tmp_path, info
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = info
+        client.get_wiki_page.return_value = "= T =\n"
+
+        result = await self._pull_wiki(client, tmp_path)
+
+        assert not result.isError
+        client.get_wiki_page.assert_called_once_with("TestPage", None)
+        warnings = result.structuredContent["warnings"]
+        assert len(warnings) == 1
+        assert "not pinned to a version" in warnings[0]
+        assert "source" in warnings[0]
+        assert "may not be the one" in warnings[0]
+        assert warnings[0] in result.content[0].text
+
+    @pytest.mark.parametrize(
+        "failing", ["get_wiki_page_info", "get_wiki_page"]
+    )
+    async def test_not_found_from_either_read_is_not_found(
+        self, failing, tmp_path
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.get_wiki_page.return_value = "= T =\n"
+        getattr(client, failing).side_effect = xmlrpc.client.Fault(
+            404, 'Wiki page "TestPage" does not exist'
+        )
+
+        result = await self._pull_wiki(client, tmp_path)
+
+        assert result.isError
+        assert "Error (not_found)" in result.content[0].text
+        assert "Wiki page 'TestPage' does not exist" in (
+            result.content[0].text
         )

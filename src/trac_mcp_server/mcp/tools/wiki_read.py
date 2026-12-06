@@ -28,6 +28,7 @@ from .errors import (
 )
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
+from .wiki_file import _info_version
 
 # wiki_diff's default cap on the returned diff text (ticket #119).
 _DIFF_MAX_CHARS = 50000
@@ -265,11 +266,27 @@ async def _handle_get(
 
     version = args.get("version")
 
-    # Get page content and info in parallel (bounded by semaphore)
-    content, info = await asyncio.gather(
-        run_sync_limited(client.get_wiki_page, page_name, version),
-        run_sync_limited(client.get_wiki_page_info, page_name, version),
-    )
+    if version is None:
+        # The version first, then the content at it: two "latest" reads
+        # would label one version's text with the next one's number when
+        # an edit landed between them (Trac /trac_mcp_server #292). An
+        # info answer with no usable version (an instance that answers
+        # {} or 0) leaves the content read unpinned, as it was.
+        info = await run_sync_limited(
+            client.get_wiki_page_info, page_name, version
+        )
+        content = await run_sync_limited(
+            client.get_wiki_page, page_name, _info_version(info)
+        )
+    else:
+        # Both reads are already at the version asked for: in parallel
+        # (bounded by semaphore)
+        content, info = await asyncio.gather(
+            run_sync_limited(client.get_wiki_page, page_name, version),
+            run_sync_limited(
+                client.get_wiki_page_info, page_name, version
+            ),
+        )
 
     # Returned as stored, so a read-edit-write round trip is byte-exact
     # (ticket #69).

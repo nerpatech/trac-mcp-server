@@ -1304,6 +1304,17 @@ def _refuses_flavor(text: str) -> bool:
     )
 
 
+def _refuses_base_version(text: str) -> bool:
+    """Whether an error result is the input schema refusing the
+    ``base_version`` argument, as a server that predates #292 does (its
+    strict schema allows no extra property: ``('base_version' was
+    unexpected)``). The quoted name is matched, not the bare word."""
+    lowered = text.lower()
+    return "'base_version'" in lowered and (
+        "additional properties" in lowered or "unexpected" in lowered
+    )
+
+
 def _check_flavor_args(args: argparse.Namespace) -> None:
     """The usage rule of ``wiki-push --flavor`` (Trac /trac_mcp_server
     #216): a flavour is a Markdown profile, so it cannot go with a
@@ -1520,6 +1531,8 @@ async def _run(
             arguments["target_cap"] = args.target_cap
         if args.force:
             arguments["force"] = True
+        if args.base_version is not None:
+            arguments["base_version"] = args.base_version
         if args.flavor != DEFAULT_FLAVOR:
             # A flavour implies a Markdown source: --format left at auto
             # is sent as markdown, so inline-detected TracWiki cannot
@@ -1544,6 +1557,18 @@ async def _run(
                 "nothing was written. Deploy it, or push without "
                 "--flavor (convert first with `trac-convert --flavor "
                 f"{args.flavor} --from md --to tracwiki`)",
+                EXIT_TOOL_ERROR,
+            )
+        if (
+            result.isError
+            and args.base_version is not None
+            and _refuses_base_version(_result_text(result))
+        ):
+            raise CliError(
+                "the server does not know --base-version: it predates "
+                "the push's base version (Trac /trac_mcp_server #292), "
+                "so nothing was written. Deploy it, or push without "
+                "--base-version",
                 EXIT_TOOL_ERROR,
             )
         if (
@@ -1863,6 +1888,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Push even if the file is Markdown exported from Trac "
             "(front matter carrying trac_page)"
+        ),
+    )
+    p.add_argument(
+        "--base-version",
+        type=int,
+        metavar="N",
+        help=(
+            "the page version this file was pulled at (wiki-pull "
+            "reports it); the push is refused if the page has changed "
+            "since"
         ),
     )
 
