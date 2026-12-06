@@ -1741,33 +1741,47 @@ def _escape_scan_text(tracwiki: str) -> str:
     return _blank_delimited(scan, "[[", "]]")
 
 
-def _escaped_bold_spans(tracwiki: str) -> Counter[str]:
-    """The bolds the source escapes with Trac's `!`, counted (ticket #294):
-    ``!**X!**`` is shown as ``**X**``. Keyed on the shown text with every
-    ``!`` dropped, and the render's match is keyed the same way, so another
-    escape inside the span (``!**a!__b!**`` shows ``**a__b**``) still
-    matches. A Counter: one escaped occurrence skips one render match."""
-    return Counter(
+def _escaped_bold_tokens(tracwiki: str) -> tuple[int, set[str]]:
+    """What the source escapes of Markdown bold, for `first_literal_bold_match`
+    (ticket #294): how many ``!**`` tokens it holds outside code (a ``!``
+    Trac consumes before a ``**``), and the plain text of each ``!**X!**``
+    span (``**X**`` with every ``!`` dropped), used only to choose which
+    match to quote. The count decides, not the spans: the stored text holds
+    markup (code, a link, emphasis) where the render holds plain text, so a
+    span read off the source need not equal the render's match."""
+    scan = _escape_scan_text(tracwiki)
+    keys = {
         "**" + m.group(1).replace("!", "") + "**"
-        for m in _ESCAPED_BOLD_RE.finditer(_escape_scan_text(tracwiki))
-    )
+        for m in _ESCAPED_BOLD_RE.finditer(scan)
+    }
+    return scan.count("!**"), keys
 
 
 def first_literal_bold_match(
     prose: str, tracwiki: str
 ) -> re.Match[str] | None:
-    """The first Markdown-bold match in ``prose`` that ``tracwiki`` did not
-    escape, consuming one escaped span (`_escaped_bold_spans`) per skipped
-    match (ticket #294). Resumes after a skipped match: its stars belong to
-    the escaped pair. ``""`` skips nothing."""
-    escaped = _escaped_bold_spans(tracwiki) if tracwiki else Counter()
-    for match in _MARKDOWN_BOLD_RE.finditer(prose):
-        key = match.group(0).replace("!", "")
-        if escaped[key] > 0:
-            escaped[key] -= 1
-            continue
-        return match
-    return None
+    """The Markdown-bold match in ``prose`` to report, or None when the
+    source explains them all (ticket #294).
+
+    Count-based: with E ``!**`` tokens in ``tracwiki`` (`_escaped_bold_tokens`),
+    floor(E / 2) matches are explained, so any further one is reported;
+    blocked or not is exact. Only which match is quoted can vary: the first
+    whose plain text no escaped span has, else the first beyond those
+    skipped. ``""`` skips nothing.
+    """
+    matches = list(_MARKDOWN_BOLD_RE.finditer(prose))
+    if not matches:
+        return None
+    tokens, keys = (
+        _escaped_bold_tokens(tracwiki) if tracwiki else (0, set())
+    )
+    skipped = tokens // 2
+    if len(matches) <= skipped:
+        return None
+    for match in matches:
+        if match.group(0).replace("!", "") not in keys:
+            return match
+    return matches[skipped]
 
 
 def _escaped_quote_runs(tracwiki: str) -> Counter[int]:
