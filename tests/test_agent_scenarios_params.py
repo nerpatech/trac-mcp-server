@@ -154,3 +154,23 @@ def test_password_is_no_longer_an_option(capsys):
 
     assert excinfo.value.code == 2
     assert "--password" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("actual", "expected", "live", "passed"),
+    [
+        ({"a", "b"}, {"a", "b"}, None, True),
+        ({"a", "b"}, {"a", "b"}, {}, True),
+        ({"a", "b"}, {"a", "b"}, {"a": True, "b": True}, True),
+        ({"a", "b"}, {"a", "b"}, {"a": True, "b": False}, False),
+        ({"a"}, {"a", "b"}, {"a": True}, False),
+        ({"a", "b"}, {"a"}, {}, False),
+    ],
+)
+def test_scenario_passed_needs_matching_lists_and_ok_live_calls(
+    actual, expected, live, passed
+):
+    """A failed ``--live`` call fails the scenario (Trac /trac_mcp_server
+    #296)."""
+    module = _load_script()
+    assert module.scenario_passed(actual, expected, live) is passed

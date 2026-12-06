@@ -265,3 +265,26 @@ def test_expected_tools_reference_matches_the_registry(profile):
     expected = (SCENARIOS / f"{profile}.expected_tools.txt").read_text()
     names = sorted(t.name for t in _registry(profile).list_tools())
     assert expected == "\n".join(names) + "\n"
+
+
+def test_full_access_permissions_cover_every_tool_permission():
+    """full_access claims to grant every permission, so its file must
+    name each permission any registered tool requires (Trac
+    /trac_mcp_server #296: TICKET_EDIT_COMMENT and TIMELINE_VIEW were
+    missing, hiding ticket_comment_edit and timeline_search)."""
+    granted = {
+        line.strip()
+        for line in (SCENARIOS / "full_access.permissions")
+        .read_text()
+        .splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+    required = set().union(*(spec.permissions for spec in SPECS))
+    assert required, "registry specs declare no permissions"
+    assert required <= granted, sorted(required - granted)
+
+
+def test_full_access_lists_every_tool_of_the_unfiltered_registry():
+    full = sorted(t.name for t in _registry("full_access").list_tools())
+    unfiltered = sorted(t.name for t in _registry().list_tools())
+    assert full == unfiltered

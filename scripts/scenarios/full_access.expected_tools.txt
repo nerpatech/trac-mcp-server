@@ -18,6 +18,7 @@ ticket_batch_update
 ticket_changelog
 ticket_check_list
 ticket_comment_delete
+ticket_comment_edit
 ticket_comment_history
 ticket_comment_reply
 ticket_component_create
@@ -33,6 +34,7 @@ ticket_get
 ticket_render_check
 ticket_search
 ticket_update
+timeline_search
 user_activity
 wiki_attachment_delete
 wiki_attachment_get

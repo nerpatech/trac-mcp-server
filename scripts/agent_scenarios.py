@@ -37,7 +37,7 @@ from mcp.client.stdio import (
 
 from trac_mcp_server import __version__ as PACKAGE_VERSION
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 # Locate the scenarios directory relative to this script
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -55,6 +55,18 @@ SAFE_CALLS: dict[str, dict] = {
     "milestone_list": {},
     "wiki_file_detect_format": {"file_path": "/dev/null"},
 }
+
+
+def scenario_passed(
+    actual_set: set[str],
+    expected_set: set[str],
+    live_results: dict[str, bool] | None,
+) -> bool:
+    """A scenario passes when the tool lists match and every ``--live``
+    call (if any were made) succeeded (Trac /trac_mcp_server #296)."""
+    return actual_set == expected_set and all(
+        (live_results or {}).values()
+    )
 
 
 @dataclass
@@ -256,7 +268,6 @@ async def run_scenario(
                 expected_set = set(expected_tools)
                 extra = sorted(actual_set - expected_set)
                 missing = sorted(expected_set - actual_set)
-                passed = actual_set == expected_set
 
                 # Live tool calls
                 live_results: dict[str, bool] | None = None
@@ -299,7 +310,9 @@ async def run_scenario(
 
                 return ScenarioResult(
                     name=name,
-                    passed=passed,
+                    passed=scenario_passed(
+                        actual_set, expected_set, live_results
+                    ),
                     expected_tools=expected_tools,
                     actual_tools=actual_tools,
                     extra_tools=extra,
@@ -416,6 +429,13 @@ async def async_main(args: argparse.Namespace) -> int:
             print(
                 f"  PASS: {len(result.actual_tools)} tools match expected"
             )
+        elif not (result.extra_tools or result.missing_tools):
+            failed_live = sorted(
+                t
+                for t, ok in (result.live_results or {}).items()
+                if not ok
+            )
+            print(f"  FAIL: live call failed: {', '.join(failed_live)}")
         else:
             print("  FAIL: tool list mismatch")
             if result.extra_tools:
