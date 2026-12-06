@@ -22,4 +22,4 @@ from tracrpc_comment.wiki_put import WikiConditionalPutRPC
 
 __all__ = ["TicketCommentRPC", "TimelineRPC", "WikiConditionalPutRPC"]
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"

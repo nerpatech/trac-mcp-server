@@ -10,7 +10,9 @@ This module aggregates the ``ITimelineEventProvider`` extension point, which
 is the same source the /timeline page and its RSS feed are built from.
 """
 
-from trac.core import Component, ExtensionPoint, implements
+from datetime import timedelta
+
+from trac.core import Component, ExtensionPoint, TracError, implements
 from trac.timeline.api import ITimelineEventProvider
 from trac.util.html import plaintext
 from tracrpc.api import IXMLRPCHandler
@@ -23,6 +25,13 @@ __all__ = ["TimelineRPC"]
 MAX_EVENTS_CAP = 1000
 
 DEFAULT_MAX_EVENTS = 100
+
+# Trac's own default for [timeline] max_daysback, which its UI clamps
+# `daysback` to. Read here from the same option, because the timeline module
+# that owns it may be disabled while this component is not.
+DEFAULT_MAX_DAYSBACK = 90
+
+WINDOW_MARKER = "[timeline-window-too-wide max_daysback=%d]"
 
 
 class TimelineRPC(Component):
@@ -83,6 +92,13 @@ class TimelineRPC(Component):
         from `timeline.getFilters`; omit it for all of them. `max_results`
         is capped at 1000.
 
+        The window must not be wider than this Trac's `[timeline]
+        max_daysback` (default 90 days; a negative value lifts the limit).
+        A wider window is refused with a `TracError` whose message starts
+        `[timeline-window-too-wide max_daysback=N]`, never silently clamped:
+        a clamped answer would look like the complete history. Read a longer
+        range in windows of at most that many days.
+
         Each event is a struct with `kind`, `date`, `author`, `title`,
         `description` and `url`. `title` and `description` are plain text --
         the provider's own rendering with markup stripped -- and `url` is
@@ -101,39 +117,68 @@ class TimelineRPC(Component):
             # the opposite of what the caller asked for.
             return []
 
+        max_daysback = self.config.getint(
+            "timeline", "max_daysback", DEFAULT_MAX_DAYSBACK
+        )
+        if max_daysback >= 0 and stop - start > timedelta(
+            days=max_daysback
+        ):
+            raise TracError(
+                "%s the requested window is %d days; this Trac's [timeline] "
+                "max_daysback allows at most %d. Narrow start/stop, or page "
+                "through the range in windows of at most %d days."
+                % (
+                    WINDOW_MARKER % max_daysback,
+                    (stop - start).days,
+                    max_daysback,
+                    max_daysback,
+                )
+            )
+
         limit = min(max(int(max_results), 1), MAX_EVENTS_CAP)
         context = web_context(req, absurls=True)
 
-        collected = []
+        # Collect raw events only; rendering costs three provider calls per
+        # event, so it is done below for the events that are kept.
+        raw = []
         for provider in self.event_providers:
             # Deliberately NOT trac.web.chrome.component_guard: that re-raises
             # after logging, so a single misbehaving provider would blank the
             # whole response. A timeline missing one source is far more useful
             # to the caller than no timeline, and the failure is logged.
             try:
-                events = provider.get_timeline_events(
-                    req,
-                    start,
-                    stop,
-                    filters or self._all_filter_names(req),
+                # Materialised inside the try: a generator that raises
+                # mid-iteration is skipped like one that raises at call time.
+                events = list(
+                    provider.get_timeline_events(
+                        req,
+                        start,
+                        stop,
+                        filters or self._all_filter_names(req),
+                    )
+                    or []
                 )
             except Exception:
                 self._log_provider_failure(
                     provider, "get_timeline_events"
                 )
                 continue
-            for event in events or []:
-                try:
-                    collected.append(
-                        self._render(context, provider, event)
-                    )
-                except Exception:
-                    self._log_provider_failure(
-                        provider, "render_timeline_event"
-                    )
+            for event in events:
+                raw.append((event[1], provider, event))
 
-        collected.sort(key=lambda item: item["date"], reverse=True)
-        return collected[:limit]
+        raw.sort(key=lambda item: item[0], reverse=True)
+        collected = []
+        for _date, provider, event in raw:
+            if len(collected) >= limit:
+                break
+            try:
+                collected.append(self._render(context, provider, event))
+            except Exception:
+                # Skipped; the next event backfills it.
+                self._log_provider_failure(
+                    provider, "render_timeline_event"
+                )
+        return collected
 
     # Internal methods
 

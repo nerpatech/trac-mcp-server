@@ -19,7 +19,7 @@ Adds XML-RPC methods that XmlRpcPlugin does not expose:
 | `ticket.getCommentHistory` | read a comment's edit revisions |
 | `ticket.replyToComment` | post a **threaded** reply |
 | `ticket.getChangeAt` | the comment of the change set stored at one microsecond `_ts` (#132) |
-| `timeline.getEvents` / `timeline.getFilters` | the Trac timeline |
+| `timeline.getEvents` / `timeline.getFilters` | the Trac timeline; `getEvents` refuses a window wider than `[timeline] max_daysback` (default 90 days; negative = unlimited) with `[timeline-window-too-wide max_daysback=N]` (#298) |
 | `wiki.putPageIfVersion` | a `wiki.putPage` that refuses a stale version (#129) |
 
 Three components, each enabled by the `tracrpc_comment.*` pattern below:
@@ -162,9 +162,9 @@ environment's `setuptools`, so install with `--no-build-isolation`: pip then
 builds with the Trac venv's own setuptools, which must stay `<81` for
 Trac 1.6's `pkg_resources` anyway.
 
-**Moving to a newer commit.** Every commit keeps version 1.2.0 until the
+**Moving to a newer commit.** Every commit keeps version 1.3.0 until the
 plugin's code is next released, so a plain `pip install` of a newer sha sees
-`TracRpcComment 1.2.0` already installed and does nothing. Reinstall it
+`TracRpcComment 1.3.0` already installed and does nothing. Reinstall it
 explicitly. `--no-deps` keeps the reinstall to the plugin alone (it declares
 no dependencies today, so this is a guard, not a change):
 
@@ -189,7 +189,7 @@ in an instance's `plugins/`: a host moving from per-instance eggs to the venv
 install deletes every such egg in the same change, then reloads. Trac's
 loader skips an egg the venv install already provides, but only an egg of a
 *different* version says so (`VersionConflict` in that instance's
-`trac.log`); one of the same version, 1.2.0 for every commit so far, is
+`trac.log`); one of the same version, 1.3.0 for every commit since #298, is
 skipped silently and waits for the next version bump. Look for the file, not
 for the log line.
 

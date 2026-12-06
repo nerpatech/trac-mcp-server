@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 # Imported for its side effect: EnvironmentStub only sees components that have
 # already been imported, and TimelineModule is what registers TIMELINE_VIEW.
 import trac.timeline.web_ui  # noqa: F401
-from trac.core import Component, implements
+from trac.core import Component, TracError, implements
 from trac.perm import PermissionSystem
 from trac.test import EnvironmentStub, MockRequest
 from trac.timeline.api import ITimelineEventProvider
@@ -96,6 +96,54 @@ class BrokenProvider(Component):
         raise RuntimeError("this provider is broken")
 
 
+class ManyProvider(Component):
+    """Emits 50 events and counts every render call, to prove that only the
+    events that are kept get rendered. Opt-in: only for its own filter."""
+
+    implements(ITimelineEventProvider)
+
+    render_calls = 0
+    fail_ns = ()
+
+    def get_timeline_filters(self, req):
+        yield ("many", "Many events")
+
+    def get_timeline_events(self, req, start, stop, filters):
+        if "many" not in (filters or []):
+            return
+        for n in range(50):
+            yield (
+                "many",
+                WHEN + timedelta(minutes=n),
+                "carol",
+                {"n": n},
+            )
+
+    def render_timeline_event(self, context, field, event):
+        ManyProvider.render_calls += 1
+        if event[3]["n"] in ManyProvider.fail_ns:
+            raise RuntimeError("cannot render this one")
+        return "many %d %s" % (event[3]["n"], field)
+
+
+class MidIterationFailureProvider(Component):
+    """A generator that yields one event, then raises."""
+
+    implements(ITimelineEventProvider)
+
+    def get_timeline_filters(self, req):
+        yield ("midfail", "Fails mid-iteration")
+
+    def get_timeline_events(self, req, start, stop, filters):
+        if "midfail" not in (filters or []):
+            return
+        yield ("midfail", WHEN, "dave", {"n": 0})
+        raise RuntimeError("dies after the first event")
+
+    def render_timeline_event(self, context, field, event):
+        return "midfail"
+
+
 class TimelineRPCTestCase(unittest.TestCase):
     def setUp(self):
         self.env = EnvironmentStub(
@@ -112,6 +160,8 @@ class TimelineRPCTestCase(unittest.TestCase):
         self.rpc = TimelineRPC(self.env)
         self.start = WHEN - timedelta(days=1)
         self.stop = WHEN + timedelta(days=1)
+        ManyProvider.render_calls = 0
+        ManyProvider.fail_ns = ()
 
     def tearDown(self):
         self.env.reset_db()
@@ -194,6 +244,69 @@ class TimelineRPCTestCase(unittest.TestCase):
         """`data` is provider-private and often not serializable."""
         for event in self._events(filters=["fake"]):
             self.assertNotIn("data", event)
+
+    def _window(self, days, **kw):
+        stop = WHEN
+        return self.rpc.getEvents(
+            self._req(), stop - timedelta(days=days), stop, **kw
+        )
+
+    def test_window_wider_than_max_daysback_is_refused(self):
+        self.env.config.set("timeline", "max_daysback", "90")
+        with self.assertRaises(TracError) as cm:
+            self._window(400, filters=["fake"])
+        message = str(cm.exception)
+        self.assertTrue(
+            message.startswith(
+                "[timeline-window-too-wide max_daysback=90] "
+            ),
+            message,
+        )
+        self.assertIn("400 days", message)
+
+    def test_default_max_daysback_is_90(self):
+        with self.assertRaises(TracError) as cm:
+            self._window(91, filters=["fake"])
+        self.assertIn("max_daysback=90]", str(cm.exception))
+
+    def test_refusal_happens_before_any_provider_is_queried(self):
+        with self.assertRaises(TracError):
+            self._window(400, filters=["many"])
+        self.assertEqual(0, ManyProvider.render_calls)
+
+    def test_window_of_exactly_max_daysback_is_accepted(self):
+        self.env.config.set("timeline", "max_daysback", "90")
+        events = self._window(90, filters=["fake"])
+        self.assertEqual(3, len(events))
+
+    def test_negative_max_daysback_is_unlimited(self):
+        self.env.config.set("timeline", "max_daysback", "-1")
+        events = self._window(365 * 5, filters=["fake"])
+        self.assertEqual(3, len(events))
+
+    def test_empty_filters_return_before_the_window_check(self):
+        self.assertEqual([], self._window(400, filters=[]))
+
+    def test_only_kept_events_are_rendered(self):
+        events = self._events(filters=["many"], max_results=5)
+        self.assertEqual(5, len(events))
+        # 5 events x (title, description, url), not 50 x 3.
+        self.assertEqual(15, ManyProvider.render_calls)
+        self.assertEqual("many 49 title", events[0]["title"])
+
+    def test_a_render_failure_is_backfilled_to_the_limit(self):
+        ManyProvider.fail_ns = (49, 47)
+        events = self._events(filters=["many"], max_results=5)
+        self.assertEqual(5, len(events))
+        self.assertEqual(
+            ["many 48 title", "many 46 title", "many 45 title"],
+            [e["title"] for e in events[:3]],
+        )
+
+    def test_a_provider_failing_mid_iteration_is_skipped(self):
+        events = self._events(filters=["fake", "midfail"])
+        self.assertEqual({"fake"}, {e["kind"] for e in events})
+        self.assertEqual(3, len(events))
 
 
 if __name__ == "__main__":

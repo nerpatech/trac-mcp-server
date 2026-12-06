@@ -10,7 +10,7 @@ from setuptools import setup
 
 setup(
     name="TracRpcComment",
-    version="1.2.0",
+    version="1.3.0",
     author="Oleg Mazurov",
     author_email="admin@nerpa.tech",
     description="Ticket comment edit/delete/history/lookup, timeline access "
