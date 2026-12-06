@@ -249,7 +249,7 @@ EMPHASIS_AND_HTML = {
     ),
     # `~` is no delimiter (no strikethrough plugin), so `~~x:` is no scheme
     # run and the shape is escaped.
-    "tildes are not delimiters": ("~~x:[0]~~", "~~x:![0]~~"),
+    "tildes are not delimiters": ("~~x:[0]~~", "!~~x:![0]!~~"),
     # `<a name=q>` sets `in_link` in mistune, but is no link label.
     "inside an inline-html anchor": (
         "<a name=q> y[0] z",
