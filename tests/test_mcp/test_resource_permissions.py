@@ -233,6 +233,54 @@ def test_convert_preview_without_a_filter_is_unaffected():
     assert _registry(read_only=True).has_tool("convert_preview")
 
 
+# Every tool that returns a Trac render. The render is made as the
+# server's account and expands either realm ([[TitleIndex]],
+# [[Include(...)]], [[TicketQuery]], #N link titles), so each needs both
+# view permissions (Trac /trac_mcp_server #273, #305). A new render tool
+# goes in this list.
+RENDER_RETURNING_TOOLS = [
+    "convert_preview",
+    "ticket_render_check",
+    "wiki_render_check",
+]
+
+
+@pytest.mark.parametrize("tool", RENDER_RETURNING_TOOLS)
+def test_render_returning_tools_require_both_views(tool):
+    (spec,) = [s for s in SPECS if s.tool.name == tool]
+    assert spec.permissions == frozenset({"WIKI_VIEW", "TICKET_VIEW"})
+
+
+@pytest.mark.parametrize("tool", RENDER_RETURNING_TOOLS)
+@pytest.mark.parametrize(
+    ("profile", "present"),
+    [
+        ("full_access", True),
+        ("readonly", True),
+        ("ticket_manager", False),
+        ("wiki_editor", False),
+    ],
+)
+def test_render_returning_tools_under_each_shipped_profile(
+    tool, profile, present
+):
+    registry = _registry(profile)
+    assert registry.has_tool(tool) is present
+    assert (tool in {t.name for t in registry.list_tools()}) is present
+
+
+@pytest.mark.parametrize("tool", RENDER_RETURNING_TOOLS)
+@pytest.mark.parametrize("profile", ["ticket_manager", "wiki_editor"])
+def test_render_returning_tool_dispatch_is_refused_when_filtered(
+    tool, profile
+):
+    """A filtered-out tool is not dispatched: ``call_tool`` raises the
+    same ValueError an unknown name does, before any Trac call."""
+    registry = _registry(profile)
+    with pytest.raises(ValueError, match="Unknown tool"):
+        asyncio.run(registry.call_tool(tool, {}, MagicMock()))
+
+
 def test_every_shipped_profile_is_covered():
     shipped = {p.stem for p in SCENARIOS.glob("*.permissions")}
     assert shipped == {profile for profile, _ in CONVERT_PREVIEW}

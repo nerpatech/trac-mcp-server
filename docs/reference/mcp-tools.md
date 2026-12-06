@@ -3533,7 +3533,7 @@ The lookups reuse the write gate's helpers and run only when the converted TracW
 
 ## ticket_render_check
 
-**Description:** Fetch a ticket's LIVE rendered page (description, and each comment by default) and return structured facts + warnings, replacing the curl+grep workaround `Rules/trac/RenderVerify` otherwise forces after every ticket write. Every outbound link grouped by realm (ticket/wiki/external) with its resolved target, which wiki links carry Trac's `missing` class (dead target), code block counts, and the same defect checks `convert_preview` runs (escaped link targets, a cross-instance reference stuck in a code span, an unconfigured InterTrac prefix, and -- render-only -- markup that survived as literal text instead of converting). Use this right after any `ticket_update`/`ticket_create` write to verify what Trac actually rendered, not just what was stored.
+**Description:** Fetch a ticket's LIVE rendered page (description, and each comment by default) and return structured facts + warnings, replacing the curl+grep workaround `Rules/trac/RenderVerify` otherwise forces after every ticket write. Every outbound link grouped by realm (ticket/wiki/external) with its resolved target, which wiki links carry Trac's `missing` class (dead target), code block counts, and the same defect checks `convert_preview` runs (escaped link targets, a cross-instance reference stuck in a code span, an unconfigured InterTrac prefix, and -- render-only -- markup that survived as literal text instead of converting). Use this right after any `ticket_update`/`ticket_create` write to verify what Trac actually rendered, not just what was stored. Requires both WIKI_VIEW and TICKET_VIEW when a permissions file is in force, because the render, the returned links and the warning evidence expand wiki and ticket macros and links (`[[TitleIndex]]`, `[[Include(...)]]`, `[[TicketQuery]]`, `#N` titles) as the server's account; a profile lacking either (such as `ticket_manager` or `wiki_editor`) does not get the tool (Trac /trac_mcp_server #305).
 
 **Parameters:**
 
@@ -3619,7 +3619,7 @@ The structured result carries the same list as the top-level `ticket_refs` key (
 
 ## wiki_render_check
 
-**Description:** Fetch a wiki page's LIVE rendered HTML and return structured facts + warnings, replacing the curl+grep workaround `Rules/trac/RenderVerify` otherwise forces after every wiki write. Same link inventory, code block counts, and defect checks as `ticket_render_check`. Use this right after any `wiki_update`/`wiki_create` write.
+**Description:** Fetch a wiki page's LIVE rendered HTML and return structured facts + warnings, replacing the curl+grep workaround `Rules/trac/RenderVerify` otherwise forces after every wiki write. Same link inventory, code block counts, and defect checks as `ticket_render_check`. Use this right after any `wiki_update`/`wiki_create` write. Requires both WIKI_VIEW and TICKET_VIEW when a permissions file is in force, because the render, the returned links and the warning evidence expand wiki and ticket macros and links (`[[TitleIndex]]`, `[[Include(...)]]`, `[[TicketQuery]]`, `#N` titles) as the server's account; a profile lacking either (such as `ticket_manager` or `wiki_editor`) does not get the tool (Trac /trac_mcp_server #305).
 
 **Parameters:**
 
