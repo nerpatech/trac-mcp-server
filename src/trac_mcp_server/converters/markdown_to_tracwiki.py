@@ -77,6 +77,45 @@ def _sub_bracket_syntax(repl, text: str) -> str:
 # on the page and no warning, so `block_code` refuses it instead.
 _LEGACY_EXPORT_FENCE_INFO = "tracwiki-unconverted"
 
+# Mirrors Trac 1.6's `WikiParser._startblock_re` (trac/wiki/parser.py:142):
+# `.match()` is start-anchored, leading whitespace is allowed, and the opener
+# is either `{{{` followed by a `#!processor` or `{{{` alone to the end of the
+# line.  `{{{ not an opener` does not match and starts no level.
+_TRAC_STARTBLOCK_RE = re.compile(
+    r"\s*\{\{\{(?:(\s*)#\!([\w+-][\w+-/]*)|\s*$)"
+)
+
+
+def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
+    """Find where a fence body would unbalance Trac's blocks.
+
+    Returns ``None`` for a balanced body, else ``(kind, line_number, text)``:
+    the first stray closer (``kind`` ``"stray"``, a closer with no open
+    level), or else the last opener still open at the end of the body
+    (``kind`` ``"unclosed"``). ``line_number`` is 1-based and counts the
+    lines of ``code.splitlines()``, the walk Trac's own
+    ``Formatter.format`` makes (formatter.py:1309), so a ``U+2028`` or
+    ``U+0085`` in the body starts a line here as it does there.
+
+    Uses Trac's own rule (formatter.py:1181 and 1315-1319 of Trac 1.6): a
+    line opens a level iff it has no ``}}}`` AND `_TRAC_STARTBLOCK_RE`
+    matches it; otherwise it closes a level iff ``line.strip() == "}}}"``.
+    A line holding both ``{{{`` and ``}}}`` is neither (ticket #293).
+    """
+    openers: list[tuple[int, str]] = []
+    for number, line in enumerate(code.splitlines(), start=1):
+        if "}}}" not in line and _TRAC_STARTBLOCK_RE.match(line):
+            openers.append((number, line))
+        elif line.strip() == "}}}":
+            if not openers:
+                return ("stray", number, line)
+            openers.pop()
+    if openers:
+        number, line = openers[-1]
+        return ("unclosed", number, line)
+    return None
+
+
 # Sentinel used by `_stash_bracket_syntax`/`_restore_bracket_syntax`.
 _PLACEHOLDER_RE = re.compile(r"\x00WK(\d+)\x00")
 
@@ -1252,6 +1291,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # order of appearance, with repeats (ticket #240). The name is as
         # typed, so it may still hold placeholder sentinels.
         self.downgraded_fences: list[tuple[str, str]] = []
+        # How many `block_code` calls this renderer has made, so a refusal
+        # can say which code block of the document it is (ticket #293).
+        self._code_blocks = 0
 
     def text(self, text: str) -> str:
         """Render plain text.
@@ -1524,6 +1566,13 @@ class TracWikiRenderer(mistune.BaseRenderer):
         corruption -- rewriting fences the author quoted on purpose, that
         were never a real nested block at all.
 
+        Refuses (`ValueError`) a body whose `{{{` / `}}}` lines do not
+        balance by Trac's own block-depth rule: a stray `}}}` would close
+        the block early and the rest of the fence would render as wiki
+        markup, and an unclosed `{{{` opener would swallow the rest of the
+        page into the block, both with no warning (ticket #293). Balanced
+        nesting stays legitimate (tickets #72, #88).
+
         Ends with a blank line (two trailing newlines), like `paragraph()`
         and `table()`, so a sibling block immediately following in the
         Markdown source stays separated after conversion rather than
@@ -1543,6 +1592,41 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 "`trac-mcp wiki-pull PAGE FILE --format tracwiki`)."
             )
         code = code.rstrip("\n")
+        self._code_blocks += 1
+        # Decide on the text Trac will see: the body still holds the
+        # sentinels of any code span or `[[...]]` in it, which can hide a
+        # `}}}` (or a `{{{`). Only the check and the message use this; the
+        # emitted body is restored by the final pass as before.
+        problem = _fence_body_depth_problem(
+            _restore_bracket_syntax(code, self._placeholders)
+        )
+        if problem is not None:
+            kind, number, text = problem
+            fence = f"code block {self._code_blocks}"
+            if info and info.split():
+                shown = _restore_bracket_syntax(
+                    info.strip(), self._placeholders
+                )
+                fence += f" (```{shown})"
+            if kind == "stray":
+                what = (
+                    f"{fence}, line {number} of its body, {text!r}, is a "
+                    "`}}}` with no `{{{` open before it, so Trac would "
+                    "close the code block there and render the rest of "
+                    "the fence as wiki markup"
+                )
+            else:
+                what = (
+                    f"{fence}, line {number} of its body, {text!r}, opens a "
+                    "`{{{` block that nothing closes, so Trac would "
+                    "swallow the rest of the page into the code block"
+                )
+            raise ValueError(
+                f"markdown_to_tracwiki: {what}, with no warning "
+                "(ticket #293). Balance every `{{{` opener line inside "
+                "the fence with its own `}}}` line, or declare the source "
+                'as TracWiki (format="tracwiki") so nothing converts.'
+            )
         if info and info.split():
             # Map Markdown language to TracWiki processor directive, or
             # to a plain `#!text lang=NAME` block when Trac has none
