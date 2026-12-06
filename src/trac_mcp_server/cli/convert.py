@@ -1066,12 +1066,19 @@ def convert_text(
         if "list_item_split" not in _allowed_codes(
             converted_markdown, text
         ):
-            result.warnings.extend(
-                describe_list_item_split(split)
-                for split in find_list_item_splits(
-                    converted_markdown, flavor=flavor
+            # Advisory: a detector bug must not fail the conversion.
+            try:
+                result.warnings.extend(
+                    describe_list_item_split(split)
+                    for split in find_list_item_splits(
+                        converted_markdown, flavor=flavor
+                    )
                 )
-            )
+            except Exception as e:
+                result.warnings.append(
+                    "list item split check failed: "
+                    f"{type(e).__name__}: {e}"
+                )
         return result
     if render_html is None:
         raise TracConnectionRequired(_TRAC_REQUIRED_MESSAGE)
@@ -1485,20 +1492,38 @@ def main(argv: list[str] | None = None) -> int:
     if args.to_wiki is not None:
         # Ticket #295: the page is about to be stored, so a conversion
         # that strips code-block indentation (#68) is refused, as
-        # wiki_file_push refuses it. An error, so printed under --quiet.
+        # wiki_file_push refuses it (trac-convert does not run the #64
+        # link gate; see the ticket filed for that). An error, so
+        # printed under --quiet.
         if result.indentation_losses:
+            flavor_note = (
+                f" and drop --flavor {args.flavor}"
+                if args.flavor != DEFAULT_FLAVOR
+                else ""
+            )
             sys.stderr.write(
                 "trac-convert: refusing to store: conversion would strip"
                 " code-block indentation and store syntactically invalid"
                 " content. "
                 + " ".join(
-                    describe_indentation_loss(loss)
+                    describe_indentation_loss(loss, advice=False)
                     for loss in result.indentation_losses
                 )
-                + "\n  pass --from tracwiki to store the file verbatim"
-                " without conversion, or rewrite the block as a Markdown"
-                " fence\n"
+                + "\n  pass --from tracwiki"
+                + flavor_note
+                + " to store the file verbatim without conversion, or"
+                " rewrite the block as a Markdown fence\n"
             )
+            if not args.quiet:
+                # The loss texts are in result.warnings too; the rest
+                # (a list item split, ...) is still worth showing.
+                described = {
+                    describe_indentation_loss(loss)
+                    for loss in result.indentation_losses
+                }
+                for warning in result.warnings:
+                    if warning not in described:
+                        sys.stderr.write(f"warning: {warning}\n")
             return EXIT_CONVERSION_ERROR
         info, write_rc = _put_wiki_page(
             args.to_wiki, result.text, args.wiki_comment, args

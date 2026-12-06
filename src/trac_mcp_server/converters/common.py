@@ -928,15 +928,22 @@ def find_code_block_indentation_loss(
     return losses
 
 
-def describe_indentation_loss(loss: dict) -> str:
+def describe_indentation_loss(
+    loss: dict, *, advice: bool = True
+) -> str:
     """One-line message for a `find_code_block_indentation_loss` entry,
-    shared by every surface that reports one as plain text."""
-    return (
+    shared by every surface that reports one as plain text.
+
+    `advice=False` omits the trailing remedy sentence, for a caller that
+    states its own (the `trac-convert --to-wiki` refusal, #295)."""
+    text = (
         f"Code block line {loss['line']} lost leading whitespace in "
         f"conversion ({loss['source_indent']} -> "
         f"{loss['converted_indent']} spaces): {loss['content']!r}. The "
         "stored code would be syntactically invalid -- a TracWiki "
         "{{{ }}} block in Markdown input is not recognised as a code "
-        "construct, so its indentation is eaten. Push it as TracWiki, "
-        "or write the block as a Markdown fence."
+        "construct, so its indentation is eaten."
     )
+    if advice:
+        text += " Push it as TracWiki, or write the block as a Markdown fence."
+    return text

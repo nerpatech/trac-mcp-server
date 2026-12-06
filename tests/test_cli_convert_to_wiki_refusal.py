@@ -41,15 +41,28 @@ def _run(monkeypatch, text, argv):
     return main(argv)
 
 
+def _refusal_line(err):
+    lines = [
+        line
+        for line in err.splitlines()
+        if line.startswith("trac-convert: refusing to store:")
+    ]
+    assert len(lines) == 1, err
+    return lines[0]
+
+
 def test_to_wiki_refuses_indentation_loss(monkeypatch, capsys):
     calls = _stub_put(monkeypatch)
     rc = _run(monkeypatch, LOSSY, ["--to-wiki", "P", "--from", "md"])
     err = capsys.readouterr().err
     assert rc == EXIT_CONVERSION_ERROR == 3
     assert calls == []
-    assert "trac-convert: refusing to store" in err
-    assert "indentation" in err.lower()
-    assert "--from tracwiki" in err
+    line = _refusal_line(err)
+    assert "Code block line 2 lost leading whitespace" in line
+    assert "(4 -> 0 spaces)" in line
+    assert "pass --from tracwiki" in err
+    # The advice is stated once: the MCP-worded sentence is not repeated.
+    assert "Push it as TracWiki" not in err
 
 
 def test_to_wiki_refusal_printed_under_quiet(monkeypatch, capsys):
@@ -62,7 +75,85 @@ def test_to_wiki_refusal_printed_under_quiet(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert rc == 3
     assert calls == []
-    assert "trac-convert: refusing to store" in err
+    _refusal_line(err)
+    assert "warning:" not in err
+
+
+def test_refusal_also_prints_other_warnings(monkeypatch, capsys):
+    calls = _stub_put(monkeypatch)
+    rc = _run(
+        monkeypatch,
+        LOSSY + "\n\n" + SPLIT,
+        ["--to-wiki", "P", "--from", "md"],
+    )
+    err = capsys.readouterr().err
+    assert rc == 3
+    assert calls == []
+    _refusal_line(err)
+    warn = [x for x in err.splitlines() if x.startswith("warning:")]
+    assert len(warn) == 1
+    assert "list item" in warn[0].lower()
+    assert "lost leading whitespace" not in warn[0]
+
+
+def test_refusal_other_warnings_silent_under_quiet(monkeypatch, capsys):
+    _stub_put(monkeypatch)
+    rc = _run(
+        monkeypatch,
+        LOSSY + "\n\n" + SPLIT,
+        ["--to-wiki", "P", "--from", "md", "--quiet"],
+    )
+    err = capsys.readouterr().err
+    assert rc == 3
+    _refusal_line(err)
+    assert "warning:" not in err
+
+
+def test_refusal_hint_names_flavor_when_set(monkeypatch, capsys):
+    calls = _stub_put(monkeypatch)
+    rc = _run(
+        monkeypatch,
+        LOSSY,
+        [
+            "--to-wiki",
+            "P",
+            "--from",
+            "md",
+            "--flavor",
+            "chatgpt",
+        ],
+    )
+    err = capsys.readouterr().err
+    assert rc == 3
+    assert calls == []
+    _refusal_line(err)
+    assert "--from tracwiki" in err
+    assert "drop --flavor" in err
+
+
+def test_refusal_hint_has_no_flavor_note_by_default(
+    monkeypatch, capsys
+):
+    _stub_put(monkeypatch)
+    _run(monkeypatch, LOSSY, ["--to-wiki", "P", "--from", "md"])
+    assert "--flavor" not in capsys.readouterr().err
+
+
+def test_split_detector_failure_is_a_warning(monkeypatch, capsys):
+    def boom(*a, **k):
+        raise RuntimeError("detector bug")
+
+    monkeypatch.setattr(
+        "trac_mcp_server.cli.convert.find_list_item_splits", boom
+    )
+    rc = _run(monkeypatch, CLEAN, ["--from", "md", "--to", "tracwiki"])
+    cap = capsys.readouterr()
+    assert rc == EXIT_OK
+    assert "body text" in cap.out
+    assert (
+        "warning: list item split check failed: RuntimeError: detector bug"
+        in cap.err
+    )
 
 
 def test_stdout_keeps_warning_and_exit_zero(monkeypatch, capsys):
