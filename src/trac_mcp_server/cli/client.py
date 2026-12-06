@@ -1332,6 +1332,22 @@ def _check_flavor_args(args: argparse.Namespace) -> None:
         )
 
 
+def _check_base_version_args(args: argparse.Namespace) -> None:
+    """The usage rule of ``wiki-push --base-version`` (Trac
+    /trac_mcp_server #292): page versions start at 1, so a smaller number
+    is a mistake caught before anything is sent."""
+    if (
+        args.command == "wiki-push"
+        and args.base_version is not None
+        and args.base_version < 1
+    ):
+        raise CliError(
+            f"--base-version must be an integer >= 1, got "
+            f"{args.base_version}",
+            EXIT_USAGE_ERROR,
+        )
+
+
 def _check_assets_args(args: argparse.Namespace) -> None:
     """The usage rules of ``wiki-pull --assets`` (Trac /trac_mcp_server
     #215), checked before anything is fetched."""
@@ -2135,6 +2151,7 @@ def main(
     try:
         _check_assets_args(args)
         _check_flavor_args(args)
+        _check_base_version_args(args)
         if args.command == "detect-format":
             return _detect_format(args)
         url, token, where = resolve_endpoint(

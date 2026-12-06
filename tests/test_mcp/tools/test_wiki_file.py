@@ -3401,6 +3401,81 @@ class TestPushBaseVersion:
         assert "Current version is 6" in text
         assert "base_version=6" in text
 
+    async def test_a_page_deleted_after_the_probe_with_base_version(
+        self,
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.put_wiki_page.side_effect = WikiPageConflict(
+            "gone", "X", 5, None
+        )
+
+        result = await _base_push(client, base_version=5)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (version_conflict)" in text
+        assert "Page 'X' was deleted after it was read." in text
+        assert "without base_version" in text
+        assert "Push again to recreate it." not in text
+
+    async def test_a_deleted_page_without_base_version_keeps_its_hint(
+        self,
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"version": 5}
+        client.put_wiki_page.side_effect = WikiPageConflict(
+            "gone", "X", 5, None
+        )
+
+        result = await _base_push(client)
+
+        text = result.content[0].text
+        assert "Push again to recreate it." in text
+        assert "base_version" not in text
+
+    @pytest.mark.parametrize(
+        "info",
+        [
+            {"name": "X"},
+            {"version": 0},
+            {"version": None},
+            {"version": "5"},
+            {"version": True},
+            {"version": 2.5},
+        ],
+    )
+    async def test_an_unreadable_probe_version_refuses_a_base_version(
+        self, info
+    ):
+        client = _make_client()
+        client.get_wiki_page_info.return_value = info
+
+        result = await _base_push(client, base_version=5)
+
+        assert result.isError
+        text = result.content[0].text
+        assert "Error (version_conflict)" in text
+        assert "could not be read" in text
+        assert "base_version 5 cannot be checked" in text
+        assert "stored nothing" in text
+        assert "without base_version" in text
+        assert "None" not in text
+        client.put_wiki_page.assert_not_called()
+
+    async def test_an_unreadable_probe_version_without_base_version(
+        self,
+    ):
+        """Unchanged: the push goes ahead with what the probe said."""
+        client = _make_client()
+        client.get_wiki_page_info.return_value = {"name": "X"}
+        client.put_wiki_page.return_value = {"version": 2}
+
+        result = await _base_push(client)
+
+        assert not result.isError
+        client.put_wiki_page.assert_called_once()
+
     async def test_the_plain_conflict_hint_names_base_version(self):
         client = _make_client()
         client.get_wiki_page_info.return_value = {"version": 3}

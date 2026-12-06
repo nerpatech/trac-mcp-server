@@ -78,6 +78,16 @@ def test_a_non_integer_base_version_is_a_usage_error(
     assert sent == []
 
 
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_a_base_version_below_one_is_a_usage_error(
+    isolated_config, sent, tmp_path, capsys, value
+):
+    rc = _push(tmp_path, "--base-version", value)
+    assert rc == cli.EXIT_USAGE_ERROR
+    assert sent == []
+    assert "--base-version" in capsys.readouterr().err
+
+
 def test_the_help_text_names_what_the_number_is(capsys):
     with pytest.raises(SystemExit):
         cli.main(["wiki-push", "--help"], cwd=None, environ={})

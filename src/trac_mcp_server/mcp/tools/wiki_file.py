@@ -59,6 +59,7 @@ from .file_io import (
     read_text_input,
 )
 from .registry import ToolSpec
+from .wiki_read import _info_version
 from .wiki_write import possible_overwrite_warning
 from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
 
@@ -634,17 +635,30 @@ async def _handle_push(
         # Page exists — update, checked against the version read here
         action = "updated"
         version = info.get("version")
-        if base_version is not None and version != base_version:
-            return build_error_response(
-                "version_conflict",
-                f"Page '{page_name}' is at version {version}, but this "
-                f"push was based on version {base_version}. Trac stored "
-                "nothing.",
-                f"Pull the page again (wiki_file_pull "
-                f"page_name='{page_name}' format=\"tracwiki\", or "
-                f"wiki_get), merge your changes into it, then push with "
-                f"base_version={version}.",
-            )
+        if base_version is not None:
+            known = _info_version(info)
+            if known is None:
+                # The page is there but the probe named no usable
+                # version (missing, 0, not an integer): base_version
+                # cannot be compared with anything.
+                return build_error_response(
+                    "version_conflict",
+                    f"Page '{page_name}' exists but its current version "
+                    f"could not be read, so base_version {base_version} "
+                    "cannot be checked. Trac stored nothing.",
+                    "Push without base_version to write it unchecked.",
+                )
+            if known != base_version:
+                return build_error_response(
+                    "version_conflict",
+                    f"Page '{page_name}' is at version {known}, but this "
+                    f"push was based on version {base_version}. Trac "
+                    "stored nothing.",
+                    f"Pull the page again (wiki_file_pull "
+                    f"page_name='{page_name}' format=\"tracwiki\", or "
+                    f"wiki_get), merge your changes into it, then push "
+                    f"with base_version={known}.",
+                )
 
     # The write: exactly one putPage, with no fallback.
     readback_error: str | None = None
@@ -712,7 +726,9 @@ async def _handle_push(
             return build_error_response(
                 "version_conflict",
                 f"Page '{page_name}' was deleted after it was read.",
-                "Push again to recreate it.",
+                "Push without base_version to recreate it."
+                if base_version is not None
+                else "Push again to recreate it.",
             )
         return build_error_response(
             "version_conflict",
@@ -839,17 +855,6 @@ def _html_document(page_name: str, fragment: str) -> str:
         f"{fragment}"
         "</body></html>\n"
     )
-
-
-def _info_version(info: Any) -> int | None:
-    """The version a ``get_wiki_page_info`` answer names, or None.
-
-    Some Trac instances answer ``{}`` or a non-dict, and a version of 0 is
-    not one.
-    """
-    if isinstance(info, dict) and info:
-        return info.get("version") or None
-    return None
 
 
 def _pinned_version(
