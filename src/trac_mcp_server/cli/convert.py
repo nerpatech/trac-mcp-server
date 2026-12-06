@@ -1493,7 +1493,7 @@ def main(argv: list[str] | None = None) -> int:
         # Ticket #295: the page is about to be stored, so a conversion
         # that strips code-block indentation (#68) is refused, as
         # wiki_file_push refuses it (trac-convert does not run the #64
-        # link gate; see the ticket filed for that). An error, so
+        # link gate: #318). An error, so
         # printed under --quiet.
         if result.indentation_losses:
             flavor_note = (
