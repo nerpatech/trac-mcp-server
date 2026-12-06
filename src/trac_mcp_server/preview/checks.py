@@ -75,6 +75,17 @@ _RENDER_TRACWIKI_BLOCK_RE = re.compile(r"\{\{\{|\}\}\}")
 # hand-edited via `raw=true`, TracWiki-declared input carrying Markdown
 # link syntax, or a converter defect that let Markdown straight through).
 _MARKDOWN_BOLD_RE = re.compile(r"\*\*[^*\n]+\*\*")
+# A bold the source escaped with Trac's `!` (ticket #294): `!**X!**` renders
+# `**X**`. Every `!` Trac consumes there was put by the converter in front of
+# a toggle (`**`, `''`, ...) of the prose, so X may hold more escapes
+# (`!**a!__b!**`); the key drops them (`_escaped_bold_spans`). `[^*\n]`
+# keeps the scan linear: a start reads to the next `*` at most.
+_ESCAPED_BOLD_RE = re.compile(r"!\*\*([^*\n]+?)!\*\*")
+# A run of quotes the source escaped, as the converter writes it
+# (`!'''''!''` for seven, `!''''` for four: Trac's tokens, each with
+# its `!`, then at most one plain quote): the render shows one run of the
+# sum of the quotes.
+_ESCAPED_QUOTE_RUN_RE = re.compile(r"(?:!(?:'''''|'''|''))+'?")
 _MARKDOWN_FENCE_RE = re.compile(r"```")
 _MARKDOWN_LINK_RE = re.compile(r"\[[^\]\n]+\]\([^)\n]+\)")
 
@@ -1721,6 +1732,56 @@ def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
     return shapes
 
 
+def _escape_scan_text(tracwiki: str) -> str:
+    """``tracwiki`` with the spans a `!` in is not an escape of prose
+    blanked, same length: fences, inline code spans, inline ``{{{...}}}``
+    and ``[[...]]`` macro calls (see `_escaped_bracket_shapes`)."""
+    scan = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan = _blank_delimited(scan, "{{{", "}}}")
+    return _blank_delimited(scan, "[[", "]]")
+
+
+def _escaped_bold_spans(tracwiki: str) -> Counter[str]:
+    """The bolds the source escapes with Trac's `!`, counted (ticket #294):
+    ``!**X!**`` is shown as ``**X**``. Keyed on the shown text with every
+    ``!`` dropped, and the render's match is keyed the same way, so another
+    escape inside the span (``!**a!__b!**`` shows ``**a__b**``) still
+    matches. A Counter: one escaped occurrence skips one render match."""
+    return Counter(
+        "**" + m.group(1).replace("!", "") + "**"
+        for m in _ESCAPED_BOLD_RE.finditer(_escape_scan_text(tracwiki))
+    )
+
+
+def first_literal_bold_match(
+    prose: str, tracwiki: str
+) -> re.Match[str] | None:
+    """The first Markdown-bold match in ``prose`` that ``tracwiki`` did not
+    escape, consuming one escaped span (`_escaped_bold_spans`) per skipped
+    match (ticket #294). Resumes after a skipped match: its stars belong to
+    the escaped pair. ``""`` skips nothing."""
+    escaped = _escaped_bold_spans(tracwiki) if tracwiki else Counter()
+    for match in _MARKDOWN_BOLD_RE.finditer(prose):
+        key = match.group(0).replace("!", "")
+        if escaped[key] > 0:
+            escaped[key] -= 1
+            continue
+        return match
+    return None
+
+
+def _escaped_quote_runs(tracwiki: str) -> Counter[int]:
+    """The lengths of the quote runs the source escapes with Trac's `!`,
+    counted (ticket #294): ``!''`` shows ``''``, and ``!'''''!''`` the seven
+    quotes of one run. A Counter: one escaped run skips one render run."""
+    return Counter(
+        m.group(0).count("'")
+        for m in _ESCAPED_QUOTE_RUN_RE.finditer(
+            _escape_scan_text(tracwiki)
+        )
+    )
+
+
 _DEST_STOP_RE = re.compile(r"[)\n]")
 
 
@@ -1853,6 +1914,10 @@ def _check_literal_markup_in_render(
     per escaped occurrence, and only when the match's bracket part is a
     shape the converter escapes (see `_escaped_bracket_shapes`). Pass
     ``""`` and nothing is skipped.
+
+    Ticket #294: the same for a Markdown-bold match, skipped once per
+    ``!**X!**`` in the source (`first_literal_bold_match`): the converter
+    escapes a literal ``**`` in prose, and Trac shows it as typed.
     """
     warnings = []
     for pattern, label in (
@@ -1864,6 +1929,8 @@ def _check_literal_markup_in_render(
     ):
         if pattern is _MARKDOWN_LINK_RE:
             match = first_literal_link_match(facts.prose_text, tracwiki)
+        elif pattern is _MARKDOWN_BOLD_RE:
+            match = first_literal_bold_match(facts.prose_text, tracwiki)
         else:
             match = pattern.search(facts.prose_text)
         if match:
@@ -1900,7 +1967,7 @@ _LEADING_QUOTE_RUN_RE = re.compile(r"^\s*'{2,}")
 
 
 def _check_broken_inline_markup_in_render(
-    facts: PreviewFacts,
+    facts: PreviewFacts, tracwiki: str = ""
 ) -> list[dict]:
     """Wiki emphasis and code-span markup that collided and left its
     debris in the render (ticket #115).
@@ -1925,6 +1992,9 @@ def _check_broken_inline_markup_in_render(
       syntax and stays silent, as does a ``''`` empty-string literal.
     * ``empty_code_span``: an empty or blank ``<code>`` element.
     * ``quote_run_in_prose``: a ``''`` or ``'''`` run left as text.
+      A run the stored ``tracwiki`` escaped with ``!`` (the converter
+      does, ticket #294) is skipped, one per escaped run
+      (`_escaped_quote_runs`); ``""`` skips nothing.
 
     Severity is ``warning``, not ``error``. A sweep of both stores
     (1,020 documents, cache of 2026-09-03) found legitimate hits for
@@ -1973,7 +2043,17 @@ def _check_broken_inline_markup_in_render(
             )
         )
 
-    quotes = _QUOTE_RUN_RE.search(prose)
+    quotes = None
+    escaped_runs = (
+        _escaped_quote_runs(tracwiki) if tracwiki else Counter()
+    )
+    for run_match in _QUOTE_RUN_RE.finditer(prose):
+        length = len(run_match.group(0))
+        if escaped_runs[length] > 0:
+            escaped_runs[length] -= 1
+            continue
+        quotes = run_match
+        break
     if quotes:
         hits.append(
             (
@@ -2373,7 +2453,9 @@ def build_warnings(
     # byte-identical to what `build_verify_warnings` produced when it
     # appended this itself.
     warnings.extend(_check_literal_markup_in_render(facts, tracwiki))
-    warnings.extend(_check_broken_inline_markup_in_render(facts))
+    warnings.extend(
+        _check_broken_inline_markup_in_render(facts, tracwiki)
+    )
 
     allowed = _allowed_codes(markdown_source, tracwiki)
     if allowed:
