@@ -77,6 +77,42 @@ def _sub_bracket_syntax(repl, text: str) -> str:
 # on the page and no warning, so `block_code` refuses it instead.
 _LEGACY_EXPORT_FENCE_INFO = "tracwiki-unconverted"
 
+# Mirrors Trac 1.6's `WikiParser._startblock_re` (trac/wiki/parser.py:142):
+# `.match()` is start-anchored, leading whitespace is allowed, and the opener
+# is either `{{{` followed by a `#!processor` or `{{{` alone to the end of the
+# line.  `{{{ not an opener` does not match and starts no level.
+_TRAC_STARTBLOCK_RE = re.compile(
+    r"\s*\{\{\{(?:(\s*)#\!([\w+-][\w+-/]*)|\s*$)"
+)
+
+
+def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
+    """Find the first line where a fence body would unbalance Trac's blocks.
+
+    Returns ``None`` for a balanced body, else ``(kind, line_number, text)``
+    with ``kind`` ``"stray"`` (a closer with no open level) or
+    ``"unclosed"`` (the LAST opener still open at the end of the body) and
+    ``line_number`` 1-based within the body.
+
+    Uses Trac's own rule (formatter.py:1181 and 1315-1319 of Trac 1.6): a
+    line opens a level iff it has no ``}}}`` AND `_TRAC_STARTBLOCK_RE`
+    matches it; otherwise it closes a level iff ``line.strip() == "}}}"``.
+    A line holding both ``{{{`` and ``}}}`` is neither (ticket #293).
+    """
+    openers: list[tuple[int, str]] = []
+    for number, line in enumerate(code.split("\n"), start=1):
+        if "}}}" not in line and _TRAC_STARTBLOCK_RE.match(line):
+            openers.append((number, line))
+        elif line.strip() == "}}}":
+            if not openers:
+                return ("stray", number, line)
+            openers.pop()
+    if openers:
+        number, line = openers[-1]
+        return ("unclosed", number, line)
+    return None
+
+
 # Sentinel used by `_stash_bracket_syntax`/`_restore_bracket_syntax`.
 _PLACEHOLDER_RE = re.compile(r"\x00WK(\d+)\x00")
 
@@ -1524,6 +1560,13 @@ class TracWikiRenderer(mistune.BaseRenderer):
         corruption -- rewriting fences the author quoted on purpose, that
         were never a real nested block at all.
 
+        Refuses (`ValueError`) a body whose `{{{` / `}}}` lines do not
+        balance by Trac's own block-depth rule: a stray `}}}` would close
+        the block early and the rest of the fence would render as wiki
+        markup, and an unclosed `{{{` opener would swallow the rest of the
+        page into the block, both with no warning (ticket #293). Balanced
+        nesting stays legitimate (tickets #72, #88).
+
         Ends with a blank line (two trailing newlines), like `paragraph()`
         and `table()`, so a sibling block immediately following in the
         Markdown source stays separated after conversion rather than
@@ -1543,6 +1586,28 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 "`trac-mcp wiki-pull PAGE FILE --format tracwiki`)."
             )
         code = code.rstrip("\n")
+        problem = _fence_body_depth_problem(code)
+        if problem is not None:
+            kind, number, text = problem
+            if kind == "stray":
+                what = (
+                    f"line {number} of the fence body, {text!r}, is a "
+                    "`}}}` with no `{{{` open before it, so Trac would "
+                    "close the code block there and render the rest of "
+                    "the fence as wiki markup"
+                )
+            else:
+                what = (
+                    f"line {number} of the fence body, {text!r}, opens a "
+                    "`{{{` block that nothing closes, so Trac would "
+                    "swallow the rest of the page into the code block"
+                )
+            raise ValueError(
+                f"markdown_to_tracwiki: {what}, with no warning "
+                "(ticket #293). Balance every `{{{` opener line inside "
+                "the fence with its own `}}}` line, or declare the source "
+                'as TracWiki (format="tracwiki") so nothing converts.'
+            )
         if info and info.split():
             # Map Markdown language to TracWiki processor directive, or
             # to a plain `#!text lang=NAME` block when Trac has none
