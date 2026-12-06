@@ -101,7 +101,7 @@ These four need the `tracrpc_comment` Trac plugin on the server (see [plugins/RE
 
 | Tool | Description |
 |------|-------------|
-| `timeline_search` | Search the Trac timeline (tickets, wiki edits, changesets, milestones), author-attributed, as plain text |
+| `timeline_search` | Search the Trac timeline (tickets, wiki edits, changesets, milestones), author-attributed, as plain text; a window wider than the server's `[timeline] max_daysback` (default 90 days) is refused |
 | `user_activity` | What one account did in a period of at most 92 days: tickets created, ticket changes, comments and attachments, wiki edits |
 
 ### System (2)

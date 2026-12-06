@@ -259,6 +259,43 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         with self.assertRaises(xmlrpc.client.Fault):
             run(_handle_search(client, {"start": 100, "stop": 200}))
 
+    def test_window_too_wide_becomes_a_validation_error(self):
+        """The plugin's refusal marker is translated, not re-raised."""
+        client = MagicMock()
+        client.get_timeline_filters = MagicMock(
+            return_value=[("ticket", "Tickets")]
+        )
+        fault_string = (
+            "[timeline-window-too-wide max_daysback=90] the requested "
+            "window is 400 days; this Trac's [timeline] max_daysback "
+            "allows at most 90."
+        )
+        client.get_timeline_events = MagicMock(
+            side_effect=xmlrpc.client.Fault(2, fault_string)
+        )
+        result = run(
+            _handle_search(client, {"start": 100, "stop": 200})
+        )
+        self.assertTrue(result.isError)
+        text = text_of(result)
+        self.assertIn("Error (validation_error)", text)
+        self.assertIn(fault_string, text)
+        self.assertIn("90", text.split("Action:")[1])
+        self.assertIn("Narrow start/stop", text.split("Action:")[1])
+
+    def test_the_bare_token_in_other_text_is_not_the_marker(self):
+        client = MagicMock()
+        client.get_timeline_filters = MagicMock(
+            return_value=[("ticket", "Tickets")]
+        )
+        client.get_timeline_events = MagicMock(
+            side_effect=xmlrpc.client.Fault(
+                1, "unrelated: timeline-window-too-wide mentioned"
+            )
+        )
+        with self.assertRaises(xmlrpc.client.Fault):
+            run(_handle_search(client, {"start": 100, "stop": 200}))
+
     def test_an_unrelated_fault_is_not_swallowed(self):
         """Only the missing-method fault is translated; the rest must
         propagate. A blanket except here would turn a permission error

@@ -11,6 +11,7 @@ server-side and returns plain text -- not TracWiki or Markdown -- so this
 tool passes them through as-is rather than converting them (ticket #93).
 """
 
+import re
 import xmlrpc.client
 
 import mcp.types as types
@@ -29,6 +30,12 @@ _MISSING_METHOD_HINT = (
     "'tracrpc_comment.*' enabled"
 )
 
+# The plugin refuses a window wider than the Trac's [timeline] max_daysback
+# with a message that starts with this bracketed marker.
+_WINDOW_TOO_WIDE = re.compile(
+    r"\[timeline-window-too-wide max_daysback=(\d+)\]"
+)
+
 DEFAULT_MAX_RESULTS = 100
 # Mirrors tracrpc_comment.timeline.MAX_EVENTS_CAP -- the server refuses a
 # larger request anyway, so clamp here rather than send it and be capped.
@@ -43,7 +50,9 @@ TIMELINE_TOOLS = [
             "changesets, milestones and more, ordered together and "
             "author-attributed. Each event's title/description/url are "
             "rendered server-side as plain text, not TracWiki or "
-            "Markdown."
+            "Markdown. The server refuses a window wider than its "
+            "[timeline] max_daysback (Trac default 90 days), so a longer "
+            "range is read in windows."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
@@ -141,6 +150,16 @@ async def _handle_search(
             max_results,
         )
     except xmlrpc.client.Fault as e:
+        too_wide = _WINDOW_TOO_WIDE.search(e.faultString or "")
+        if too_wide:
+            days = too_wide.group(1)
+            return build_error_response(
+                "validation_error",
+                e.faultString,
+                "This Trac allows a window of at most %s days. Narrow "
+                "start/stop, or page through the range in windows of at "
+                "most %s days." % (days, days),
+            )
         translated = _translate_missing_method(e, method)
         if translated:
             return translated
