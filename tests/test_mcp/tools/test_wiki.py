@@ -250,13 +250,13 @@ class TestHandleGet(unittest.TestCase):
         ) as mock_run_sync_limited:
             # Set up run_sync_limited to return values directly (not coroutines)
             mock_run_sync_limited.side_effect = [
-                "= Test Page =\n\nTest content.",  # get_wiki_page result
-                {  # get_wiki_page_info result
+                {  # get_wiki_page_info result (read first, #292)
                     "name": "TestPage",
                     "version": 5,
                     "author": "alice",
                     "lastModified": datetime(2026, 2, 1, 14, 0, 0),
                 },
+                "= Test Page =\n\nTest content.",  # get_wiki_page result
             ]
 
             # Call handler
@@ -292,6 +292,138 @@ class TestHandleGet(unittest.TestCase):
 
         self.assertIn("Error (validation_error)", text)
         self.assertIn("page_name is required", text)
+
+
+class TestHandleGetPinned(unittest.TestCase):
+    """wiki_get reads the version first and the content at it, so the
+    version reported is the one the text is of (Trac /trac_mcp_server
+    #292)."""
+
+    def _client(self, info, content="= T =\n"):
+        client = MagicMock()
+        self.order = []
+        client.get_wiki_page_info.side_effect = lambda *a, **k: (
+            self.order.append(("info", a)) or info
+        )
+        client.get_wiki_page.side_effect = lambda *a, **k: (
+            self.order.append(("content", a)) or content
+        )
+        return client
+
+    def test_info_is_read_before_the_content(self):
+        client = self._client({"version": 5, "author": "a"})
+
+        result = asyncio.run(_handle_get(client, {"page_name": "P"}))
+
+        self.assertFalse(result.isError)
+        self.assertEqual(
+            [k for k, _ in self.order], ["info", "content"]
+        )
+
+    def test_the_content_is_read_at_the_infos_version(self):
+        client = self._client({"version": 5, "author": "a"})
+
+        result = asyncio.run(_handle_get(client, {"page_name": "P"}))
+
+        client.get_wiki_page_info.assert_called_once_with("P", None)
+        client.get_wiki_page.assert_called_once_with("P", 5)
+        self.assertEqual(result.structuredContent["version"], 5)
+
+    def test_a_requested_version_is_passed_to_both_reads(self):
+        client = self._client({"version": 3, "author": "a"})
+
+        result = asyncio.run(
+            _handle_get(client, {"page_name": "P", "version": 3})
+        )
+
+        client.get_wiki_page_info.assert_called_once_with("P", 3)
+        client.get_wiki_page.assert_called_once_with("P", 3)
+        self.assertEqual(result.structuredContent["version"], 3)
+
+    def test_an_unusable_version_reads_the_content_unpinned(self):
+        for info in ({}, {"version": 0}):
+            with self.subTest(info=info):
+                client = self._client(info)
+
+                result = asyncio.run(
+                    _handle_get(client, {"page_name": "P"})
+                )
+
+                self.assertFalse(result.isError)
+                client.get_wiki_page.assert_called_once_with("P", None)
+                # The output is as it was: the info's own "version" key,
+                # defaulting to 1 when it has none.
+                self.assertEqual(
+                    result.structuredContent["version"],
+                    info.get("version", 1),
+                )
+
+    def test_an_info_answer_of_zero_returns_the_unpinned_content(self):
+        client = self._client(0)
+
+        result = asyncio.run(_handle_get(client, {"page_name": "P"}))
+
+        self.assertFalse(result.isError)
+        client.get_wiki_page.assert_called_once_with("P", None)
+        self.assertIn("= T =", result.content[0].text)
+        self.assertEqual(result.structuredContent["version"], 1)
+        self.assertEqual(result.structuredContent["author"], "unknown")
+
+    def test_not_found_from_either_read_is_still_raised(self):
+        for failing in ("get_wiki_page_info", "get_wiki_page"):
+            with self.subTest(failing=failing):
+                client = self._client({"version": 5})
+                getattr(
+                    client, failing
+                ).side_effect = xmlrpc.client.Fault(
+                    1, "Page P does not exist"
+                )
+
+                with self.assertRaises(xmlrpc.client.Fault):
+                    asyncio.run(_handle_get(client, {"page_name": "P"}))
+
+
+class TestInfoVersionHelper(unittest.TestCase):
+    """_info_version lives in the read-only module; the write module
+    imports it (Trac /trac_mcp_server #292)."""
+
+    def test_wiki_read_does_not_import_the_write_module(self):
+        import inspect
+
+        from trac_mcp_server.mcp.tools import wiki_read
+
+        source = inspect.getsource(wiki_read)
+        self.assertNotIn("wiki_file import", source)
+        self.assertNotIn(".wiki_file", source)
+
+    def test_wiki_file_uses_the_same_helper(self):
+        from trac_mcp_server.mcp.tools import wiki_file, wiki_read
+
+        self.assertIs(wiki_file._info_version, wiki_read._info_version)
+
+    def test_only_a_positive_int_is_a_version(self):
+        from trac_mcp_server.mcp.tools.wiki_read import _info_version
+
+        self.assertEqual(_info_version({"version": 5}), 5)
+        for bad in (
+            {},
+            0,
+            None,
+            "x",
+            {"version": 0},
+            {"version": None},
+            {"version": "5"},
+            {"version": True},
+            {"version": 2.5},
+        ):
+            with self.subTest(info=bad):
+                self.assertIsNone(_info_version(bad))
+
+    def test_the_wiki_get_description_says_the_read_is_pinned(self):
+        tool = next(t for t in WIKI_TOOLS if t.name == "wiki_get")
+        text = " ".join(tool.description.split())
+        self.assertIn("version", text)
+        self.assertIn("read first", text)
 
 
 class TestHandleSearch(unittest.TestCase):

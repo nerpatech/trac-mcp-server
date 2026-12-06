@@ -29,6 +29,24 @@ from .errors import (
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
 
+
+def _info_version(info: Any) -> int | None:
+    """The version a ``get_wiki_page_info`` answer names, or None.
+
+    Some Trac instances answer ``{}`` or a non-dict, and a version that is
+    not an integer >= 1 (0, None, a string, a bool) is not one.
+    """
+    if isinstance(info, dict):
+        version = info.get("version")
+        if (
+            isinstance(version, int)
+            and not isinstance(version, bool)
+            and version >= 1
+        ):
+            return version
+    return None
+
+
 # wiki_diff's default cap on the returned diff text (ticket #119).
 _DIFF_MAX_CHARS = 50000
 
@@ -36,7 +54,7 @@ _DIFF_MAX_CHARS = 50000
 WIKI_READ_TOOLS = [
     types.Tool(
         name="wiki_get",
-        description="Get wiki page content as stored: TracWiki, byte-for-byte. Returns full content with metadata (version, author, modified date).",
+        description="Get wiki page content as stored: TracWiki, byte-for-byte. Returns full content with metadata (version, author, modified date). Without version, the page's version is read first and the content is fetched at that version, so the reported version is the one the content is of even if the page is edited meanwhile.",
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
             destructiveHint=False,
@@ -265,17 +283,35 @@ async def _handle_get(
 
     version = args.get("version")
 
-    # Get page content and info in parallel (bounded by semaphore)
-    content, info = await asyncio.gather(
-        run_sync_limited(client.get_wiki_page, page_name, version),
-        run_sync_limited(client.get_wiki_page_info, page_name, version),
-    )
+    if version is None:
+        # The version first, then the content at it: two "latest" reads
+        # would label one version's text with the next one's number when
+        # an edit landed between them (Trac /trac_mcp_server #292). An
+        # info answer with no usable version (an instance that answers
+        # {} or 0) leaves the content read unpinned, as it was.
+        info = await run_sync_limited(
+            client.get_wiki_page_info, page_name, version
+        )
+        content = await run_sync_limited(
+            client.get_wiki_page, page_name, _info_version(info)
+        )
+    else:
+        # Both reads are already at the version asked for: in parallel
+        # (bounded by semaphore)
+        content, info = await asyncio.gather(
+            run_sync_limited(client.get_wiki_page, page_name, version),
+            run_sync_limited(
+                client.get_wiki_page_info, page_name, version
+            ),
+        )
 
     # Returned as stored, so a read-edit-write round trip is byte-exact
     # (ticket #69).
     content_output = content
 
-    # Extract metadata
+    # Extract metadata (an instance may answer 0 or another non-dict)
+    if not isinstance(info, dict):
+        info = {}
     page_version = info.get("version", 1)
     author = info.get("author", "unknown")
     modified = info.get("lastModified", "")

@@ -59,6 +59,7 @@ from .file_io import (
     read_text_input,
 )
 from .registry import ToolSpec
+from .wiki_read import _info_version
 from .wiki_write import possible_overwrite_warning
 from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
 
@@ -94,7 +95,14 @@ WIKI_FILE_TOOLS = [
             'an "unchanged" result (structuredContent.action is '
             '"unchanged"), not an error. Refuses text exported by '
             "wiki_file_pull (front matter carrying trac_page) unless "
-            "force=true; edit such a page as TracWiki (wiki_get)."
+            "force=true; edit such a page as TracWiki (wiki_get). "
+            "Without base_version the push is based on whatever "
+            "version of the page is current at push time, so an edit "
+            "made since you read the page is overwritten; for a "
+            "pull-edit-push loop pass the version the pull reported "
+            "as base_version, and the push is refused with "
+            "version_conflict (nothing stored) if the page has "
+            "changed since."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -146,6 +154,20 @@ WIKI_FILE_TOOLS = [
                 "comment": {
                     "type": "string",
                     "description": "Change comment",
+                },
+                "base_version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": (
+                        "The page version this text was based on (the "
+                        "version wiki_file_pull or wiki_get reported). "
+                        "If the page is at another version, or does not "
+                        "exist, the push is refused with "
+                        "version_conflict and nothing is stored. "
+                        "Omitted, the push is based on the version "
+                        "current at push time, so an edit made since "
+                        "you read the page is overwritten."
+                    ),
                 },
                 "format": {
                     "type": "string",
@@ -362,7 +384,16 @@ async def _handle_push(
     Takes the text inline or from a server-side file (``file_io``),
     optionally strips YAML frontmatter, detects or uses the specified
     format, converts to TracWiki if needed, and creates or updates the
-    target wiki page with optimistic locking.
+    target wiki page.
+
+    The version the write is checked against is ``base_version`` when the
+    caller gives one: a page at any other version, or absent, is a
+    ``version_conflict`` and nothing is stored (Trac /trac_mcp_server
+    #292). Without it the push is based on whatever version is current at
+    push time (read just before the write, and re-checked by
+    ``put_wiki_page``), so an edit made since the caller read the page is
+    overwritten; a pull-edit-push loop passes the version the pull
+    reported.
     """
     page_name = args.get("page_name")
 
@@ -371,6 +402,20 @@ async def _handle_push(
             "validation_error",
             "page_name is required",
             "Provide page_name parameter.",
+        )
+
+    base_version = args.get("base_version")
+    if base_version is not None and (
+        isinstance(base_version, bool)
+        or not isinstance(base_version, int)
+        or base_version < 1
+    ):
+        return build_error_response(
+            "validation_error",
+            f"base_version must be an integer >= 1, got "
+            f"{base_version!r}",
+            "Pass the page version this text was based on (the version "
+            "wiki_file_pull or wiki_get reported), or omit base_version.",
         )
 
     comment = args.get("comment", "")
@@ -410,8 +455,10 @@ async def _handle_push(
             "pushing it back would re-shape the page.",
             f"Edit the page as TracWiki instead: "
             f"wiki_get(page_name='{page}'), or `trac-mcp wiki-pull "
-            f"{page} FILE --format tracwiki`. To push this text anyway, "
-            "pass force=true (--force on trac-mcp wiki-push).",
+            f"{page} FILE --format tracwiki`, and push it back with "
+            "base_version set to the version that pull reports "
+            "(--base-version on trac-mcp wiki-push). To push this text "
+            "anyway, pass force=true (--force on trac-mcp wiki-push).",
         )
 
     # Strip frontmatter
@@ -568,13 +615,50 @@ async def _handle_push(
     # Some Trac instances return 0 (int) instead of raising Fault
     # for non-existent pages — treat falsy/non-dict as "page not found"
     if not isinstance(info, dict) or not info:
+        if base_version is not None:
+            # The caller read a version of a page that is not there now
+            # (deleted since, or never created). Creating it would
+            # replace what they were editing with a new page 1; they
+            # decide that by pushing without base_version.
+            return build_error_response(
+                "version_conflict",
+                f"Page '{page_name}' does not exist, although "
+                f"base_version {base_version} was given (it was deleted "
+                "after it was read, or never created). Trac stored "
+                "nothing.",
+                "Push without base_version to create the page.",
+            )
         # Page doesn't exist — create
         action = "created"
         version = None
     else:
-        # Page exists — update with optimistic locking
+        # Page exists — update, checked against the version read here
         action = "updated"
         version = info.get("version")
+        if base_version is not None:
+            known = _info_version(info)
+            if known is None:
+                # The page is there but the probe named no usable
+                # version (missing, 0, not an integer): base_version
+                # cannot be compared with anything.
+                return build_error_response(
+                    "version_conflict",
+                    f"Page '{page_name}' exists but its current version "
+                    f"could not be read, so base_version {base_version} "
+                    "cannot be checked. Trac stored nothing.",
+                    "Push without base_version to write it unchecked.",
+                )
+            if known != base_version:
+                return build_error_response(
+                    "version_conflict",
+                    f"Page '{page_name}' is at version {known}, but this "
+                    f"push was based on version {base_version}. Trac "
+                    "stored nothing.",
+                    f"Pull the page again (wiki_file_pull "
+                    f"page_name='{page_name}' format=\"tracwiki\", or "
+                    f"wiki_get), merge your changes into it, then push "
+                    f"with base_version={known}.",
+                )
 
     # The write: exactly one putPage, with no fallback.
     readback_error: str | None = None
@@ -642,12 +726,15 @@ async def _handle_push(
             return build_error_response(
                 "version_conflict",
                 f"Page '{page_name}' was deleted after it was read.",
-                "Push again to recreate it.",
+                "Push without base_version to recreate it."
+                if base_version is not None
+                else "Push again to recreate it.",
             )
         return build_error_response(
             "version_conflict",
             f"Page has been modified. Current version is {e.current_version}, you tried to update version {e.expected_version}.",
-            f"Fetch current content with wiki_get(page_name='{page_name}'), then push again.",
+            f"Fetch current content with wiki_get(page_name='{page_name}'), then push again with "
+            f"base_version={e.current_version}.",
         )
 
     # Trac /trac_mcp_server #130: only a write read back successfully
@@ -770,17 +857,6 @@ def _html_document(page_name: str, fragment: str) -> str:
     )
 
 
-def _info_version(info: Any) -> int | None:
-    """The version a ``get_wiki_page_info`` answer names, or None.
-
-    Some Trac instances answer ``{}`` or a non-dict, and a version of 0 is
-    not one.
-    """
-    if isinstance(info, dict) and info:
-        return info.get("version") or None
-    return None
-
-
 def _pinned_version(
     page_name: str, info: Any, version: int | None, fmt: str
 ) -> tuple[int | None, str | None]:
@@ -801,6 +877,12 @@ def _pinned_version(
             "the source and the HTML reads were not pinned to one "
             "version; an edit between them would pair one version's "
             "source with another's HTML"
+        )
+    if fmt == "tracwiki":
+        return None, (
+            f"wiki page {page_name}: its version could not be read, so "
+            "the source read was not pinned to a version and the "
+            "version reported may not be the one the source is of"
         )
     return None, (
         f"wiki page {page_name}: its version could not be read, so the "
@@ -947,12 +1029,21 @@ async def _handle_pull(
             )
             converted = True
         else:
-            # tracwiki: the stored source, unchanged; no HTML read.
-            content = await run_sync(
-                client.get_wiki_page, page_name, version
-            )
+            # tracwiki: the stored source, unchanged; no HTML read. The
+            # version is read first and the source fetched at it, so the
+            # version reported is the source's own: two "latest" reads
+            # would label one version's text with the next one's number
+            # when an edit landed between them (#292).
             info = await run_sync(
                 client.get_wiki_page_info, page_name, version
+            )
+            pinned, warning = _pinned_version(
+                page_name, info, version, fmt
+            )
+            if warning:
+                warnings.append(warning)
+            content = await run_sync(
+                client.get_wiki_page, page_name, pinned
             )
             output_content = content
     except xmlrpc.client.Fault as e:
