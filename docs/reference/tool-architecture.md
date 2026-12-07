@@ -244,7 +244,7 @@ The registry includes a tool only if:
 - Its `permissions` frozenset is empty (always available), OR
 - Its `permissions` are a subset of the allowed permissions
 
-A permissions file narrows the tool list; it is not a read boundary. While every call reaches Trac as one account, the write gate and link-target probes still tell a profile whether a page or ticket exists. Real isolation is a separate Trac account per caller (`TRAC_IDENTITIES`; see "Multiple Identities" in `docs/reference/http-transport.md`).
+A permissions file narrows the tool list; it is not a read boundary. While every call reaches Trac as one account, the write gate's refusals can also quote rendered link labels and titles from expanded macros, and some tools still return other-realm data under one VIEW permission (`wiki_file_pull`'s rendered formats, `user_activity`'s wiki half), tracked separately. Real isolation is a separate Trac account per caller (`TRAC_IDENTITIES`, tracked as Trac /trac_mcp_server #320; see "Multiple Identities" in `docs/reference/http-transport.md`).
 
 ### Permission mapping
 
