@@ -244,6 +244,8 @@ The registry includes a tool only if:
 - Its `permissions` frozenset is empty (always available), OR
 - Its `permissions` are a subset of the allowed permissions
 
+A permissions file narrows the tool list; it is not a read boundary. While every call reaches Trac as one account, the write gate's refusals can also quote rendered link labels and titles from expanded macros, and some tools still return other-realm data under one VIEW permission (`wiki_file_pull`'s rendered formats, `user_activity`'s wiki half), tracked separately. Real isolation is a separate Trac account per caller (`TRAC_IDENTITIES`, tracked as Trac /trac_mcp_server #320; see "Multiple Identities" in `docs/reference/http-transport.md`).
+
 ### Permission mapping
 
 | Tool | Permissions |
@@ -272,6 +274,8 @@ The registry includes a tool only if:
 | `wiki_file_detect_format` | *(none -- always available)* |
 | `list_instances` | *(none -- always available)* |
 | `convert_preview` | `WIKI_VIEW`, `TICKET_VIEW` (its render expands either realm; Trac /trac_mcp_server #273) |
+| `ticket_render_check` | `WIKI_VIEW`, `TICKET_VIEW` (the render, links and warning evidence expand either realm as the server's account; Trac /trac_mcp_server #305) |
+| `wiki_render_check` | `WIKI_VIEW`, `TICKET_VIEW` (same; Trac /trac_mcp_server #305) |
 | `milestone_list` | `MILESTONE_VIEW` |
 | `milestone_get` | `MILESTONE_VIEW` |
 | `milestone_create` | `MILESTONE_CREATE` |

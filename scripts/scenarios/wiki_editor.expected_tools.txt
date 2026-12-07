@@ -13,6 +13,5 @@ wiki_file_push
 wiki_get
 wiki_get_history
 wiki_recent_changes
-wiki_render_check
 wiki_search
 wiki_update

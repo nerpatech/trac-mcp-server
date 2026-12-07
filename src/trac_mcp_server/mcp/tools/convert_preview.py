@@ -419,8 +419,9 @@ CONVERT_PREVIEW_SPECS: list[ToolSpec] = [
         # The render expands [[TicketQuery]], [[TitleIndex]] and #N
         # links in either realm as the server's account, and this handler
         # cannot see the active filter, so it requires both views (#273).
-        # Other render-based reads (ticket_render_check, wiki_render_check,
-        # the write gate) are not covered here: a follow-up ticket.
+        # ticket_render_check and wiki_render_check carry the same rule
+        # (#305); the write gate's pre-write render is left to a Trac
+        # account per caller (#320).
         permissions=frozenset({"WIKI_VIEW", "TICKET_VIEW"}),
         handler=_handle_convert_preview,
     ),

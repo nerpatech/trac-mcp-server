@@ -29,7 +29,6 @@ ticket_enum_delete
 ticket_enum_list
 ticket_fields
 ticket_get
-ticket_render_check
 ticket_search
 ticket_update
 user_activity

@@ -779,15 +779,22 @@ async def _handle_wiki_render_check(
     )
 
 
+# Both checks return Trac's render, made as the server's account, and a
+# render expands the other realm ([[TitleIndex]], [[Include(...)]],
+# [[TicketQuery]], #N link titles) -- through rendered_html and through
+# the always-returned links and warning evidence. So each needs both view
+# permissions, as convert_preview does (Trac /trac_mcp_server #273, #305).
+_RENDER_PERMISSIONS = frozenset({"WIKI_VIEW", "TICKET_VIEW"})
+
 RENDER_CHECK_SPECS: list[ToolSpec] = [
     ToolSpec(
         tool=TICKET_RENDER_CHECK_TOOL,
-        permissions=frozenset({"TICKET_VIEW"}),
+        permissions=_RENDER_PERMISSIONS,
         handler=_handle_ticket_render_check,
     ),
     ToolSpec(
         tool=WIKI_RENDER_CHECK_TOOL,
-        permissions=frozenset({"WIKI_VIEW"}),
+        permissions=_RENDER_PERMISSIONS,
         handler=_handle_wiki_render_check,
     ),
 ]

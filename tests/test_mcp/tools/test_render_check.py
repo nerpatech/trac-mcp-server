@@ -181,11 +181,11 @@ class TestRenderCheckToolDefinitions(unittest.TestCase):
         by_name = {s.tool.name: s for s in RENDER_CHECK_SPECS}
         self.assertEqual(
             by_name["ticket_render_check"].permissions,
-            frozenset({"TICKET_VIEW"}),
+            frozenset({"WIKI_VIEW", "TICKET_VIEW"}),
         )
         self.assertEqual(
             by_name["wiki_render_check"].permissions,
-            frozenset({"WIKI_VIEW"}),
+            frozenset({"WIKI_VIEW", "TICKET_VIEW"}),
         )
 
 

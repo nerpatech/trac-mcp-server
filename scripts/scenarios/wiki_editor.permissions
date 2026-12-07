@@ -1,6 +1,9 @@
 # Wiki editor agent persona
 # Can view, create, and modify wiki pages but cannot delete them.
 # No ticket or milestone access.
+# The render checks (ticket_render_check, wiki_render_check, convert_preview)
+# need both WIKI_VIEW and TICKET_VIEW (Trac /trac_mcp_server #305), so
+# adding TICKET_VIEW brings them back.
 WIKI_VIEW
 WIKI_CREATE
 WIKI_MODIFY

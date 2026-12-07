@@ -171,6 +171,22 @@ async def _run_checks(
     )
 
 
+def _tool_is_served(name: str) -> bool:
+    """Whether the active registry serves ``name``.
+
+    A permissions file can remove a render-check tool (Trac
+    /trac_mcp_server #305), and naming a tool the profile does not serve
+    sends the author to "Unknown tool". With no registry set (unit
+    tests), the caller's name stands.
+    """
+    from ..server import get_registry
+
+    try:
+        return get_registry().has_tool(name)
+    except RuntimeError:
+        return True
+
+
 async def check_write(
     client: TracClient,
     content: str | None,
@@ -248,7 +264,7 @@ async def check_write(
         )
         recheck = (
             f"Re-check it with {recheck_with}."
-            if recheck_with
+            if recheck_with and _tool_is_served(recheck_with)
             else (
                 "No render-check tool covers this field, so the only "
                 "way to re-check it is to read the rendered page."

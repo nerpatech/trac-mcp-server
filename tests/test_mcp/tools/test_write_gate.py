@@ -276,6 +276,82 @@ def test_the_unchecked_note_names_no_tool_when_none_covers_the_field():
     assert "read the rendered page" in note
 
 
+def _unchecked_note(recheck_with):
+    client = _client()
+    client.wiki_to_html.side_effect = xmlrpc.client.Fault(1, "boom")
+    outcome = asyncio.run(
+        check_write(
+            client,
+            BROKEN_SOURCE,
+            field="description",
+            recheck_with=recheck_with,
+        )
+    )
+    return "\n".join(outcome.summary_lines())
+
+
+def _serve_profile(profile):
+    from pathlib import Path
+
+    from trac_mcp_server.config_schema import ServerConfig
+    from trac_mcp_server.mcp.server import (
+        PING_SPEC,
+        build_registry,
+        set_registry,
+    )
+    from trac_mcp_server.mcp.tools import ALL_SPECS
+    from trac_mcp_server.mcp.tools.registry import (
+        load_permissions_file,
+        with_page_alias,
+        with_strict_schema,
+    )
+
+    specs = with_strict_schema(with_page_alias([PING_SPEC] + ALL_SPECS))
+    allowed = (
+        load_permissions_file(
+            Path(__file__).resolve().parents[3]
+            / "scripts"
+            / "scenarios"
+            / f"{profile}.permissions"
+        )
+        if profile
+        else None
+    )
+    set_registry(build_registry(specs, allowed, ServerConfig()))
+
+
+@pytest.fixture
+def restore_registry():
+    from trac_mcp_server.mcp import server as server_module
+    from trac_mcp_server.mcp.server import set_registry
+
+    previous = server_module._registry
+    try:
+        yield
+    finally:
+        set_registry(previous)
+
+
+def test_the_recheck_hint_is_dropped_when_the_profile_lacks_the_tool(
+    restore_registry,
+):
+    """Trac /trac_mcp_server #305: ticket_manager no longer serves
+    ticket_render_check, so naming it sends the author to "Unknown
+    tool"; the note falls back to reading the rendered page."""
+    _serve_profile("ticket_manager")
+    note = _unchecked_note("ticket_render_check")
+    assert "ticket_render_check" not in note
+    assert "No render-check tool covers this field" in note
+
+
+def test_the_recheck_hint_names_a_tool_the_registry_serves(
+    restore_registry,
+):
+    _serve_profile(None)
+    note = _unchecked_note("ticket_render_check")
+    assert "Re-check it with ticket_render_check." in note
+
+
 def test_the_pragma_lets_deliberate_content_through():
     """Ticket #64 section 6: the #58 opt-out governs blocking too.
     Scoped to the code it names, never a document-wide mute."""
