@@ -1862,23 +1862,21 @@ def _span_counter(
     spans overlap (a run's spans all end at one `]`), so comparing them
     would be quadratic again."""
     counter: Counter[str | tuple[int, int]] = Counter()
-    long_spans = [
-        (start, end)
-        for start, end in spans
-        if end - start > _SHAPE_TEXT_LIMIT
-    ]
-    hashes = None
-    if long_spans:
-        lo = min(start for start, _ in long_spans)
-        hi = max(end for _, end in long_spans)
-        hashes = _prefix_hashes(scan, lo, hi)
+    long_spans = []
     for start, end in spans:
         if end - start <= _SHAPE_TEXT_LIMIT:
             counter[scan[start:end]] += 1
         else:
-            key = (end - start, _substring_hash(hashes, start, end, lo))
-            counter[key] += 1
-    return counter, hashes is not None
+            long_spans.append((start, end))
+    if not long_spans:
+        return counter, False
+    lo = min(start for start, _ in long_spans)
+    hi = max(end for _, end in long_spans)
+    hashes = _prefix_hashes(scan, lo, hi)
+    for start, end in long_spans:
+        key = (end - start, _substring_hash(hashes, start, end, lo))
+        counter[key] += 1
+    return counter, True
 
 
 def _escape_scan_text(tracwiki: str) -> str:
