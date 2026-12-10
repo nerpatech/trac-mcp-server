@@ -6,7 +6,10 @@ without a server. Warning codes map one-to-one onto ticket #56 comment 1's
 19-row suite; each rule below names the row(s) it exists for.
 """
 
+import random
 import re
+from array import array
+from bisect import bisect_left
 from collections import Counter
 from typing import Any
 from urllib.parse import unquote
@@ -1658,9 +1661,51 @@ def _check_unconfigured_intertrac_prefix(
     return warnings
 
 
-def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
-    """The bracket shapes the source escapes with Trac's `!`, counted
-    (ticket #250).
+def _cut_tail(pattern: str, tail: str, head: str) -> str:
+    """``pattern`` with the one occurrence of ``tail`` replaced by
+    ``head``; an import error if it is not found exactly once, so the head
+    regexes cannot drift from the converter's patterns silently (#309)."""
+    if pattern.count(tail) != 1:
+        raise ImportError(
+            f"the converter's bracket pattern no longer holds {tail!r} "
+            "exactly once; update the head regexes in preview/checks.py"
+        )
+    return pattern.replace(tail, head)
+
+
+# The shapes' heads (ticket #309). The numeric shape's two tails
+# `(?:[/?#][^\]\n]*)?\]` become "a `/`, `?` or `#`, or the `]`", so the head
+# holds no `]` and a head match is a full match ending at the first `]`
+# at or after `!` + 2 (`_escaped_bracket_spans` has found it, before the
+# next newline). The quoted shape's tail is cut off whole; its end is
+# found from the character after the head.
+_NUMERIC_HEAD_RE = re.compile(
+    _cut_tail(
+        _cut_tail(
+            _NUMERIC_BRACKET_LINK_RE.pattern,
+            r"(?:[/?#][^\]\n]*)?\]",
+            r"(?:[/?#]|\])",
+        ),
+        r"(?:[/?][^\]\n]*)?\]",
+        r"(?:[/?]|\])",
+    )
+)
+_QUOTED_HEAD_RE = re.compile(
+    _cut_tail(
+        _QUOTED_BRACKET_LINK_RE.pattern, r"(?:[^\S\n]+[^\]\n]+)?\]", ""
+    )
+)
+_HSPACE_RE = re.compile(r"[^\S\n]")
+_BRACKET_CLOSE_RE = re.compile(r"\]")
+_NEWLINE_RE = re.compile(r"\n")
+
+
+def _escaped_bracket_spans(
+    tracwiki: str,
+) -> tuple[str, list[tuple[int, int]]]:
+    """The bracket shapes the source escapes with Trac's `!`, as spans
+    ``(scan, [(start, end), ...])`` (tickets #250, #309): the shape is
+    ``scan[start:end]``, one span per escaped occurrence.
 
     The converter escapes exactly a quoted-bracket shape (#241,
     `_QUOTED_BRACKET_LINK_RE`: `handlers!['get'](req, resp)`) or a numeric
@@ -1671,10 +1716,13 @@ def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
     is treated the same way, deliberately: stored pages are edited back
     as TracWiki.
 
-    Every `!` position is scanned, with the converter's own compiled
-    regexes matched right after it, so adjacent and nested escapes
+    Every `!` position is scanned, with a head regex per shape
+    (`_QUOTED_HEAD_RE`, `_NUMERIC_HEAD_RE`, the converter's patterns
+    with their `]`-ended tails cut) matched right after it and the end
+    worked out from the next `]` and newline, so adjacent and nested escapes
     (`x!['a']!['b']`, `arr![0]` inside another span's destination) are
-    all counted, and what follows the shape is never compared: a
+    all counted (the equivalence tests against the converter's live
+    regexes are what catch drift between them and these heads), and what follows the shape is never compared: a
     CamelCase escape, emphasis or code in the parenthesised part cannot
     break the match. An escaped `[alt]` of a Markdown image is neither
     shape, so an image that failed to convert (stored as typed, Trac
@@ -1687,20 +1735,28 @@ def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
     in a macro's arguments is not an escape of prose and must not
     whitelist a prose match.
 
-    A Counter, not a set: one escaped occurrence whitelists one render
-    match, so an unescaped copy of the same text still blocks.
+    One span per occurrence, counted by `_span_counter`: one escaped
+    occurrence whitelists one render match, so an unescaped copy of the
+    same text still blocks.
+
+    Ticket #309: spans, not shape texts. A run of ``!['a' `` closed by one
+    ``]`` makes every ``!`` a shape that ends at that ``]``, so the texts
+    were quadratic in memory, and matching each shape's tail up to the ``]``
+    was quadratic in CPU. The shapes' own patterns are cut to their heads
+    (`_QUOTED_HEAD_RE`, `_NUMERIC_HEAD_RE`), which stop before any
+    ``]``-ended tail, and the end is found from the next ``]`` and newline
+    already tracked (numeric) or by `bisect` over their positions (quoted,
+    whose quoted part may itself hold a ``]``). The head scans are linear
+    in all: a numeric head never crosses a ``!``, and a quoted part ends
+    at the next quote of its kind, so the scans of one quote character
+    cover disjoint stretches.
 
     Known remaining false positive: the `Project` page, where
     ``handlers['get'](req, resp)`` is a TicketQuery macro's output (a
     ticket summary) and is not in the page source.
     """
-    scan = blank_inline_code_spans(blank_code_fences(tracwiki))
-    # Inline `{{{...}}}` anywhere on a line (`blank_code_fences` blanks
-    # only line-start fences). Over-blanking is the safe direction here:
-    # it only lowers the set of skippable shapes.
-    scan = _blank_delimited(scan, "{{{", "}}}")
-    scan = _blank_delimited(scan, "[[", "]]")
-    shapes: Counter[str] = Counter()
+    scan = _escape_scan_text(tracwiki)
+    spans: list[tuple[int, int]] = []
     # Both shapes end at a `]` and hold no newline (every part of
     # `_QUOTED_BRACKET_LINK_RE` and `_NUMERIC_BRACKET_LINK_RE` excludes
     # one), so a `!` with no `]` before the next newline cannot start
@@ -1711,6 +1767,8 @@ def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
     # stretch of text, not per `!`.
     size = len(scan)
     close = newline = -1
+    brackets: list[int] | None = None
+    newlines: list[int] | None = None
     pos = scan.find("!")
     while pos != -1:
         if newline < pos + 1:
@@ -1720,22 +1778,111 @@ def _escaped_bracket_shapes(tracwiki: str) -> Counter[str]:
             found = scan.find("]", pos + 2)
             close = found if found != -1 else size
         if close < newline:
-            for shape_re in (
-                _QUOTED_BRACKET_LINK_RE,
-                _NUMERIC_BRACKET_LINK_RE,
-            ):
-                shape = shape_re.match(scan, pos + 1)
-                if shape is not None:
-                    shapes[shape.group(0)] += 1
-                    break
+            start = pos + 1
+            head = _QUOTED_HEAD_RE.match(scan, start)
+            if head is not None:
+                q = head.end()
+                if scan.startswith("]", q):
+                    spans.append((start, q + 1))
+                elif _HSPACE_RE.match(scan, q) is not None:
+                    if brackets is None or newlines is None:
+                        brackets = [
+                            m.start()
+                            for m in _BRACKET_CLOSE_RE.finditer(scan)
+                        ]
+                        newlines = [
+                            m.start()
+                            for m in _NEWLINE_RE.finditer(scan)
+                        ]
+                    i = bisect_left(brackets, q)
+                    if i < len(brackets) and brackets[i] >= q + 2:
+                        j = bisect_left(newlines, q)
+                        if (
+                            j == len(newlines)
+                            or newlines[j] > brackets[i]
+                        ):
+                            spans.append((start, brackets[i] + 1))
+            elif _NUMERIC_HEAD_RE.match(scan, start) is not None:
+                spans.append((start, close + 1))
         pos = scan.find("!", pos + 1)
-    return shapes
+    return scan, spans
+
+
+# Spans longer than this are keyed by (length, rolling hash), not by text
+# (ticket #309): the text of a run's spans is quadratic in all. A span of
+# up to this many characters is keyed by its text, so ordinary shapes
+# (`['get']`) cost no hashing and a short key's memory is bounded.
+_SHAPE_TEXT_LIMIT = 64
+# Polynomial hash over code points, mod a Mersenne prime, with a base drawn
+# at import so a collision cannot be chosen in advance.
+_HASH_MOD = (1 << 61) - 1
+_HASH_BASE = random.SystemRandom().randrange(1 << 20, (1 << 61) - 2)
+
+
+def _prefix_hashes(
+    text: str, lo: int = 0, hi: int | None = None
+) -> array:
+    """``h[i]`` = the hash of ``text[lo : lo + i]``, for ``text[lo:hi]``.
+    An ``array('Q')``: the values stay below 2**61, and eight bytes each
+    is much less than a Python int."""
+    base, mod = _HASH_BASE, _HASH_MOD
+    if hi is None:
+        hi = len(text)
+    hashes = array("Q", bytes(8 * (hi - lo + 1)))
+    acc = 0
+    for i in range(lo, hi):
+        acc = (acc * base + ord(text[i])) % mod
+        hashes[i - lo + 1] = acc
+    return hashes
+
+
+def _substring_hash(
+    hashes: array, start: int, end: int, lo: int = 0
+) -> int:
+    """The hash of ``text[start:end]`` from ``_prefix_hashes(text, lo)``."""
+    return (
+        hashes[end - lo]
+        - hashes[start - lo] * pow(_HASH_BASE, end - start, _HASH_MOD)
+    ) % _HASH_MOD
+
+
+def _span_counter(
+    scan: str, spans: list[tuple[int, int]]
+) -> tuple[Counter[str | tuple[int, int]], bool]:
+    """The escaped shapes counted by key (text up to `_SHAPE_TEXT_LIMIT`
+    characters, else ``(length, hash)``) and whether any key is a hash.
+
+    Only the stretch from the first long span's start to the last one's
+    end is hashed.
+
+    Accepted risk: a hashed key can collide with another span's, about
+    1e-9 per lookup at 84 KB, and a collision would hide one literal
+    match. The base is drawn again in every process, so a miss cannot be
+    reproduced or aimed at. The texts are not compared on a hit: long
+    spans overlap (a run's spans all end at one `]`), so comparing them
+    would be quadratic again."""
+    counter: Counter[str | tuple[int, int]] = Counter()
+    long_spans = []
+    for start, end in spans:
+        if end - start <= _SHAPE_TEXT_LIMIT:
+            counter[scan[start:end]] += 1
+        else:
+            long_spans.append((start, end))
+    if not long_spans:
+        return counter, False
+    lo = min(start for start, _ in long_spans)
+    hi = max(end for _, end in long_spans)
+    hashes = _prefix_hashes(scan, lo, hi)
+    for start, end in long_spans:
+        key = (end - start, _substring_hash(hashes, start, end, lo))
+        counter[key] += 1
+    return counter, True
 
 
 def _escape_scan_text(tracwiki: str) -> str:
     """``tracwiki`` with the spans a `!` in is not an escape of prose
     blanked, same length: fences, inline code spans, inline ``{{{...}}}``
-    and ``[[...]]`` macro calls (see `_escaped_bracket_shapes`)."""
+    and ``[[...]]`` macro calls (see `_escaped_bracket_spans`)."""
     scan = blank_inline_code_spans(blank_code_fences(tracwiki))
     scan = _blank_delimited(scan, "{{{", "}}}")
     return _blank_delimited(scan, "[[", "]]")
@@ -1878,7 +2025,7 @@ def first_literal_link_match(
 
     A match is skipped iff its leading bracket part (from its `[` up to
     and including the first `]`) equals an escaped shape with a count
-    left (see `_escaped_bracket_shapes`); nothing after the bracket is
+    left (see `_escaped_bracket_spans`); nothing after the bracket is
     compared. Resumes one character after a skipped match, not at its
     end: the label class accepts `[`, so a skipped `['a' and [docs](x y)`
     contains a real link that must still be tested. This is the whole
@@ -1886,7 +2033,9 @@ def first_literal_link_match(
     pattern, taking plain strings so a sweep over stored documents can
     replay it.
     """
-    escaped = _escaped_bracket_shapes(tracwiki)
+    scan, spans = _escaped_bracket_spans(tracwiki)
+    escaped, has_long = _span_counter(scan, spans)
+    prose_hashes: array | None = None
     search = _MarkdownLinkSearch(prose)
     pos = 0
     while True:
@@ -1897,9 +2046,24 @@ def first_literal_link_match(
         # The bracket part: `[` up to the first `]`, which is at
         # `label_end` (the label holds none). No match object or slice of
         # the whole match is built for a skipped match.
-        bracket = prose[start : label_end + 1]
-        if escaped[bracket] > 0:
-            escaped[bracket] -= 1
+        # Ticket #309: a bracket of up to `_SHAPE_TEXT_LIMIT` characters is
+        # keyed by its text, a longer one by (length, hash) of the prose
+        # slice, the prose's prefix hashes built when first needed and
+        # only if a hashed key exists.
+        key: str | tuple[int, int]
+        if label_end + 1 - start <= _SHAPE_TEXT_LIMIT:
+            key = prose[start : label_end + 1]
+        elif has_long:
+            if prose_hashes is None:
+                prose_hashes = _prefix_hashes(prose)
+            key = (
+                label_end + 1 - start,
+                _substring_hash(prose_hashes, start, label_end + 1),
+            )
+        else:
+            return _MARKDOWN_LINK_RE.match(prose, start)
+        if escaped[key] > 0:
+            escaped[key] -= 1
             pos = start + 1
             continue
         return _MARKDOWN_LINK_RE.match(prose, start)
@@ -1926,7 +2090,7 @@ def _check_literal_markup_in_render(
     Ticket #250: a Markdown-link match in the render that equals a span
     the stored ``tracwiki`` escaped with Trac's ``!`` is skipped, once
     per escaped occurrence, and only when the match's bracket part is a
-    shape the converter escapes (see `_escaped_bracket_shapes`). Pass
+    shape the converter escapes (see `_escaped_bracket_spans`). Pass
     ``""`` and nothing is skipped.
 
     Ticket #294: the same for a Markdown-bold match, skipped once per
