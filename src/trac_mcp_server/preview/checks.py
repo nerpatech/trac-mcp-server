@@ -8,6 +8,7 @@ without a server. Warning codes map one-to-one onto ticket #56 comment 1's
 
 import random
 import re
+from array import array
 from bisect import bisect_left
 from collections import Counter
 from typing import Any
@@ -1715,10 +1716,13 @@ def _escaped_bracket_spans(
     is treated the same way, deliberately: stored pages are edited back
     as TracWiki.
 
-    Every `!` position is scanned, with the converter's own compiled
-    regexes matched right after it, so adjacent and nested escapes
+    Every `!` position is scanned, with a head regex per shape
+    (`_QUOTED_HEAD_RE`, `_NUMERIC_HEAD_RE`, the converter's patterns
+    with their `]`-ended tails cut) matched right after it and the end
+    worked out from the next `]` and newline, so adjacent and nested escapes
     (`x!['a']!['b']`, `arr![0]` inside another span's destination) are
-    all counted, and what follows the shape is never compared: a
+    all counted (the equivalence tests against the converter's live
+    regexes are what catch drift between them and these heads), and what follows the shape is never compared: a
     CamelCase escape, emphasis or code in the parenthesised part cannot
     break the match. An escaped `[alt]` of a Markdown image is neither
     shape, so an image that failed to convert (stored as typed, Trac
@@ -1815,21 +1819,30 @@ _HASH_MOD = (1 << 61) - 1
 _HASH_BASE = random.SystemRandom().randrange(1 << 20, (1 << 61) - 2)
 
 
-def _prefix_hashes(text: str) -> list[int]:
-    """``h[i]`` = the hash of ``text[:i]``."""
+def _prefix_hashes(
+    text: str, lo: int = 0, hi: int | None = None
+) -> array:
+    """``h[i]`` = the hash of ``text[lo : lo + i]``, for ``text[lo:hi]``.
+    An ``array('Q')``: the values stay below 2**61, and eight bytes each
+    is much less than a Python int."""
     base, mod = _HASH_BASE, _HASH_MOD
-    hashes = [0] * (len(text) + 1)
+    if hi is None:
+        hi = len(text)
+    hashes = array("Q", bytes(8 * (hi - lo + 1)))
     acc = 0
-    for i, ch in enumerate(text):
-        acc = (acc * base + ord(ch)) % mod
-        hashes[i + 1] = acc
+    for i in range(lo, hi):
+        acc = (acc * base + ord(text[i])) % mod
+        hashes[i - lo + 1] = acc
     return hashes
 
 
-def _substring_hash(hashes: list[int], start: int, end: int) -> int:
+def _substring_hash(
+    hashes: array, start: int, end: int, lo: int = 0
+) -> int:
+    """The hash of ``text[start:end]`` from ``_prefix_hashes(text, lo)``."""
     return (
-        hashes[end]
-        - hashes[start] * pow(_HASH_BASE, end - start, _HASH_MOD)
+        hashes[end - lo]
+        - hashes[start - lo] * pow(_HASH_BASE, end - start, _HASH_MOD)
     ) % _HASH_MOD
 
 
@@ -1837,16 +1850,34 @@ def _span_counter(
     scan: str, spans: list[tuple[int, int]]
 ) -> tuple[Counter[str | tuple[int, int]], bool]:
     """The escaped shapes counted by key (text up to `_SHAPE_TEXT_LIMIT`
-    characters, else ``(length, hash)``) and whether any key is a hash."""
+    characters, else ``(length, hash)``) and whether any key is a hash.
+
+    Only the stretch from the first long span's start to the last one's
+    end is hashed.
+
+    Accepted risk: a hashed key can collide with another span's, about
+    1e-9 per lookup at 84 KB, and a collision would hide one literal
+    match. The base is drawn again in every process, so a miss cannot be
+    reproduced or aimed at. The texts are not compared on a hit: long
+    spans overlap (a run's spans all end at one `]`), so comparing them
+    would be quadratic again."""
     counter: Counter[str | tuple[int, int]] = Counter()
-    hashes: list[int] | None = None
+    long_spans = [
+        (start, end)
+        for start, end in spans
+        if end - start > _SHAPE_TEXT_LIMIT
+    ]
+    hashes = None
+    if long_spans:
+        lo = min(start for start, _ in long_spans)
+        hi = max(end for _, end in long_spans)
+        hashes = _prefix_hashes(scan, lo, hi)
     for start, end in spans:
         if end - start <= _SHAPE_TEXT_LIMIT:
             counter[scan[start:end]] += 1
-            continue
-        if hashes is None:
-            hashes = _prefix_hashes(scan)
-        counter[(end - start, _substring_hash(hashes, start, end))] += 1
+        else:
+            key = (end - start, _substring_hash(hashes, start, end, lo))
+            counter[key] += 1
     return counter, hashes is not None
 
 
@@ -2006,7 +2037,7 @@ def first_literal_link_match(
     """
     scan, spans = _escaped_bracket_spans(tracwiki)
     escaped, has_long = _span_counter(scan, spans)
-    prose_hashes: list[int] | None = None
+    prose_hashes: array | None = None
     search = _MarkdownLinkSearch(prose)
     pos = 0
     while True:

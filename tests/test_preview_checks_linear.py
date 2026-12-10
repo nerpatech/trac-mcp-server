@@ -251,6 +251,39 @@ def test_first_literal_link_match_memory_grows_linearly_on_a_closed_run(
     )
 
 
+# Many long brackets, each escaped in the source and skipped in the render,
+# so every lookup takes the prose-side (length, hash) path. A hit needs a
+# bracket with no inner `!`, so such brackets cannot overlap and a slice per
+# lookup would also add up to the render's length: this pins the whole path
+# (prefix hashes built once, one pow per lookup) at linear cost rather than
+# discriminating the two keyings.
+
+LONG_SHAPE = "['" + "a" * 70 + "' x](u) "
+
+
+def _skipped_long_brackets(count):
+    tracwiki = ("!" + LONG_SHAPE) * count
+    facts = extract_facts("<p>" + LONG_SHAPE * count + "</p>")
+    assert (
+        checks.first_literal_link_match(facts.prose_text, tracwiki)
+        is None
+    )
+    return tracwiki, facts
+
+
+def test_build_warnings_grows_linearly_when_every_long_bracket_is_skipped():
+    n = 8000
+    ratio, small, big = _growth(
+        _skipped_warnings, _skipped_long_brackets, n, repeats=REPEATS
+    )
+    assert ratio < GROWTH_LIMIT, (
+        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small:.4f}s at {n // GROWTH_FACTOR} "
+        f"repetitions, {big:.4f}s at {n} repetitions"
+    )
+    assert big < CPU_CEILING_S
+
+
 # -- 2. Each rewritten scan matches the regex it replaced ---------------------
 #
 # The old patterns, kept here as test-local constants, are the reference.
@@ -418,8 +451,9 @@ def test_search_markdown_link_equals_the_old_search_at_every_start():
                 assert new.group(0) == old.group(0), (text, pos)
 
 
-def _old_first_literal_link_match(prose, tracwiki):
-    """`first_literal_link_match` as it was, on the old regex."""
+def _old_first_literal_link_match(prose, tracwiki, skipped_long=None):
+    """`first_literal_link_match` as it was, on the old regex. Each skipped
+    bracket longer than the text limit is appended to `skipped_long`."""
     escaped = _old_escaped_bracket_shapes(tracwiki)
     pos = 0
     while True:
@@ -430,6 +464,8 @@ def _old_first_literal_link_match(prose, tracwiki):
         bracket = text[: text.index("]") + 1]
         if escaped[bracket] > 0:
             escaped[bracket] -= 1
+            if skipped_long is not None and len(bracket) > 64:
+                skipped_long.append(bracket)
             pos = match.start() + 1
             continue
         return match
@@ -835,6 +871,8 @@ SPAN_PIECES = [
     "!['a' x]",
     '!["q]" y]',
     "![0]",
+    "!['" + "a" * 70 + "' x](u) ",
+    "![0/" + "p" * 70 + "](u) ",
     "![1a2b3c4d5e/x]",
     "![0 / x]",
     "x",
@@ -904,13 +942,18 @@ def test_first_literal_link_match_equals_the_old_loop_on_long_brackets():
     skipping = 0
     for text in _span_corpus(rng, 4000):
         for prose in _long_shape_renders(rng, text):
-            old = _old_first_literal_link_match(prose, text)
+            skipped_long = []
+            old = _old_first_literal_link_match(
+                prose, text, skipped_long
+            )
             new = checks.first_literal_link_match(prose, text)
             assert (new is None) == (old is None), (prose, text)
             if old is not None:
                 assert new.span() == old.span(), (prose, text)
-            skipping += old is None or old.start() > 0
-    assert skipping > 100
+            skipping += bool(skipped_long)
+    # Cases where the old loop skipped a bracket over 64 characters, so the
+    # prose-side (length, hash) lookup was reached and hit.
+    assert skipping > 300
 
 
 def test_a_long_escaped_shape_skips_its_render_and_a_copy_blocks():
