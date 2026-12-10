@@ -221,6 +221,9 @@ WIKI_FILE_TOOLS = [
             "the configured map applies; structuredContent.link_"
             "rewrites_source says which was used (call, config or "
             "none). "
+            "Under a server permissions file, markdown and html also "
+            "need TICKET_VIEW (they are Trac's render, which can expand "
+            "ticket content); tracwiki needs only WIKI_VIEW. "
             "Where the server's file_access is 'off' (the http default) "
             "the text comes back in structuredContent.content and a "
             "file_path is refused; where it is 'local', file_path (a path "
@@ -260,7 +263,11 @@ WIKI_FILE_TOOLS = [
                         "minimal HTML document, with the hrefs of its "
                         "links rewritten: in-page anchors as #frag, "
                         "link_rewrites applied; the rest of the render "
-                        "unchanged) or tracwiki (the stored source)"
+                        "unchanged) or tracwiki (the stored source). "
+                        "Under a server permissions file, markdown and "
+                        "html also need TICKET_VIEW (they are Trac's "
+                        "render, which can expand ticket content); "
+                        "tracwiki needs only WIKI_VIEW"
                     ),
                 },
                 "version": {
@@ -1143,6 +1150,13 @@ WIKI_FILE_SPECS: list[ToolSpec] = [
         tool=WIKI_FILE_TOOLS[1],
         permissions=frozenset({"WIKI_VIEW"}),
         handler=_handle_pull,
+        # Trac /trac_mcp_server #321: the two rendered formats are Trac's
+        # render made as the server's account, which expands ticket
+        # content; tracwiki is the stored source and needs only WIKI_VIEW.
+        argument_permissions={
+            ("format", "markdown"): frozenset({"TICKET_VIEW"}),
+            ("format", "html"): frozenset({"TICKET_VIEW"}),
+        },
     ),
     ToolSpec(
         tool=WIKI_FILE_TOOLS[2],
