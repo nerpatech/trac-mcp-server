@@ -47,7 +47,8 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
         self.assertIn("description", item_schema["required"])
 
     def test_batch_delete_schema(self):
-        """ticket_batch_delete schema has required ticket_ids array of integers."""
+        """ticket_batch_delete takes required tickets: objects with
+        ticket_id and base_ts, both required (ticket #315)."""
         tool = next(
             t
             for t in TICKET_BATCH_TOOLS
@@ -55,10 +56,25 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
         )
         self.assertEqual(tool.name, "ticket_batch_delete")
         schema = tool.inputSchema
-        self.assertEqual(schema["required"], ["ticket_ids"])
-        ids_prop = schema["properties"]["ticket_ids"]
-        self.assertEqual(ids_prop["type"], "array")
-        self.assertEqual(ids_prop["items"]["type"], "integer")
+        self.assertEqual(schema["required"], ["tickets"])
+        self.assertNotIn("ticket_ids", schema["properties"])
+        prop = schema["properties"]["tickets"]
+        self.assertEqual(prop["type"], "array")
+        item = prop["items"]
+        self.assertEqual(item["type"], "object")
+        self.assertEqual(
+            item["properties"]["ticket_id"]["type"], "integer"
+        )
+        self.assertEqual(item["properties"]["ticket_id"]["minimum"], 1)
+        self.assertEqual(
+            item["properties"]["base_ts"]["type"], "string"
+        )
+        self.assertEqual(
+            sorted(item["required"]), ["base_ts", "ticket_id"]
+        )
+        self.assertIs(item["additionalProperties"], False)
+        self.assertIn("base_ts", tool.description)
+        self.assertIn("TICKET_ADMIN", tool.description)
 
     def test_batch_update_schema(self):
         """ticket_batch_update schema has required updates array."""
@@ -399,87 +415,181 @@ class TestHandleBatchCreate(unittest.TestCase):
 
 
 class TestHandleBatchDelete(unittest.TestCase):
-    """Tests for _handle_batch_delete handler."""
+    """Tests for _handle_batch_delete handler (ticket #315: per-item
+    base_ts precondition)."""
 
     def setUp(self):
         self.mock_client = MagicMock()
         self.mock_client.config.max_batch_size = 500
+        self.ts = {1: "100", 2: "200", 3: "300"}
+        self.mock_client.get_ticket.side_effect = self._get_ticket
+        self.mock_client.delete_ticket.return_value = True
+
+    def _get_ticket(self, tid):
+        if tid not in self.ts:
+            raise xmlrpc.client.Fault(
+                404, f"Ticket {tid} does not exist."
+            )
+        value = self.ts[tid]
+        attrs = {} if value is None else {"_ts": value}
+        return [tid, 0, 0, attrs]
+
+    def _run(self, tickets):
+        return asyncio.run(
+            _handle_batch_delete(self.mock_client, {"tickets": tickets})
+        )
+
+    def _deleted_ids(self):
+        return [
+            c.args[0]
+            for c in self.mock_client.delete_ticket.call_args_list
+        ]
 
     def test_batch_delete_success(self):
-        """Batch delete all succeed."""
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_batch.run_sync_limited"
-        ) as mock_rsl:
-            mock_rsl.return_value = True
+        """All base_ts match: all deleted."""
+        result = self._run(
+            [
+                {"ticket_id": 1, "base_ts": "100"},
+                {"ticket_id": 2, "base_ts": "200"},
+                {"ticket_id": 3, "base_ts": "300"},
+            ]
+        )
 
-            result = asyncio.run(
-                _handle_batch_delete(
-                    self.mock_client, {"ticket_ids": [1, 2, 3]}
-                )
-            )
+        self.assertIsInstance(result, types.CallToolResult)
+        self.assertIn("3/3 succeeded", result.content[0].text)
+        sc = result.structuredContent
+        self.assertEqual(sc["succeeded"], 3)
+        self.assertEqual(sc["failed_count"], 0)
+        self.assertEqual(sc["deleted"], [1, 2, 3])
+        self.assertEqual(sorted(self._deleted_ids()), [1, 2, 3])
 
-            self.assertIsInstance(result, types.CallToolResult)
-            self.assertIn("3/3 succeeded", result.content[0].text)
-            sc = result.structuredContent
-            self.assertEqual(sc["succeeded"], 3)
-            self.assertEqual(sc["failed_count"], 0)
-            self.assertEqual(sc["deleted"], [1, 2, 3])
+    def test_batch_delete_stale_base_ts_refused_others_deleted(self):
+        """A stale base_ts refuses only that item; it is not deleted."""
+        result = self._run(
+            [
+                {"ticket_id": 1, "base_ts": "100"},
+                {"ticket_id": 2, "base_ts": "1"},
+                {"ticket_id": 3, "base_ts": "300"},
+            ]
+        )
+
+        sc = result.structuredContent
+        self.assertEqual(sc["deleted"], [1, 3])
+        self.assertEqual(sc["succeeded"], 2)
+        self.assertEqual(sc["failed_count"], 1)
+        self.assertEqual(sc["failed"][0]["id"], 2)
+        self.assertIn("was NOT deleted", sc["failed"][0]["error"])
+        self.assertNotIn(2, self._deleted_ids())
+
+    def test_batch_delete_missing_base_ts_refused_before_read(self):
+        """An item without base_ts is refused and never read."""
+        result = self._run(
+            [{"ticket_id": 1}, {"ticket_id": 2, "base_ts": "200"}]
+        )
+
+        sc = result.structuredContent
+        self.assertEqual(sc["deleted"], [2])
+        self.assertEqual(sc["failed"][0]["id"], 1)
+        self.assertIn("base_ts", sc["failed"][0]["error"])
+        read_ids = [
+            c.args[0]
+            for c in self.mock_client.get_ticket.call_args_list
+        ]
+        self.assertNotIn(1, read_ids)
+        self.assertNotIn(1, self._deleted_ids())
+
+    def test_batch_delete_malformed_items_refused(self):
+        """A non-dict item or one without ticket_id fails with id None."""
+        result = self._run(
+            [5, {"base_ts": "1"}, {"ticket_id": 2, "base_ts": "200"}]
+        )
+
+        sc = result.structuredContent
+        self.assertEqual(sc["deleted"], [2])
+        self.assertEqual(sc["failed_count"], 2)
+        self.assertEqual([f["id"] for f in sc["failed"]], [None, None])
+        self.mock_client.get_ticket.assert_called_once_with(2)
+
+    def test_batch_delete_missing_ticket_fails_only_that_item(self):
+        """get_ticket raising for a missing ticket fails only that item."""
+        result = self._run(
+            [
+                {"ticket_id": 1, "base_ts": "100"},
+                {"ticket_id": 99, "base_ts": "5"},
+            ]
+        )
+
+        sc = result.structuredContent
+        self.assertEqual(sc["deleted"], [1])
+        self.assertEqual(sc["failed"][0]["id"], 99)
+        self.assertNotIn(99, self._deleted_ids())
+
+    def test_batch_delete_read_without_ts_refused(self):
+        """A read that carries no _ts cannot match: refused, not deleted."""
+        self.ts[2] = None
+        result = self._run(
+            [
+                {"ticket_id": 1, "base_ts": "100"},
+                {"ticket_id": 2, "base_ts": "None"},
+            ]
+        )
+
+        sc = result.structuredContent
+        self.assertEqual(sc["deleted"], [1])
+        self.assertEqual(sc["failed"][0]["id"], 2)
+        self.assertIn("was NOT deleted", sc["failed"][0]["error"])
+        self.assertNotIn(2, self._deleted_ids())
 
     def test_batch_delete_partial_failure(self):
-        """One delete fails, others succeed."""
-        with patch(
-            "trac_mcp_server.mcp.tools.ticket_batch.run_sync_limited"
-        ) as mock_rsl:
-            # run_sync_limited(client.delete_ticket, ticket_id)
-            def delete(_fn, ticket_id):
-                if ticket_id == 20:
-                    raise xmlrpc.client.Fault(403, "Permission denied")
-                return True
+        """A delete that fails after a matching base_ts is reported."""
 
-            mock_rsl.side_effect = delete
+        def delete(tid):
+            if tid == 2:
+                raise xmlrpc.client.Fault(403, "Permission denied")
+            return True
 
-            result = asyncio.run(
-                _handle_batch_delete(
-                    self.mock_client, {"ticket_ids": [10, 20, 30]}
-                )
-            )
+        self.mock_client.delete_ticket.side_effect = delete
+        result = self._run(
+            [
+                {"ticket_id": 1, "base_ts": "100"},
+                {"ticket_id": 2, "base_ts": "200"},
+                {"ticket_id": 3, "base_ts": "300"},
+            ]
+        )
 
-            sc = result.structuredContent
-            self.assertEqual(sc["succeeded"], 2)
-            self.assertEqual(sc["failed_count"], 1)
-            self.assertIn(10, sc["deleted"])
-            self.assertIn(30, sc["deleted"])
-            self.assertEqual(sc["failed"][0]["id"], 20)
+        sc = result.structuredContent
+        self.assertEqual(sc["succeeded"], 2)
+        self.assertEqual(sc["failed_count"], 1)
+        self.assertEqual(sc["deleted"], [1, 3])
+        self.assertEqual(sc["failed"][0]["id"], 2)
 
-    def test_batch_delete_missing_ids(self):
-        """Missing ticket_ids returns validation error."""
+    def test_batch_delete_missing_tickets(self):
+        """Missing tickets returns validation error."""
         result = asyncio.run(_handle_batch_delete(self.mock_client, {}))
 
         self.assertTrue(result.isError)
         self.assertIn("validation_error", result.content[0].text)
 
     def test_batch_delete_empty_list(self):
-        """Empty ticket_ids list returns validation error."""
-        result = asyncio.run(
-            _handle_batch_delete(self.mock_client, {"ticket_ids": []})
-        )
+        """Empty tickets list returns validation error."""
+        result = self._run([])
 
         self.assertTrue(result.isError)
         self.assertIn("validation_error", result.content[0].text)
+        self.assertIn("tickets", result.content[0].text)
 
     def test_batch_delete_exceeds_max_batch_size(self):
         """Batch exceeding max size returns validation error."""
         self.mock_client.config.max_batch_size = 2
-        result = asyncio.run(
-            _handle_batch_delete(
-                self.mock_client, {"ticket_ids": [1, 2, 3]}
-            )
+        result = self._run(
+            [{"ticket_id": i, "base_ts": "1"} for i in (1, 2, 3)]
         )
 
         self.assertTrue(result.isError)
         self.assertIn(
             "Batch size 3 exceeds maximum 2", result.content[0].text
         )
+        self.mock_client.get_ticket.assert_not_called()
 
 
 class TestHandleBatchUpdate(unittest.TestCase):
@@ -1091,13 +1201,14 @@ class TestHandleTicketBatchToolDispatcher(unittest.TestCase):
         result = asyncio.run(
             registry.call_tool(
                 "ticket_batch_delete",
-                {"ticket_ids": [1]},
+                {"tickets": [{"ticket_id": 1, "base_ts": "1"}]},
                 self.mock_client,
             )
         )
 
         mock_handler.assert_awaited_once_with(
-            self.mock_client, {"ticket_ids": [1]}
+            self.mock_client,
+            {"tickets": [{"ticket_id": 1, "base_ts": "1"}]},
         )
         self.assertEqual(result.content[0].text, "batch deleted")
 
@@ -1207,3 +1318,50 @@ async def test_live_batch_update_action_and_bare_status():
     finally:
         client.delete_ticket(resolved_id)
         client.delete_ticket(refused_id)
+
+
+@pytest.mark.live
+async def test_live_batch_delete_base_ts_per_item():
+    """Real Trac (/trac_test), ticket #315: an item with the ticket's
+    current _ts is deleted, an item with a stale base_ts is refused and
+    its ticket still exists."""
+    from tests.live_helpers import trac_test_config
+
+    client = TracClient(trac_test_config())
+    good_id = client.create_ticket(
+        "#315 live test: batch delete match",
+        "Throwaway; deleted by the test.",
+        attributes={"owner": "agent_rpc"},
+    )
+    stale_id = client.create_ticket(
+        "#315 live test: batch delete stale",
+        "Throwaway; deleted by the test.",
+        attributes={"owner": "agent_rpc"},
+    )
+    try:
+        good_ts = str(client.get_ticket(good_id)[3]["_ts"])
+        result = await _handle_batch_delete(
+            client,
+            {
+                "tickets": [
+                    {"ticket_id": good_id, "base_ts": good_ts},
+                    {"ticket_id": stale_id, "base_ts": "1"},
+                ]
+            },
+        )
+        sc = result.structuredContent
+        assert sc["deleted"] == [good_id], result.content[0].text
+        assert [f["id"] for f in sc["failed"]] == [stale_id]
+        assert "was NOT deleted" in sc["failed"][0]["error"]
+
+        # The refused ticket is still there.
+        assert client.get_ticket(stale_id)[0] == stale_id
+        # The deleted one is gone.
+        with pytest.raises(xmlrpc.client.Fault):
+            client.get_ticket(good_id)
+    finally:
+        for tid in (good_id, stale_id):
+            try:
+                client.delete_ticket(tid)
+            except Exception:
+                pass
