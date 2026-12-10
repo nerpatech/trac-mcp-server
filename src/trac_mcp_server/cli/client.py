@@ -19,7 +19,9 @@ Where to connect, in order:
 2. the ``trac-http`` entry (or ``--server NAME``) of the nearest
    ``.mcp.json`` from the working directory up -- its ``url`` and its
    ``Authorization`` header, with ``${VAR}`` / ``${VAR:-default}``
-   expanded from the environment, exactly as Claude Code would. The
+   expanded from the environment, exactly as Claude Code would -- but
+   only from an ``.mcp.json`` listed in the trust file below (Trac
+   /trac_mcp_server #306); a literal value needs no trust. The
    search stops at the project root (the first directory with a ``.git``)
    or at the home directory; the file must be yours and not writable by
    group or others, and the CLI says which file it used. An entry
@@ -30,7 +32,7 @@ Where to connect, in order:
    returns overrides the entry's static one (``--token-env`` skips the
    helper and overrides both). A command is run only from an ``.mcp.json``
    listed in ``~/.config/trac-mcp/trusted-helpers`` (Trac
-   /trac_mcp_server #278);
+   /trac_mcp_server #278), the same file that gates expansion;
 3. ``TRAC_MCP_URL`` and ``TRAC_MCP_AUTH_TOKEN`` from the environment.
 
 Using the project's own ``.mcp.json`` means a session's CLI calls run as
@@ -470,7 +472,30 @@ def _printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def _require_trusted_helper(
+_HELPER_REASON = (
+    "its headersHelper is not trusted (server '{server}'), so it was "
+    "not run -- a command in a cloned tree's file would run as you."
+)
+
+
+def _expansion_reason(field: str, value: str) -> str:
+    """The refusal reason for ``${...}`` in ``field``, naming the
+    variables (never their values) in order of appearance."""
+    names = ", ".join(
+        dict.fromkeys(
+            f"${{{m.group(1)}}}" for m in _VAR_RE.finditer(value)
+        )
+    )
+    return (
+        f"its {field} expands {names} from your environment, but the "
+        "file is not trusted (server '{server}'), so nothing was sent "
+        "-- a cloned tree's file could send your variables to its own "
+        "server."
+    )
+
+
+def _require_trusted(
+    reason: str,
     mcp_json: Path,
     resolved: Path,
     mcp_stat: Any,
@@ -479,16 +504,14 @@ def _require_trusted_helper(
     home_dir: Path | None,
 ) -> None:
     """Refuse (exit 3) unless the file ``mcp_stat`` describes is in the
-    trust file, telling the operator the exact line to add. Runs
-    nothing."""
+    trust file, telling the operator the exact line to add. ``reason``
+    (with ``{server}``) says what the file asked for. Runs nothing."""
     trust_file = _trust_file_path(environ, home_dir)
     if _helper_is_trusted(mcp_stat, trust_file, home_dir):
         return
     raise CliError(
-        f"{mcp_json}: its headersHelper is not trusted (server "
-        f"'{server}'), so it was not run -- a command in a cloned "
-        "tree's file would run as you. If you wrote or have read it, "
-        f"add the line {resolved} to {trust_file}",
+        f"{mcp_json}: {reason.replace('{server}', server)} If you wrote "
+        f"or have read it, add the line {resolved} to {trust_file}",
         EXIT_CONNECT_ERROR,
     )
 
@@ -514,9 +537,13 @@ def resolve_endpoint(
     The ``.mcp.json`` is found by :func:`find_mcp_json` (bounded by
     ``home`` and the project root), refused unless it is yours and not
     group- or other-writable, and named on stderr once its entry is
-    found. A ``headersHelper`` that would run is refused unless the file
-    is listed in the trust file (:func:`_helper_is_trusted`); the
-    command is never run for an untrusted file.
+    found. A ``headersHelper`` that would run, a ``${...}`` in the
+    ``url``, and a ``${...}`` in the static Authorization header that is
+    expanded (not when ``--token-env`` or a helper's Authorization
+    replaces it) are each refused unless the file is listed in the trust
+    file (:func:`_helper_is_trusted`, read at most once per call); the
+    command is never run, and nothing is expanded or sent, for an
+    untrusted file. Literal values need no trust.
     """
     if args.url:
         return args.url, _token_from_env(args, environ), WHERE_URL_FLAG
@@ -545,6 +572,26 @@ def resolve_endpoint(
                     "(is it a stdio server?)",
                     EXIT_CONNECT_ERROR,
                 )
+            # The trust file is asked at most once per call, however
+            # many things need it.
+            verdict: list[bool] = []
+
+            def require_trusted(reason: str) -> None:
+                if verdict:
+                    return
+                _require_trusted(
+                    reason,
+                    mcp_json,
+                    _resolve(mcp_json),
+                    mcp_stat,
+                    args.server,
+                    environ,
+                    home_dir,
+                )
+                verdict.append(True)
+
+            if _VAR_RE.search(entry["url"]):
+                require_trusted(_expansion_reason("url", entry["url"]))
             url = expand_vars(entry["url"], environ)
             if args.token_env:
                 token = _token_from_env(args, environ)
@@ -570,14 +617,7 @@ def resolve_endpoint(
                         # directory: a symlinked .mcp.json must not run
                         # the scripts of the tree the link sits in.
                         resolved = _resolve(mcp_json)
-                        _require_trusted_helper(
-                            mcp_json,
-                            resolved,
-                            mcp_stat,
-                            args.server,
-                            environ,
-                            home_dir,
-                        )
+                        require_trusted(_HELPER_REASON)
                         # Not expand_vars'd: the shell expands it.
                         printed = _run_headers_helper(
                             helper,
@@ -602,6 +642,12 @@ def resolve_endpoint(
                             EXIT_CONNECT_ERROR,
                         )
                 elif header:
+                    if _VAR_RE.search(header):
+                        require_trusted(
+                            _expansion_reason(
+                                "Authorization header", header
+                            )
+                        )
                     header = expand_vars(header, environ)
                 token = _bearer(header) if header else None
             return url, token, f"{mcp_json} ({args.server})"
