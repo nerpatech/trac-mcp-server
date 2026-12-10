@@ -3,7 +3,9 @@
 # No ticket or milestone access.
 # The render checks (ticket_render_check, wiki_render_check, convert_preview)
 # need both WIKI_VIEW and TICKET_VIEW (Trac /trac_mcp_server #305), so
-# adding TICKET_VIEW brings them back.
+# adding TICKET_VIEW brings them back. Likewise wiki_file_pull's markdown
+# and html formats need TICKET_VIEW too (Trac /trac_mcp_server #321);
+# format=tracwiki works.
 WIKI_VIEW
 WIKI_CREATE
 WIKI_MODIFY

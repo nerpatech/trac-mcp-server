@@ -14,8 +14,8 @@ Key concepts:
 
 import logging
 import xmlrpc.client
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,15 @@ class ToolSpec:
         permissions: Trac permissions required to use this tool.
             Empty frozenset means the tool is always available (no permission needed).
         handler: Async handler with signature (client, args) -> CallToolResult.
+        argument_permissions: Optional. Maps an (argument name, value) pair
+            to the permissions that value needs ON TOP OF ``permissions``.
+            Default empty. Enforced by ToolRegistry only while a
+            permissions file is active: a call whose argument (or, when
+            omitted, its inputSchema ``default``) is such a value, and
+            whose permissions the file does not grant, is refused with
+            ``permission_denied`` before the handler runs. For a tool
+            that is only partly a Trac render, e.g. ``wiki_file_pull``
+            (Trac /trac_mcp_server #321).
     """
 
     tool: types.Tool
@@ -43,6 +52,22 @@ class ToolSpec:
     handler: Callable[
         [TracClient, dict], Awaitable[types.CallToolResult]
     ]
+    argument_permissions: Mapping[tuple[str, str], frozenset[str]] = (
+        field(default_factory=dict)
+    )
+
+
+# (tool, argument, value) -> corrective action of the permission_denied
+# refusal; any other pair gets the generic wording.
+_ARGUMENT_REFUSAL_HINTS: dict[tuple[str, str, str], str] = {
+    **{
+        ("wiki_file_pull", "format", fmt): (
+            "Pass format=tracwiki for the stored source; markdown and "
+            "html are Trac's render and also need TICKET_VIEW."
+        )
+        for fmt in ("markdown", "html")
+    },
+}
 
 
 def _is_read_only_tool(spec: ToolSpec) -> bool:
@@ -92,6 +117,11 @@ class ToolRegistry:
         disabled_tools: frozenset[str] = frozenset(),
     ):
         self._specs: dict[str, ToolSpec] = {}
+        # Tool name -> {(argument, value): permissions the allowed set
+        # lacks}, only for pairs not covered; empty without a filter.
+        self._uncovered: dict[
+            str, dict[tuple[str, str], frozenset[str]]
+        ] = {}
         for spec in specs:
             if spec.tool.name in disabled_tools:
                 continue
@@ -104,6 +134,14 @@ class ToolRegistry:
             ):
                 continue
             self._specs[spec.tool.name] = spec
+            if allowed_permissions is not None:
+                missing = {
+                    pair: needed - allowed_permissions
+                    for pair, needed in spec.argument_permissions.items()
+                    if not needed <= allowed_permissions
+                }
+                if missing:
+                    self._uncovered[spec.tool.name] = missing
 
     def list_tools(self) -> list[types.Tool]:
         """Return list of types.Tool for all registered (permitted) specs."""
@@ -116,6 +154,44 @@ class ToolRegistry:
     def has_tool(self, name: str) -> bool:
         """Whether ``name`` is served: registered and past every filter."""
         return name in self._specs
+
+    def _argument_permission_refusal(
+        self, spec: ToolSpec, arguments: dict
+    ) -> types.CallToolResult | None:
+        """The permission_denied result for a call whose argument value
+        needs a permission the permissions file lacks, or None.
+
+        The value is the call's own, or the property's ``default`` in the
+        tool's inputSchema when the call omits it. Runs before the
+        handler, so no Trac call precedes the refusal.
+        """
+        uncovered = self._uncovered.get(spec.tool.name)
+        if not uncovered:
+            return None
+        properties = (spec.tool.inputSchema or {}).get(
+            "properties"
+        ) or {}
+        for (arg, value), missing in uncovered.items():
+            if arg in arguments:
+                actual = arguments[arg]
+            else:
+                actual = (properties.get(arg) or {}).get("default")
+            if actual != value:
+                continue
+            from .errors import build_error_response
+
+            needs = ", ".join(sorted(missing))
+            return build_error_response(
+                "permission_denied",
+                f"{spec.tool.name} {arg}={value} needs {needs}, which "
+                "this server's permissions file does not grant",
+                _ARGUMENT_REFUSAL_HINTS.get(
+                    (spec.tool.name, arg, value),
+                    f"Pass another {arg}; {arg}={value} also needs "
+                    f"{needs}.",
+                ),
+            )
+        return None
 
     async def call_tool(
         self,
@@ -150,6 +226,11 @@ class ToolRegistry:
         )
         if problem is not None:
             return build_error_response("validation_error", *problem)
+        refusal = self._argument_permission_refusal(
+            spec, arguments or {}
+        )
+        if refusal is not None:
+            return refusal
         args = _normalize_arg_aliases(name, arguments or {})
         try:
             return await spec.handler(client, args)
@@ -374,6 +455,7 @@ def with_instance_param(
                 tool=new_tool,
                 permissions=spec.permissions,
                 handler=spec.handler,
+                argument_permissions=spec.argument_permissions,
             )
         )
     return result
@@ -451,6 +533,7 @@ def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
                 tool=new_tool,
                 permissions=spec.permissions,
                 handler=spec.handler,
+                argument_permissions=spec.argument_permissions,
             )
         )
     return result
@@ -486,6 +569,7 @@ def with_strict_schema(specs: list[ToolSpec]) -> list[ToolSpec]:
                 tool=new_tool,
                 permissions=spec.permissions,
                 handler=spec.handler,
+                argument_permissions=spec.argument_permissions,
             )
         )
     return result
