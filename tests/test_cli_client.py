@@ -73,17 +73,29 @@ def _trust(*lines: str, mode: int = 0o600) -> Path:
     return path
 
 
+def _needs_trust(entry: dict) -> bool:
+    return (
+        "headersHelper" in entry
+        or "${" in entry.get("url", "")
+        or any(
+            k.lower() == "authorization" and "${" in v
+            for k, v in (entry.get("headers") or {}).items()
+        )
+    )
+
+
 def _write_mcp_json(
     directory: Path, servers: dict, *, trust: bool = True
 ) -> Path:
     """Write ``directory/.mcp.json`` (mode 0600). A file with a
-    ``headersHelper`` entry is added to the trust file unless
+    ``headersHelper`` entry, or a ``${...}`` in an entry's ``url`` or
+    ``Authorization`` header, is added to the trust file unless
     ``trust=False``, as the operator would do once (Trac /trac_mcp_server
-    #278)."""
+    #278, #306)."""
     path = directory / ".mcp.json"
     path.write_text(json.dumps({"mcpServers": servers}))
     path.chmod(0o600)
-    if trust and any("headersHelper" in e for e in servers.values()):
+    if trust and any(_needs_trust(e) for e in servers.values()):
         existing = (
             _trust_file().read_text().splitlines()
             if _trust_file().exists()
@@ -120,7 +132,11 @@ class TestResolveEndpoint:
         url, token, where = cli.resolve_endpoint(
             _ns(),
             sub,
-            {"TOKEN_A": "tok-a", "TRAC_MCP_AUTH_TOKEN": "other"},
+            {
+                **os.environ,
+                "TOKEN_A": "tok-a",
+                "TRAC_MCP_AUTH_TOKEN": "other",
+            },
         )
         assert url == "http://192.0.2.1:8091/mcp"
         assert token == "tok-a"
@@ -538,7 +554,7 @@ class TestHeadersHelper:
             },
         )
         _, token, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "static-token"}
+            _ns(), tmp_path, {**os.environ, "TOKEN_A": "static-token"}
         )
         assert token == "static-token"
 
@@ -610,7 +626,7 @@ class TestHeadersHelper:
             },
         )
         _, token, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "static-token"}
+            _ns(), tmp_path, {**os.environ, "TOKEN_A": "static-token"}
         )
         assert token == "static-token"
 
@@ -739,7 +755,9 @@ class TestMcpJsonFileCheck:
         path = _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
         _fake_stat(monkeypatch, path, st_uid=os.getuid() + 1)
         with pytest.raises(cli.CliError) as exc:
-            cli.resolve_endpoint(_ns(), tmp_path, {"TOKEN_A": "t"})
+            cli.resolve_endpoint(
+                _ns(), tmp_path, {**os.environ, "TOKEN_A": "t"}
+            )
         assert exc.value.code == cli.EXIT_CONNECT_ERROR
         assert str(path) in str(exc.value)
         assert "not owned by you" in str(exc.value)
@@ -751,7 +769,9 @@ class TestMcpJsonFileCheck:
         path = _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
         path.chmod(mode)
         with pytest.raises(cli.CliError) as exc:
-            cli.resolve_endpoint(_ns(), tmp_path, {"TOKEN_A": "t"})
+            cli.resolve_endpoint(
+                _ns(), tmp_path, {**os.environ, "TOKEN_A": "t"}
+            )
         assert exc.value.code == cli.EXIT_CONNECT_ERROR
         assert str(path) in str(exc.value)
         assert "writable by group or others" in str(exc.value)
@@ -760,7 +780,7 @@ class TestMcpJsonFileCheck:
         path = _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
         path.chmod(0o644)
         url, _, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "t"}
+            _ns(), tmp_path, {**os.environ, "TOKEN_A": "t"}
         )
         assert url == "http://192.0.2.1:8091/mcp"
 
@@ -822,8 +842,14 @@ class TestMcpJsonFileCheck:
     ):
         """One open: the owner and mode are those of the descriptor the
         JSON is read from, so replacing the path after the open changes
-        nothing (no check-then-use gap)."""
-        path = _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
+        nothing (no check-then-use gap). The entry is literal: a trust
+        listing is by identity, so the swapped-in file would (rightly)
+        be an unlisted one."""
+        literal = {
+            **_HTTP_ENTRY,
+            "headers": {"Authorization": "Bearer t"},
+        }
+        path = _write_mcp_json(tmp_path, {"trac-http": literal})
         other = tmp_path / "swapped.json"
         other.write_text(
             json.dumps(
@@ -860,7 +886,7 @@ class TestMcpJsonFileCheck:
         monkeypatch.setattr(cli.os, "open", _open)
         monkeypatch.setattr(cli.os, "stat", _stat)
         url, _, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "t"}
+            _ns(), tmp_path, {**os.environ, "TOKEN_A": "t"}
         )
         assert url == "http://192.0.2.1:8091/mcp"
 
@@ -871,7 +897,9 @@ class TestUsingLine:
 
     def test_resolve_names_the_file_and_server(self, tmp_path, capsys):
         path = _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
-        cli.resolve_endpoint(_ns(), tmp_path, {"TOKEN_A": "t"})
+        cli.resolve_endpoint(
+            _ns(), tmp_path, {**os.environ, "TOKEN_A": "t"}
+        )
         assert (
             f"trac-mcp: using {path} (server trac-http)\n"
             in capsys.readouterr().err
@@ -885,7 +913,9 @@ class TestUsingLine:
             {"trac-stage": dict(_HTTP_ENTRY), "trac-http": _HTTP_ENTRY},
         )
         cli.resolve_endpoint(
-            _ns(server="trac-stage"), tmp_path, {"TOKEN_A": "t"}
+            _ns(server="trac-stage"),
+            tmp_path,
+            {**os.environ, "TOKEN_A": "t"},
         )
         assert "(server trac-stage)" in capsys.readouterr().err
 
@@ -904,7 +934,7 @@ class TestUsingLine:
         cli.main(
             ["ticket-pull", "1", "-"],
             cwd=tmp_path,
-            environ={"TOKEN_A": "t"},
+            environ={**os.environ, "TOKEN_A": "t"},
         )
         err = capsys.readouterr().err
         assert err.count("trac-mcp: using ") == 1
@@ -1099,10 +1129,18 @@ class TestHeadersHelperTrust:
         assert token == "fake-helper-token"
 
     def test_plain_headers_need_no_trust(self, tmp_path):
-        _write_mcp_json(tmp_path, {"trac-http": _HTTP_ENTRY})
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": {
+                    **_HTTP_ENTRY,
+                    "headers": {"Authorization": "Bearer tok-a"},
+                }
+            },
+        )
         assert not _trust_file().exists()
         _, token, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "tok-a"}
+            _ns(), tmp_path, dict(os.environ)
         )
         assert token == "tok-a"
 
@@ -1119,13 +1157,14 @@ class TestHeadersHelperTrust:
             tmp_path,
             {
                 "trac-http": _helper_entry(
-                    "  ", headers={"Authorization": "Bearer ${TOKEN_A}"}
+                    "  ",
+                    headers={"Authorization": "Bearer static-token"},
                 )
             },
             trust=False,
         )
         _, token, _ = cli.resolve_endpoint(
-            _ns(), tmp_path, {"TOKEN_A": "static-token"}
+            _ns(), tmp_path, dict(os.environ)
         )
         assert token == "static-token"
 
@@ -1154,6 +1193,344 @@ class TestHeadersHelperTrust:
         assert str(trust) in str(exc.value)
         assert "not owned by you" in str(exc.value)
         assert not marker.exists()
+
+
+class TestVariableExpansionTrust:
+    """``${VAR}`` in an entry's ``url`` or static ``Authorization``
+    header is expanded from your environment, so it needs the same trust
+    file as a ``headersHelper`` (Trac /trac_mcp_server #306): a cloned
+    tree's file could otherwise send your variables to its own server."""
+
+    SECRET = "s3cret-value-9f2"
+
+    @staticmethod
+    def _entry(url="http://192.0.2.1:8091/mcp", **headers) -> dict:
+        entry = {"type": "http", "url": url}
+        if headers:
+            entry["headers"] = headers
+        return entry
+
+    def _refused(self, tmp_path, environ, **kw):
+        with pytest.raises(cli.CliError) as exc:
+            cli.resolve_endpoint(
+                _ns(**kw), tmp_path, {**os.environ, **environ}
+            )
+        assert exc.value.code == cli.EXIT_CONNECT_ERROR
+        assert self.SECRET not in str(exc.value)
+        return str(exc.value)
+
+    def test_a_variable_in_the_url_of_an_unlisted_file_is_refused(
+        self, tmp_path
+    ):
+        path = _write_mcp_json(
+            tmp_path,
+            {"trac-http": self._entry("http://${HOST_X}:8091/mcp")},
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {"HOST_X": self.SECRET})
+        assert str(path) in msg
+        assert "its url" in msg
+        assert "${HOST_X}" in msg
+        assert (
+            f"add the line {path.resolve()} to {_trust_file()}" in msg
+        )
+
+    def test_a_variable_in_the_authorization_header_is_refused(
+        self, tmp_path
+    ):
+        path = _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    Authorization="Bearer ${TOKEN_A}"
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {"TOKEN_A": self.SECRET})
+        assert "its Authorization header" in msg
+        assert "${TOKEN_A}" in msg
+        assert (
+            f"add the line {path.resolve()} to {_trust_file()}" in msg
+        )
+
+    def test_the_default_form_is_refused_even_when_unset(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv("HOST_X", raising=False)
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    "http://${HOST_X:-192.0.2.1}/mcp"
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {})
+        assert "its url" in msg
+        assert "${HOST_X}" in msg
+
+    def test_names_are_listed_in_order_without_repeats(self, tmp_path):
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    "http://${B}:${A}/${B}/${A:-1}/mcp"
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(
+            tmp_path, {"A": self.SECRET, "B": self.SECRET}
+        )
+        assert "expands ${B}, ${A} from your environment" in msg
+
+    def test_literal_values_need_no_trust(self, tmp_path):
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    Authorization="Bearer literal-tok"
+                )
+            },
+            trust=False,
+        )
+        url, token, _ = cli.resolve_endpoint(
+            _ns(), tmp_path, dict(os.environ)
+        )
+        assert url == "http://192.0.2.1:8091/mcp"
+        assert token == "literal-tok"
+
+    def test_a_listed_file_expands_as_before(self, tmp_path):
+        path = _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    "http://${HOST_X:-nowhere}:8091/mcp",
+                    Authorization="Bearer ${TOKEN_A}",
+                )
+            },
+            trust=False,
+        )
+        _trust(str(path.resolve()))
+        url, token, _ = cli.resolve_endpoint(
+            _ns(),
+            tmp_path,
+            {**os.environ, "HOST_X": "192.0.2.7", "TOKEN_A": "tok-a"},
+        )
+        assert url == "http://192.0.2.7:8091/mcp"
+        assert token == "tok-a"
+
+    def test_token_env_skips_the_header_so_it_needs_no_trust(
+        self, tmp_path
+    ):
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    Authorization="Bearer ${TOKEN_A}"
+                )
+            },
+            trust=False,
+        )
+        _, token, _ = cli.resolve_endpoint(
+            _ns(token_env="TOKEN_B"),
+            tmp_path,
+            {**os.environ, "TOKEN_A": self.SECRET, "TOKEN_B": "tok-b"},
+        )
+        assert token == "tok-b"
+
+    def test_a_non_authorization_header_is_never_checked(
+        self, tmp_path
+    ):
+        _write_mcp_json(
+            tmp_path,
+            {"trac-http": self._entry(**{"X-Other": "${OTHER}"})},
+            trust=False,
+        )
+        url, token, _ = cli.resolve_endpoint(
+            _ns(), tmp_path, {**os.environ, "OTHER": self.SECRET}
+        )
+        assert url == "http://192.0.2.1:8091/mcp"
+        assert token is None
+
+    def test_main_reports_it_with_exit_3_and_sends_nothing(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        path = _write_mcp_json(
+            tmp_path,
+            {"trac-http": self._entry("http://${HOST_X}:8091/mcp")},
+            trust=False,
+        )
+
+        def _boom(*a, **kw):
+            raise AssertionError("a network call was made")
+
+        monkeypatch.setattr(cli, "_mcp_session", _boom)
+        rc = cli.main(
+            ["ticket-pull", "1", "-"],
+            cwd=tmp_path,
+            environ={**os.environ, "HOST_X": self.SECRET},
+        )
+        assert rc == cli.EXIT_CONNECT_ERROR
+        err = capsys.readouterr().err
+        assert (
+            f"add the line {path.resolve()} to {_trust_file()}" in err
+        )
+        assert self.SECRET not in err
+
+    def test_the_trust_file_is_read_once_per_resolution(
+        self, tmp_path, monkeypatch
+    ):
+        command = _helper_script(tmp_path, _PRINT_TOKEN)
+        path = _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": _helper_entry(
+                    command,
+                    url="http://${HOST_X}:8091/mcp",
+                    headers={"Authorization": "Bearer ${TOKEN_A}"},
+                )
+            },
+            trust=False,
+        )
+        _trust(str(path.resolve()))
+        calls = []
+        real = cli._file_is_trusted
+
+        def _spy(*a, **kw):
+            calls.append(a)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(cli, "_file_is_trusted", _spy)
+        url, token, _ = cli.resolve_endpoint(
+            _ns(), tmp_path, {**os.environ, "HOST_X": "192.0.2.7"}
+        )
+        assert url == "http://192.0.2.7:8091/mcp"
+        assert token == "fake-helper-token"
+        assert len(calls) == 1
+
+    def test_token_env_does_not_skip_the_url_check(self, tmp_path):
+        _write_mcp_json(
+            tmp_path,
+            {"trac-http": self._entry("http://${HOST_X}/mcp")},
+            trust=False,
+        )
+        msg = self._refused(
+            tmp_path,
+            {"HOST_X": self.SECRET, "TOKEN_B": "tok-b"},
+            token_env="TOKEN_B",
+        )
+        assert "its url" in msg
+
+    def test_one_refusal_names_the_url_and_the_helper(self, tmp_path):
+        marker = tmp_path / "ran"
+        command = _helper_script(
+            tmp_path,
+            f"open({str(marker)!r}, 'w').write('x')\n" + _PRINT_TOKEN,
+        )
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": _helper_entry(
+                    command, url="http://${HOST:-evil.example}/mcp"
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {})
+        assert "headersHelper is not trusted" in msg
+        assert "its url expands ${HOST}" in msg
+        assert not marker.exists()
+
+    def test_one_refusal_names_the_helper_and_the_authorization(
+        self, tmp_path
+    ):
+        marker = tmp_path / "ran"
+        command = _helper_script(
+            tmp_path,
+            f"open({str(marker)!r}, 'w').write('x')\n" + _PRINT_TOKEN,
+        )
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": _helper_entry(
+                    command,
+                    headers={"Authorization": "Bearer ${TOKEN_A}"},
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {"TOKEN_A": self.SECRET})
+        assert "headersHelper is not trusted" in msg
+        assert "Authorization header" in msg
+        assert not marker.exists()
+
+    def test_a_variable_named_server_is_not_mangled(self, tmp_path):
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": self._entry(
+                    "https://x/${server}/${TOKEN_A}"
+                )
+            },
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {"TOKEN_A": self.SECRET})
+        assert "${server}, ${TOKEN_A}" in msg
+
+    def test_a_non_string_url_is_an_error_not_a_crash(self, tmp_path):
+        path = _write_mcp_json(
+            tmp_path,
+            {"trac-http": {"type": "http", "url": 8091}},
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {})
+        assert str(path) in msg
+        assert "must be a string" in msg
+
+    def test_a_non_string_authorization_is_an_error_not_a_crash(
+        self, tmp_path
+    ):
+        path = _write_mcp_json(
+            tmp_path,
+            {"trac-http": self._entry(Authorization=5)},
+            trust=False,
+        )
+        msg = self._refused(tmp_path, {})
+        assert str(path) in msg
+        assert "Authorization header" in msg
+        assert "must be a string" in msg
+
+    def test_the_trust_file_is_read_once_when_several_reasons_apply(
+        self, tmp_path, monkeypatch
+    ):
+        command = _helper_script(tmp_path, _PRINT_TOKEN)
+        _write_mcp_json(
+            tmp_path,
+            {
+                "trac-http": _helper_entry(
+                    command,
+                    url="http://${HOST_X}:8091/mcp",
+                    headers={"Authorization": "Bearer ${TOKEN_A}"},
+                )
+            },
+            trust=False,
+        )
+        calls = []
+        real = cli._file_is_trusted
+
+        def _spy(*a, **kw):
+            calls.append(a)
+            return real(*a, **kw)
+
+        monkeypatch.setattr(cli, "_file_is_trusted", _spy)
+        msg = self._refused(tmp_path, {"HOST_X": "h", "TOKEN_A": "t"})
+        assert "headersHelper is not trusted" in msg
+        assert "its url" in msg
+        assert "its Authorization header" in msg
+        assert len(calls) == 1
 
 
 class TestHeadersHelperTrustReview:

@@ -19,7 +19,9 @@ Where to connect, in order:
 2. the ``trac-http`` entry (or ``--server NAME``) of the nearest
    ``.mcp.json`` from the working directory up -- its ``url`` and its
    ``Authorization`` header, with ``${VAR}`` / ``${VAR:-default}``
-   expanded from the environment, exactly as Claude Code would. The
+   expanded from the environment, exactly as Claude Code would -- but
+   only from an ``.mcp.json`` listed in the trust file below (Trac
+   /trac_mcp_server #306); a literal value needs no trust. The
    search stops at the project root (the first directory with a ``.git``)
    or at the home directory; the file must be yours and not writable by
    group or others, and the CLI says which file it used. An entry
@@ -30,7 +32,7 @@ Where to connect, in order:
    returns overrides the entry's static one (``--token-env`` skips the
    helper and overrides both). A command is run only from an ``.mcp.json``
    listed in ``~/.config/trac-mcp/trusted-helpers`` (Trac
-   /trac_mcp_server #278);
+   /trac_mcp_server #278), the same file that gates expansion;
 3. ``TRAC_MCP_URL`` and ``TRAC_MCP_AUTH_TOKEN`` from the environment.
 
 Using the project's own ``.mcp.json`` means a session's CLI calls run as
@@ -278,7 +280,7 @@ def _warn_trust_line(trust_file: Path, line: str, why: str) -> None:
     )
 
 
-def _helper_is_trusted(
+def _file_is_trusted(
     mcp_stat: Any, trust_file: Path, home_dir: Path | None
 ) -> bool:
     """Whether the file ``mcp_stat`` describes (the ``fstat`` of the
@@ -290,8 +292,10 @@ def _helper_is_trusted(
     or hard link to a listed file is that file. Any other line is
     ignored with a warning on stderr (a line naming no file is not one).
     A missing trust file trusts nothing; one that is not yours or is
-    writable by others is refused (CliError), since whoever can edit it
-    can grant themselves a command to run."""
+    writable by others is refused (CliError). The trust file gates both
+    running a headersHelper and expanding ``${...}`` in the url or the
+    static Authorization header, so whoever can edit it can grant
+    themselves a command to run or a secret to send."""
     try:
         text, st = _read_once(trust_file)
     except FileNotFoundError:
@@ -470,25 +474,48 @@ def _printable(text: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in text)
 
 
-def _require_trusted_helper(
+def _helper_reason(server: str) -> str:
+    return (
+        f"its headersHelper is not trusted (server '{server}'), so it "
+        "was not run -- a command in a cloned tree's file would run as "
+        "you."
+    )
+
+
+def _expansion_reason(field: str, value: str, server: str) -> str:
+    """The refusal reason for ``${...}`` in ``field``, naming the
+    variables (never their values) in order of appearance."""
+    names = ", ".join(
+        dict.fromkeys(
+            f"${{{m.group(1)}}}" for m in _VAR_RE.finditer(value)
+        )
+    )
+    return (
+        f"its {field} expands {names} from your environment, but the "
+        f"file is not trusted (server '{server}'), so nothing was sent "
+        "-- a cloned tree's file could send your variables to its own "
+        "server."
+    )
+
+
+def _require_trusted(
+    message: str,
     mcp_json: Path,
     resolved: Path,
     mcp_stat: Any,
-    server: str,
     environ: Mapping[str, str],
     home_dir: Path | None,
 ) -> None:
     """Refuse (exit 3) unless the file ``mcp_stat`` describes is in the
-    trust file, telling the operator the exact line to add. Runs
-    nothing."""
+    trust file, telling the operator the exact line to add. ``message``
+    is finished text (every reason the file needs trust, server name
+    already in it). Runs nothing."""
     trust_file = _trust_file_path(environ, home_dir)
-    if _helper_is_trusted(mcp_stat, trust_file, home_dir):
+    if _file_is_trusted(mcp_stat, trust_file, home_dir):
         return
     raise CliError(
-        f"{mcp_json}: its headersHelper is not trusted (server "
-        f"'{server}'), so it was not run -- a command in a cloned "
-        "tree's file would run as you. If you wrote or have read it, "
-        f"add the line {resolved} to {trust_file}",
+        f"{mcp_json}: {message} If you wrote or have read it, add the "
+        f"line {resolved} to {trust_file}",
         EXIT_CONNECT_ERROR,
     )
 
@@ -514,9 +541,13 @@ def resolve_endpoint(
     The ``.mcp.json`` is found by :func:`find_mcp_json` (bounded by
     ``home`` and the project root), refused unless it is yours and not
     group- or other-writable, and named on stderr once its entry is
-    found. A ``headersHelper`` that would run is refused unless the file
-    is listed in the trust file (:func:`_helper_is_trusted`); the
-    command is never run for an untrusted file.
+    found. A ``headersHelper`` that would run, a ``${...}`` in the
+    ``url``, and a ``${...}`` in the static Authorization header that is
+    expanded (not when ``--token-env`` or a helper's Authorization
+    replaces it) are each refused unless the file is listed in the trust
+    file (:func:`_file_is_trusted`, read at most once per call); the
+    command is never run, and nothing is expanded or sent, for an
+    untrusted file. Literal values need no trust.
     """
     if args.url:
         return args.url, _token_from_env(args, environ), WHERE_URL_FLAG
@@ -545,53 +576,90 @@ def resolve_endpoint(
                     "(is it a stdio server?)",
                     EXIT_CONNECT_ERROR,
                 )
+            if not isinstance(entry["url"], str):
+                raise CliError(
+                    f"url for server '{args.server}' in {mcp_json} "
+                    "must be a string",
+                    EXIT_CONNECT_ERROR,
+                )
+            helper = entry.get("headersHelper")
+            if "headersHelper" in entry and not isinstance(helper, str):
+                if not args.token_env:
+                    raise CliError(
+                        f"headersHelper for server '{args.server}' "
+                        f"in {mcp_json} must be a command string",
+                        EXIT_CONNECT_ERROR,
+                    )
+            static_auth = None
+            if not args.token_env:
+                for key, value in (entry.get("headers") or {}).items():
+                    if key.lower() == "authorization":
+                        # Only Authorization is read, so only it is
+                        # expanded -- and only if the helper leaves it.
+                        if not isinstance(value, str):
+                            raise CliError(
+                                f"Authorization header for server "
+                                f"'{args.server}' in {mcp_json} must "
+                                "be a string",
+                                EXIT_CONNECT_ERROR,
+                            )
+                        static_auth = value
+            # Every reason the file needs trust is named in one refusal,
+            # and the trust file is asked once.
+            reasons: list[str] = []
+            runs_helper = (
+                not args.token_env
+                and isinstance(helper, str)
+                and bool(helper.strip())
+            )
+            if runs_helper:
+                reasons.append(_helper_reason(args.server))
+            if _VAR_RE.search(entry["url"]):
+                reasons.append(
+                    _expansion_reason("url", entry["url"], args.server)
+                )
+            if static_auth is not None and _VAR_RE.search(static_auth):
+                reasons.append(
+                    _expansion_reason(
+                        "Authorization header", static_auth, args.server
+                    )
+                )
+            resolved = _resolve(mcp_json)
+            if reasons:
+                _require_trusted(
+                    " ".join(reasons),
+                    mcp_json,
+                    resolved,
+                    mcp_stat,
+                    environ,
+                    home_dir,
+                )
             url = expand_vars(entry["url"], environ)
             if args.token_env:
                 token = _token_from_env(args, environ)
             else:
                 headers: dict[str, str] = {}
-                for key, value in (entry.get("headers") or {}).items():
-                    if key.lower() == "authorization":
-                        # Only Authorization is read, so only it is
-                        # expanded -- and only if the helper leaves it.
-                        headers["authorization"] = value
+                if static_auth is not None:
+                    headers["authorization"] = static_auth
                 from_helper = False
-                if "headersHelper" in entry:
-                    helper = entry["headersHelper"]
-                    if not isinstance(helper, str):
-                        raise CliError(
-                            f"headersHelper for server '{args.server}' "
-                            f"in {mcp_json} must be a command string",
-                            EXIT_CONNECT_ERROR,
-                        )
-                    if helper.strip():
-                        # Trust is decided on the file that was read,
-                        # and the command runs in that file's own
-                        # directory: a symlinked .mcp.json must not run
-                        # the scripts of the tree the link sits in.
-                        resolved = _resolve(mcp_json)
-                        _require_trusted_helper(
-                            mcp_json,
-                            resolved,
-                            mcp_stat,
-                            args.server,
-                            environ,
-                            home_dir,
-                        )
-                        # Not expand_vars'd: the shell expands it.
-                        printed = _run_headers_helper(
-                            helper,
-                            server=args.server,
-                            url=url,
-                            mcp_json=mcp_json,
-                            environ=environ,
-                            cwd=resolved.parent,
-                        )
-                        # The helper's headers win a name collision.
-                        for key, value in printed.items():
-                            if key.lower() == "authorization":
-                                from_helper = True
-                                headers["authorization"] = value
+                if runs_helper:
+                    # The command runs in the trusted file's own
+                    # directory: a symlinked .mcp.json must not run the
+                    # scripts of the tree the link sits in.
+                    # Not expand_vars'd: the shell expands it.
+                    printed = _run_headers_helper(
+                        helper,
+                        server=args.server,
+                        url=url,
+                        mcp_json=mcp_json,
+                        environ=environ,
+                        cwd=resolved.parent,
+                    )
+                    # The helper's headers win a name collision.
+                    for key, value in printed.items():
+                        if key.lower() == "authorization":
+                            from_helper = True
+                            headers["authorization"] = value
                 header = headers.get("authorization")
                 if from_helper:
                     if not (header or "").strip():
