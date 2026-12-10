@@ -17,6 +17,7 @@ from ...core.async_utils import gather_limited, run_sync_limited
 from ...core.client import TracClient
 from .constants import DEFAULT_TICKET_TYPE
 from .errors import build_error_response
+from .preconditions import check_base_ts
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
 from .ticket_write import apply_workflow_fields, workflow_field_refusal
@@ -65,7 +66,7 @@ TICKET_BATCH_TOOLS = [
     ),
     types.Tool(
         name="ticket_batch_delete",
-        description="Delete multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Requires TICKET_ADMIN permission.",
+        description="Delete multiple tickets in a single batch operation. Each item carries the ticket_id and its base_ts: ticket_get's _ts for that ticket_id on this instance. An item whose base_ts does not match the ticket's current _ts, or which lacks base_ts, is refused and NOT deleted, while the other items are still attempted. Best-effort: all items attempted, per-item results reported. Requires TICKET_ADMIN permission.",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=True,
@@ -75,13 +76,28 @@ TICKET_BATCH_TOOLS = [
         inputSchema={
             "type": "object",
             "properties": {
-                "ticket_ids": {
+                "tickets": {
                     "type": "array",
-                    "items": {"type": "integer", "minimum": 1},
-                    "description": "List of ticket IDs to delete",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "ticket_id": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "description": "Ticket number to delete",
+                            },
+                            "base_ts": {
+                                "type": "string",
+                                "description": "ticket_get's _ts for this ticket_id on this instance",
+                            },
+                        },
+                        "required": ["ticket_id", "base_ts"],
+                        "additionalProperties": False,
+                    },
+                    "description": "Tickets to delete, each with the base_ts read for it",
                 }
             },
-            "required": ["ticket_ids"],
+            "required": ["tickets"],
         },
     ),
     types.Tool(
@@ -314,40 +330,77 @@ async def _handle_batch_create(
     )
 
 
+def _refusal_text(result: types.CallToolResult) -> str:
+    """One-line message from a refusal built by build_error_response."""
+    text = "".join(
+        c.text
+        for c in result.content
+        if isinstance(c, types.TextContent)
+    )
+    if text.startswith("Error ("):
+        text = text.split("): ", 1)[-1]
+    return text.replace("\n\nAction: ", " Action: ")
+
+
 async def _handle_batch_delete(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
     """Handle ticket_batch_delete."""
-    ticket_ids = args.get("ticket_ids")
-    if not ticket_ids:
+    tickets = args.get("tickets")
+    if not tickets:
         return build_error_response(
             "validation_error",
-            "ticket_ids list is required and cannot be empty",
-            "Provide a non-empty ticket_ids array.",
+            "tickets list is required and cannot be empty",
+            "Provide a non-empty tickets array of "
+            "{ticket_id, base_ts} objects.",
         )
 
     max_size = client.config.max_batch_size
-    if len(ticket_ids) > max_size:
+    if len(tickets) > max_size:
         return build_error_response(
             "validation_error",
-            f"Batch size {len(ticket_ids)} exceeds maximum {max_size}. Split into smaller batches.",
-            "Reduce the number of ticket IDs per request.",
+            f"Batch size {len(tickets)} exceeds maximum {max_size}. Split into smaller batches.",
+            "Reduce the number of tickets per request.",
         )
 
-    async def _delete_one(ticket_id: int) -> dict[str, Any]:
+    async def _delete_one(item: Any) -> dict[str, Any]:
+        tid = item.get("ticket_id") if isinstance(item, dict) else None
+        base_ts = (
+            item.get("base_ts") if isinstance(item, dict) else None
+        )
+        if tid is None:
+            return {
+                "id": None,
+                "error": "each item must be an object with ticket_id "
+                "and base_ts",
+            }
+        if base_ts is None:
+            return {
+                "id": tid,
+                "error": f"base_ts is required (ticket_get's _ts for "
+                f"ticket #{tid} on this instance) -- ticket #{tid} was "
+                f"NOT deleted",
+            }
         try:
-            await run_sync_limited(client.delete_ticket, ticket_id)
-            return {"id": ticket_id}
+            # Ticket #315: same precondition as ticket_delete (#291).
+            conflict = await check_base_ts(
+                client,
+                tid,
+                base_ts,
+                not_done=f"ticket #{tid} was NOT deleted",
+            )
+            if conflict is not None:
+                return {"id": tid, "error": _refusal_text(conflict)}
+            await run_sync_limited(client.delete_ticket, tid)
+            return {"id": tid}
         except Exception as e:
-            return {"id": ticket_id, "error": str(e)}
+            return {"id": tid, "error": str(e)}
 
-    results = await gather_limited(
-        [_delete_one(tid) for tid in ticket_ids]
-    )
+    results = await gather_limited([_delete_one(t) for t in tickets])
 
     deleted = [r for r in results if "error" not in r]
     failed = [r for r in results if "error" in r]
-    total = len(ticket_ids)
+    total = len(tickets)
 
     # Build text response
     lines = [

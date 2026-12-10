@@ -836,13 +836,20 @@ Each ticket object:
 
 ## ticket_batch_delete
 
-**Description:** Delete multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Requires TICKET_ADMIN permission.
+**Description:** Delete multiple tickets in a single batch operation. Each item carries the `ticket_id` and its `base_ts`: `ticket_get`'s `_ts` for that `ticket_id` on this instance. An item whose `base_ts` does not match the ticket's current `_ts`, or which lacks `base_ts`, is refused and NOT deleted, while the other items are still attempted. Best-effort: all items attempted, per-item results reported. Requires TICKET_ADMIN permission.
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| `ticket_ids` | array of integers | **Yes** | - | List of ticket IDs to delete (minimum: 1 per item) |
+| `tickets` | array of objects | **Yes** | - | Tickets to delete, each with the `base_ts` read for it |
+
+Each ticket object (no other keys allowed):
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `ticket_id` | integer | **Yes** | - | Ticket number to delete (minimum: 1) |
+| `base_ts` | string | **Yes** | - | `ticket_get`'s `_ts` for this `ticket_id` on this instance |
 
 **Success Response:**
 ```json
@@ -865,22 +872,23 @@ Each ticket object:
 
 **Error Responses:**
 
-- **validation_error:** Empty ticket_ids or batch size exceeded
+- **validation_error:** Empty tickets or batch size exceeded
   ```json
   {
     "type": "text",
-    "text": "Error (validation_error): ticket_ids list is required and cannot be empty\n\nAction: Provide a non-empty ticket_ids array."
+    "text": "Error (validation_error): tickets list is required and cannot be empty\n\nAction: Provide a non-empty tickets array of {ticket_id, base_ts} objects."
   }
   ```
 
   ```json
   {
     "type": "text",
-    "text": "Error (validation_error): Batch size 600 exceeds maximum 500. Split into smaller batches.\n\nAction: Reduce the number of ticket IDs per request."
+    "text": "Error (validation_error): Batch size 600 exceeds maximum 500. Split into smaller batches.\n\nAction: Reduce the number of tickets per request."
   }
   ```
 
 **Implementation Notes:**
+- A refused or failed item appears in `failed` as `{id, error}` (`id` is null for an item without `ticket_id`); a refusal's error says "was NOT deleted"
 - Batch size limited by `TRAC_MAX_BATCH_SIZE` (default 500, max 10000)
 - Concurrent calls to Trac bounded by `TRAC_MAX_PARALLEL_REQUESTS`
 - Requires TICKET_ADMIN permission and `tracopt.ticket.deleter` enabled in trac.ini
@@ -890,7 +898,10 @@ Each ticket object:
 {
   "name": "ticket_batch_delete",
   "arguments": {
-    "ticket_ids": [101, 102, 103]
+    "tickets": [
+      {"ticket_id": 101, "base_ts": "1700000000000000"},
+      {"ticket_id": 102, "base_ts": "1700000000000001"}
+    ]
   }
 }
 ```
