@@ -15,6 +15,7 @@ import random
 import re
 import string
 import threading
+import tracemalloc
 from types import SimpleNamespace
 
 import pytest
@@ -186,6 +187,70 @@ def test_build_warnings_grows_linearly_when_every_link_match_is_skipped():
     assert big < CPU_CEILING_S
 
 
+# The two shapes closed by one shared `]` (Trac /trac_mcp_server #309): each
+# `!` read its tail to that `]`, so the matching alone was quadratic in CPU,
+# and every span was kept as text, so the Counter's keys were quadratic in
+# memory. `HOSTILE_UNITS` carry no closing `]`, which is why #289 missed it.
+
+CLOSED_RUNS = {
+    "quoted run": lambda n: "!['a' " * n + "]",
+    "numeric run": lambda n: "![0/" * n + "]",
+}
+CLOSED_RUN_N = 16000
+
+
+@pytest.mark.parametrize(
+    "build", list(CLOSED_RUNS.values()), ids=list(CLOSED_RUNS)
+)
+def test_build_warnings_grows_linearly_on_a_run_closed_by_one_bracket(
+    build,
+):
+    ratio, small, big = _growth(
+        _warnings, build, CLOSED_RUN_N, repeats=REPEATS
+    )
+    assert ratio < GROWTH_LIMIT, (
+        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small:.4f}s at "
+        f"{CLOSED_RUN_N // GROWTH_FACTOR} repetitions, {big:.4f}s at "
+        f"{CLOSED_RUN_N} repetitions"
+    )
+    assert big < CPU_CEILING_S, (
+        f"the full-size run took {big:.2f}s of CPU time "
+        f"(ceiling {CPU_CEILING_S}s); growth was {ratio:.1f}x"
+    )
+
+
+def _peak_bytes(fn, arg):
+    tracemalloc.start()
+    try:
+        fn(arg)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    "build", list(CLOSED_RUNS.values()), ids=list(CLOSED_RUNS)
+)
+def test_first_literal_link_match_memory_grows_linearly_on_a_closed_run(
+    build,
+):
+    def run(source):
+        return checks.first_literal_link_match("", source)
+
+    small_input = build(CLOSED_RUN_N // GROWTH_FACTOR)
+    big_input = build(CLOSED_RUN_N)
+    small = min(_peak_bytes(run, small_input) for _ in range(3))
+    big = min(_peak_bytes(run, big_input) for _ in range(3))
+    ratio = big / small
+    assert ratio < GROWTH_LIMIT, (
+        f"peak memory grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small / 1e6:.2f} MB at "
+        f"{CLOSED_RUN_N // GROWTH_FACTOR} repetitions, {big / 1e6:.2f} MB "
+        f"at {CLOSED_RUN_N} repetitions"
+    )
+
+
 # -- 2. Each rewritten scan matches the regex it replaced ---------------------
 #
 # The old patterns, kept here as test-local constants, are the reference.
@@ -355,7 +420,7 @@ def test_search_markdown_link_equals_the_old_search_at_every_start():
 
 def _old_first_literal_link_match(prose, tracwiki):
     """`first_literal_link_match` as it was, on the old regex."""
-    escaped = checks._escaped_bracket_shapes(tracwiki)
+    escaped = _old_escaped_bracket_shapes(tracwiki)
     pos = 0
     while True:
         match = OLD_MARKDOWN_LINK_RE.search(prose, pos)
@@ -723,6 +788,12 @@ def _old_escaped_bracket_shapes(tracwiki):
     return shapes
 
 
+def _span_texts(tracwiki):
+    """The escaped shapes as the old Counter[str], rebuilt from spans."""
+    scan, spans = checks._escaped_bracket_spans(tracwiki)
+    return checks.Counter(scan[start:end] for start, end in spans)
+
+
 def test_escaped_bracket_shapes_equal_trying_every_bang():
     rng = random.Random(289)
     cases = [
@@ -742,8 +813,138 @@ def test_escaped_bracket_shapes_equal_trying_every_bang():
     for text in cases:
         old = _old_escaped_bracket_shapes(text)
         counted += bool(old)
-        assert checks._escaped_bracket_shapes(text) == old, repr(text)
+        assert _span_texts(text) == old, repr(text)
     assert counted > 1000
+
+
+# Spans instead of texts (#309): a seeded corpus heavy on long runs, quoted
+# parts holding `]`, tabs and other horizontal whitespace, and newlines
+# inside tails, on the span Counter and on `first_literal_link_match` with
+# renders that skip long brackets.
+
+SPAN_PIECES = [
+    "!['a' ",
+    "!['a' ",
+    "![0/",
+    "![0/",
+    "!['a]b' ",
+    "!['a]b']",
+    "!['a'\t",
+    "!['a'\u00a0",
+    "!['a'\u2003",
+    "!['a' x]",
+    '!["q]" y]',
+    "![0]",
+    "![1a2b3c4d5e/x]",
+    "![0 / x]",
+    "x",
+    "]",
+    "[",
+    "!",
+    "'",
+    '"',
+    " ",
+    "\t",
+    "\n",
+    "\u00a0",
+    "0",
+    "/",
+]
+
+
+def _span_corpus(rng, count):
+    cases = []
+    for _ in range(count):
+        parts = []
+        for _ in range(rng.randint(0, 14)):
+            piece = rng.choice(SPAN_PIECES)
+            if piece in ("!['a' ", "![0/") and rng.random() < 0.5:
+                piece *= rng.randint(2, 40)
+            parts.append(piece)
+        cases.append("".join(parts))
+    return cases
+
+
+def test_span_counter_equals_the_old_counter_on_the_span_corpus():
+    rng = random.Random(3090)
+    counted = long_spans = 0
+    for text in _span_corpus(rng, 6000):
+        old = _old_escaped_bracket_shapes(text)
+        assert _span_texts(text) == old, repr(text)
+        counted += bool(old)
+        long_spans += any(
+            len(k) > checks._SHAPE_TEXT_LIMIT for k in old
+        )
+    assert counted > 1000
+    assert long_spans > 100
+
+
+def _long_shape_renders(rng, tracwiki):
+    """Renders that skip long brackets: the run without its `!`s, and a
+    long inner-`!`-free escaped shape whose render equals its text."""
+    renders = [tracwiki.replace("!", "")]
+    scan, spans = checks._escaped_bracket_spans(tracwiki)
+    long_texts = [
+        scan[s:e]
+        for s, e in spans
+        if e - s > checks._SHAPE_TEXT_LIMIT and "!" not in scan[s:e]
+    ]
+    for text in long_texts[:2]:
+        renders.append(
+            "".join(
+                text + rng.choice(["(x)", " (y)", "(z) "])
+                for _ in range(rng.randint(1, 3))
+            )
+        )
+    return renders
+
+
+def test_first_literal_link_match_equals_the_old_loop_on_long_brackets():
+    rng = random.Random(3091)
+    skipping = 0
+    for text in _span_corpus(rng, 4000):
+        for prose in _long_shape_renders(rng, text):
+            old = _old_first_literal_link_match(prose, text)
+            new = checks.first_literal_link_match(prose, text)
+            assert (new is None) == (old is None), (prose, text)
+            if old is not None:
+                assert new.span() == old.span(), (prose, text)
+            skipping += old is None or old.start() > 0
+    assert skipping > 100
+
+
+def test_a_long_escaped_shape_skips_its_render_and_a_copy_blocks():
+    shape = "['" + "a" * 70 + "' x]"
+    assert len(shape) > checks._SHAPE_TEXT_LIMIT
+    tracwiki = "!" + shape + "(y)"
+    assert (
+        checks.first_literal_link_match(shape + "(y)", tracwiki) is None
+    )
+    two = shape + "(y) " + shape + "(y)"
+    match = checks.first_literal_link_match(two, tracwiki)
+    assert match is not None
+    assert match.start() == len(shape + "(y) ")
+
+
+def _span_keys(tracwiki):
+    scan, spans = checks._escaped_bracket_spans(tracwiki)
+    counter, _ = checks._span_counter(scan, spans)
+    return list(counter)
+
+
+def test_the_shape_key_is_text_up_to_64_characters_and_a_hash_beyond():
+    # `['` + fill + `']` is 4 characters longer than the fill.
+    at_limit = "['" + "a" * 60 + "']"
+    over = "['" + "a" * 61 + "']"
+    assert len(at_limit) == checks._SHAPE_TEXT_LIMIT == 64
+    assert len(over) == 65
+    assert _span_keys("!" + at_limit) == [at_limit]
+    assert _span_keys("!" + over) == [(65, _text_hash(over))]
+
+
+def _text_hash(text):
+    hashes = checks._prefix_hashes(text)
+    return checks._substring_hash(hashes, 0, len(text))
 
 
 # The converter hands mistune only a gate for the bracket shapes and matches
