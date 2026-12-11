@@ -403,7 +403,50 @@ TracWiki:  fixed in !r12 and !r1:3, see !{1} and !{trac 2}
 > `x!r12` is stored `x!!r12`. Adjacent text pieces mistune splits at an escape
 > (`r12\_x` is `r12`, `_`, `x`) are merged before the escapes are applied, so
 > `r12\_x` is stored `r12_x` (not a link, no `!`) and `x\{1}` is stored `x!{1}`.
-> A backslash-escaped bracket shape such as `x\[1]` is not covered (#323).
+
+**Bracket shapes** (changeset, log and quoted-target links):
+```
+Markdown:  x[0] and d['KEY'] and rows\[0\] and Sources:[3] and x:['a']
+TracWiki:  x![0] and d!['KEY'] and rows![0] and Sources:[[span()]]![3] and x:[[span()]]!['a']
+```
+
+> **Note:** Trac links a numeric bracket (`x[0]`, `x[1:3]`, `[trac 12]`:
+> changeset or log, ticket #249) and a quoted one (`d['KEY']`, `["Page"]`:
+> wiki page, ticket #241) anywhere in prose, so a shape is prefixed with `!`.
+> Inside a link's label both are left as typed: Trac formats nothing there, so
+> a `!` shows (`[http://e.com see x!['a'] y]` shows `see x!['a'`, measured on
+> Trac 1.6) and the bare shape links nothing. Nothing else is escaped inside
+> an escaped shape (`x\['a//b']` is `x!['a//b']`, `x\['wiki:Foo']` is
+> `x!['wiki:Foo']`: Trac processes no markup in an escaped bracket token).
+> Three routes (ticket #258):
+>
+> 1. *Directly after a bare `word:`* (`Sources:[3]`, `x:['a']`, `auto_pm:[0]`):
+>    Trac's `scheme:target` pattern needs a non-empty target starting with a
+>    word character or one of `/?!#@` (not `_`), so it does not take the
+>    bracket, which links, and the plain `!` would show
+>    (`Sources:![3]`). The shape is written `[[span()]]!` + shape (an empty
+>    `<span>`, plain text, no warning). So is a target starting with another
+>    character: `x:.[0]` is written `x:.![0]`. Where Trac does take the
+>    bracket (`x:a[0]`, `https://e.com/a['b']`, `über:x[0]`: the scheme can
+>    start at any ASCII letter in the token) it is left as typed. The token is
+>    everything back to the previous whitespace, brackets and parentheses
+>    included: `(see a)Sources:[3]` is a bare colon, `f(x)y:a[0]`,
+>    `(x:a)['b']` and `x:a|['b']` (a single `|`) are taken, while a `>` or a
+>    `||` after the colon ends the target (`<x:a>!['b']`, `x:a||!['b']`). A
+>    backslash escape in the token is removed first (`Sources\:[3]` is
+>    `Sources:[[span()]]![3]`). A `[[span()]]` marker is not part of a
+>    heading's anchor (`## Step:[1]` is `#step1`).
+> 2. *A backslash-escaped bracket* (`x\[1]`, `rows\[0\]`, `\['KEY']`):
+>    mistune hands the `[` to `text()` as text, which finds the shape in the
+>    merged run and escapes it the same way, classified by the text before it
+>    in the run. `x\[1]` is stored `x![1]`; `x:a\[0]` is left as it is.
+> 3. *A character reference inside the span* (`x[1?a&amp;b]`): decoded, as in
+>    other prose: `x![1?a&b]`. A span that decodes to something that is no
+>    longer a shape (`d["say &quot;hi&quot;"]`) gets no `!`
+>    (`d["say "hi""]`, which Trac does not link).
+>
+> A `!` typed in Markdown is a literal character, so `x!\['a']` is stored
+> `x!!['a']`.
 
 **HTML comments:**
 ```

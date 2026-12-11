@@ -130,7 +130,6 @@ MASTER_SAME = {
         'Use [text]["ref"]\n\n["ref"]: http://example.com',
         "Use [http://example.com text]",
     ),
-    "backslash-escaped bracket": ("x\\['k']", "x['k']"),
     "code span after an escaped backtick": ("\\`['k']`", "`['k']`"),
 }
 
@@ -166,11 +165,12 @@ def test_a_table_whose_cells_are_split_around_a_quoted_bracket():
 
 
 def test_a_link_label_holding_a_quoted_bracket():
-    """Pinned: the label's shape gets the escape (master wrote it bare:
-    `[http://x d["k"] docs]`; Trac's label already ends at the inner `]`
-    there). No special handling."""
+    """Pinned: the label's shape is written bare. Trac formats nothing in
+    a label, so a `!` would show there (measured on Trac 1.6:
+    `[http://e.com see x!['a'] y]` shows `see x!['a'`; #258 review,
+    finding 6). It was `d!["k"]` before."""
     assert markdown_to_tracwiki('[d["k"] docs](http://x)') == (
-        '[http://x d!["k"] docs]'
+        '[http://x d["k"] docs]'
     )
 
 
@@ -281,7 +281,7 @@ def test_a_scheme_run_before_the_shape_skips_the_escape(markdown, wiki):
 DEFERRED_CLOSE = {
     "inside a real link label": (
         "[x['a'] z](http://e.com)",
-        "[http://e.com x!['a'] z]",
+        "[http://e.com x['a'] z]",
     ),
     # The shape inside the label holds a nested bracket, so the label of
     # the outer link is not a plain run of text.
@@ -345,9 +345,9 @@ def test_an_outer_opener_that_an_inner_link_deactivates_keeps_its_escape():
 # mistune 3.4 leaves the emphasis delimiter in the source that the scheme-run
 # scan reads; `x:` is a scheme run all the same (3.2 parses the emphasis
 # content as its own source).
-def test_a_scheme_run_inside_emphasis_skips_the_escape():
-    assert markdown_to_tracwiki("*x:['a']*") == "''x:['a']''"
-    assert markdown_to_tracwiki("_x:['a']_") == "''x:['a']''"
+def test_a_bare_colon_inside_emphasis_gets_the_span_escape():
+    assert markdown_to_tracwiki("*x:['a']*") == "''x:[[span()]]!['a']''"
+    assert markdown_to_tracwiki("_x:['a']_") == "''x:[[span()]]!['a']''"
 
 
 # An emphasis delimiter ends the token the scheme-run check reads, as 3.2's
@@ -364,21 +364,22 @@ EMPHASIS_BOUNDARY = {
     ),
     "word before the opening delimiter": (
         "a*x:['a']*",
-        "a''x:['a']''",
+        "a''x:[[span()]]!['a']''",
     ),
     # An intraword `_` is no delimiter (CommonMark), so it ends nothing: the
-    # whole token is read, and `path/to_x:` and `1_x:` are no scheme runs.
+    # whole token is read, and Trac's scheme starts mid-token at a letter
+    # (`to_x:`, the `x:` of `1_x:`), so each is a bare colon (#258).
     "intraword underscore after a path": (
         "path/to_x:['a']",
-        "path/to_x:!['a']",
+        "path/to_x:[[span()]]!['a']",
     ),
     "intraword underscore after a digit": (
         "1_x:['a']",
-        "1_x:!['a']",
+        "1_x:[[span()]]!['a']",
     ),
     "intraword underscore in a scheme run": (
         "snake_x:['a']",
-        "snake_x:['a']",
+        "snake_x:[[span()]]!['a']",
     ),
 }
 
