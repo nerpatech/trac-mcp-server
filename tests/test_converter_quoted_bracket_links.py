@@ -130,7 +130,6 @@ MASTER_SAME = {
         'Use [text]["ref"]\n\n["ref"]: http://example.com',
         "Use [http://example.com text]",
     ),
-    "backslash-escaped bracket": ("x\\['k']", "x['k']"),
     "code span after an escaped backtick": ("\\`['k']`", "`['k']`"),
 }
 
@@ -345,9 +344,9 @@ def test_an_outer_opener_that_an_inner_link_deactivates_keeps_its_escape():
 # mistune 3.4 leaves the emphasis delimiter in the source that the scheme-run
 # scan reads; `x:` is a scheme run all the same (3.2 parses the emphasis
 # content as its own source).
-def test_a_scheme_run_inside_emphasis_skips_the_escape():
-    assert markdown_to_tracwiki("*x:['a']*") == "''x:['a']''"
-    assert markdown_to_tracwiki("_x:['a']_") == "''x:['a']''"
+def test_a_bare_colon_inside_emphasis_gets_the_span_escape():
+    assert markdown_to_tracwiki("*x:['a']*") == "''x:[[span()]]!['a']''"
+    assert markdown_to_tracwiki("_x:['a']_") == "''x:[[span()]]!['a']''"
 
 
 # An emphasis delimiter ends the token the scheme-run check reads, as 3.2's
@@ -360,25 +359,26 @@ EMPHASIS_BOUNDARY = {
     ),
     "scheme run inside a bracketed label": (
         "[*x:['a']*](http://v)",
-        "[http://v ''x:['a']'']",
+        "[http://v ''x:!['a']'']",
     ),
     "word before the opening delimiter": (
         "a*x:['a']*",
-        "a''x:['a']''",
+        "a''x:[[span()]]!['a']''",
     ),
     # An intraword `_` is no delimiter (CommonMark), so it ends nothing: the
-    # whole token is read, and `path/to_x:` and `1_x:` are no scheme runs.
+    # whole token is read, and Trac's scheme starts mid-token at a letter
+    # (`to_x:`, the `x:` of `1_x:`), so each is a bare colon (#258).
     "intraword underscore after a path": (
         "path/to_x:['a']",
-        "path/to_x:!['a']",
+        "path/to_x:[[span()]]!['a']",
     ),
     "intraword underscore after a digit": (
         "1_x:['a']",
-        "1_x:!['a']",
+        "1_x:[[span()]]!['a']",
     ),
     "intraword underscore in a scheme run": (
         "snake_x:['a']",
-        "snake_x:['a']",
+        "snake_x:[[span()]]!['a']",
     ),
 }
 

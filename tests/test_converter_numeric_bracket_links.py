@@ -236,21 +236,25 @@ def test_a_shape_beside_an_inner_link_follows_the_outer_one(
 
 
 EMPHASIS_AND_HTML = {
-    # mistune 3.4 leaves the emphasis delimiter in the source the scheme-run
-    # scan reads; `x:` is a scheme run all the same.
-    "emphasis before a scheme run": ("_x:[0]_", "''x:[0]''"),
-    "strong and emphasis before a scheme run": (
+    # mistune 3.4 leaves the emphasis delimiter in the source the prefix
+    # scan reads; `x:` is a bare colon all the same (#258: nothing between
+    # the colon and the bracket, so the span keeps Trac from linking it).
+    "emphasis before a bare colon": ("_x:[0]_", "''x:[[span()]]![0]''"),
+    "strong and emphasis before a bare colon": (
         "**_x:[0]_**",
-        "'''''x:[0]'''''",
+        "'''''x:[[span()]]![0]'''''",
     ),
     "shape right after the opening delimiter": (
         "x:_[0]_",
         "x:''![0]''",
     ),
-    # `~~` is strikethrough (#294), a delimiter like `_`: `x:` is a scheme
-    # run all the same, so the shape is not escaped. Escaped, Trac reads
-    # `~~x:![0]~~` as an InterTrac link to `![0` (measured on Trac 1.6).
-    "strikethrough before a scheme run": ("~~x:[0]~~", "~~x:[0]~~"),
+    # `~~` is strikethrough (#294), a delimiter like `_`: `x:` is a bare
+    # colon all the same. Escaped plainly, Trac reads `~~x:![0]~~` as an
+    # InterTrac link to `![0` (measured on Trac 1.6); the span avoids it.
+    "strikethrough before a bare colon": (
+        "~~x:[0]~~",
+        "~~x:[[span()]]![0]~~",
+    ),
     # `<a name=q>` sets `in_link` in mistune, but is no link label.
     "inside an inline-html anchor": (
         "<a name=q> y[0] z",
@@ -270,15 +274,13 @@ def test_a_numeric_bracket_beside_emphasis_or_inline_html(
     assert markdown_to_tracwiki(markdown) == wiki
 
 
-def test_an_unclosed_delimiter_before_a_bare_scheme_run():
-    """KNOWN RESIDUAL (Trac #264). An unclosed `_` or `*` directly before
-    a bare `word:` is plain text on both versions, but on 3.4 it still
-    ends the scheme-run token, so the shape after `x:` is left bare where
-    3.2 escapes it. Bare `word:` prefixes are wrong both ways in Trac and
-    are being redesigned on #264, so the 3.4 output is pinned, not fixed."""
+def test_an_unclosed_delimiter_before_a_bare_colon():
+    """An unclosed `_` or `*` directly before a bare `word:` is plain text.
+    On 3.4 it ends the prefix token and on 3.2 it does not, but either
+    way the token ends in `x:`, so both versions agree (#258; this was the
+    residual of #264)."""
     for md in ("_x:[0]", "*x:[0]"):
-        expected = md if _DEFERRED_LINK_CLOSE else md[:-3] + "![0]"
-        assert markdown_to_tracwiki(md) == expected
+        assert markdown_to_tracwiki(md) == md[:-3] + "[[span()]]![0]"
 
 
 # Unclosed openers make `[`-matching quadratic if every shape rescans to the

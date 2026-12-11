@@ -575,15 +575,19 @@ _DEFERRED_LINK_CLOSE = (
     "link_close" in mistune.inline_parser.InlineParser.SPECIFICATION
 )
 
-# The whitespace-delimited token before a quoted bracket, when it is a Trac
-# shref-shaped run: `scheme:...` (after optional opening `(<"'`) that no
-# `)`, `>` or `]` closes. Trac never forms a bracket link after one
-# (measured: `https://e.com/a['b']` links `https://e.com/a['b`, while
-# `HTTPS://E.COM/['a'] y` and `ftps://h/p['a'] y` render as plain text), so
-# an escape there would only add a visible `!`.
-_SCHEME_RUN_RE = re.compile(
-    r"""[(<"']*[A-Za-z][\w.+-]*:[^\s<>()\[\]]*\Z"""
+# Trac's shref (`scheme:target`), as the bracket rules need it. Measured on
+# `/trac_test` (ticket #258): the scheme is `LINK_SCHEME`
+# `[a-zA-Z][-a-zA-Z0-9+._]*` and may START MID-TOKEN, at any ASCII letter
+# (`über:` is read from `b`, `a_b:` from `b`); the target must be non-empty
+# and start with `SHREF_TARGET_FIRST` `[\w/?!#@]`, not `_`. Only then does
+# Trac's URL pattern take the characters of a bracket after it (`x:a[0]`,
+# `x:/[0]`, `https://e.com/a['b']`), and an escape there would only add a
+# visible `!`. After an empty target (`Sources:[3]`) or one starting with any
+# other character (`x:.[0]`) Trac takes no shref and the bracket links.
+_SCHEME_CHARS = frozenset(
+    "-+._0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 )
+_SHREF_TARGET_FIRST_RE = re.compile(r"[\w/?!#@]")
 
 # A token longer than this is not scanned: bounds the backwards scan so a
 # long unbroken run of text costs a constant per quoted bracket.
@@ -596,13 +600,40 @@ def _intraword(src: str, pos: int) -> bool:
     return pos > 0 and src[pos - 1].isalnum()
 
 
-def _after_scheme_run(
+def _scheme_run_has_letter(src: str, colon: int, lo: int) -> bool:
+    """Whether the maximal run of `LINK_SCHEME` characters just before the
+    colon at `colon` (not before `lo`) holds an ASCII letter, so that Trac
+    can start a scheme in it."""
+    has_letter = False
+    i = colon
+    while i > lo and src[i - 1] in _SCHEME_CHARS:
+        i -= 1
+        if src[i].isalpha():
+            has_letter = True
+    return has_letter
+
+
+def _bracket_prefix_kind(
     src: str, end: int, *, delimiters_end_token: bool = False
-) -> bool:
-    """Whether the token ending at `end` is a scheme run
-    (`_SCHEME_RUN_RE`). Scans backwards from `end` to the previous
-    whitespace, and gives up at once on a character the pattern never
-    allows (`[`, `]`, `>`, `)`).
+) -> str:
+    """How Trac reads the token ending at `end`, where a bracket shape
+    opens, and so what the shape needs (tickets #241, #249, #258). One of:
+
+    - `"taken"`: the token holds a `scheme:` followed by a target that Trac's
+      shref accepts, so the shref already takes the characters after it and
+      the bracket is left bare. Any colon counts, not only the first
+      (`x:y:[0]` is taken at the second colon; `a:` before `b:` does not
+      matter). No `<` or `|` may lie after the colon in the token.
+    - `"bare_colon"`: not taken, and the token ends in `scheme:` with nothing
+      between the colon and the bracket. Trac's shref cannot start with `[`
+      and the plain `!` escape then shows (`Sources:![3]`), so the shape is
+      written `[[span()]]!` + shape (an empty `<span>`, measured plain text
+      with no warning).
+    - `"plain"`: anything else; the plain `!` escape.
+
+    Scans backwards from `end` to the previous whitespace, and gives up at
+    once on a character the scan never allows (`[`, `]`, `>`, `)`), which
+    is `"plain"`.
 
     With `delimiters_end_token` a `*` (or `~`) ends the token as whitespace does,
     and so does a `_` unless the character before it is alphanumeric
@@ -617,8 +648,9 @@ def _after_scheme_run(
     Trac reads `~~x:[0]~~` as a strike-out around the scheme run `x:`,
     measured on Trac 1.6). Known residual: an unclosed `*` or `_`
     directly before a bare `word:` (`_x:[0]`) is a boundary here, where 3.2
-    reads the whole token; bare `word:` prefixes are being redesigned on
-    #264."""
+    reads the whole token. `text()` classifies the same way on a merged
+    run, where the run's start is the boundary (`delimiters_end_token`
+    off)."""
     i = end
     floor = max(0, end - _SCHEME_RUN_MAX)
     while i > floor:
@@ -629,12 +661,30 @@ def _after_scheme_run(
         ):
             break
         if c in "[]>)":
-            return False
+            return "plain"
         i -= 1
     else:
         if i > 0 and not src[i - 1].isspace():
-            return False
-    return _SCHEME_RUN_RE.match(src, i, end) is not None
+            return "plain"
+    # `i` is the token's start. Colons after the last `<` or `|` only.
+    lo = max(i, src.rfind("<", i, end) + 1, src.rfind("|", i, end) + 1)
+    k = src.find(":", lo, end)
+    while k != -1:
+        if (
+            k + 1 < end
+            and src[k + 1] != "_"
+            and _SHREF_TARGET_FIRST_RE.match(src, k + 1)
+            and _scheme_run_has_letter(src, k, i)
+        ):
+            return "taken"
+        k = src.find(":", k + 1, end)
+    if (
+        end > i
+        and src[end - 1] == ":"
+        and _scheme_run_has_letter(src, end - 1, i)
+    ):
+        return "bare_colon"
+    return "plain"
 
 
 # mistune's own bracket token (`helpers._INLINE_SQUARE_BRACKET_RE`, the same
@@ -850,12 +900,17 @@ def _bracket_rule(
     an inner link deactivates the outer opener, so a label that looked
     like a link's is prose after all.
 
-    The escape fallback is subject to the scheme-run check
-    (`_after_scheme_run`): the `[` is left as text when the token just
-    before the match is a scheme run, because Trac's URL pattern already
-    takes the characters after it. A real link directly after a `word:`
-    (`Note:[1](http://x)`) is not affected, as it was not before the rule
-    existed.
+    The escape fallback depends on how Trac reads the token just before the
+    match (`_bracket_prefix_kind`, ticket #258): `taken` (a `scheme:` with
+    a target Trac's shref accepts, so its URL pattern already takes the
+    characters after it) leaves the `[` as text; `bare_colon` (the token
+    ends in `scheme:`, where a plain `!` would show) and every other case
+    emit the shape token, carrying the kind in its attrs, which the
+    renderer writes as `[[span()]]!` + shape or `!` + shape. A real link
+    directly after a `word:` (`Note:[1](http://x)`) is not affected, as it
+    was not before the rule existed. A shape that arrives as text instead
+    (a backslash-escaped `\\[`, which mistune's escape rule takes first)
+    is escaped by `text()` with the same classifier.
 
     mistune 3.2 and 3.3 (`not _DEFERRED_LINK_CLOSE`): the position is
     handed to `inline.parse_link`, which returns None, leaving `state`
@@ -872,7 +927,7 @@ def _bracket_rule(
     bang before a real image is the image's, and any other bang is text.
     The opener of a link that does not form after all (an inner link
     deactivates it) survives as a `{token_type}_open` token, which the
-    renderer writes like the shape. The scheme-run check skips emphasis
+    renderer writes like the shape. The prefix check skips emphasis
     delimiters as token boundaries, which 3.4 leaves in the source
     (`delimiters_end_token`).
 
@@ -928,10 +983,24 @@ def _bracket_rule(
                 opener = state.tokens[index]
                 assert opener["type"] == "text" and opener["raw"] == "["
                 opener["type"] = f"{token_type}_open"
+                kind = _bracket_prefix_kind(
+                    src, br, delimiters_end_token=True
+                )
+                if kind == "bare_colon":
+                    opener["attrs"] = {"kind": kind}
                 return pos
-            if _after_scheme_run(src, br, delimiters_end_token=True):
+            kind = _bracket_prefix_kind(
+                src, br, delimiters_end_token=True
+            )
+            if kind == "taken":
                 return inline.parse_link(link_m, state)
-            state.append_token({"type": token_type, "raw": raw})
+            state.append_token(
+                {
+                    "type": token_type,
+                    "raw": raw,
+                    "attrs": {"kind": kind},
+                }
+            )
             return m.end()
 
         return deferred_rule
@@ -948,9 +1017,16 @@ def _bracket_rule(
             pos = inline.parse_link(link_m, state)
             if pos is not None:
                 return pos
-        if _after_scheme_run(state.src, m.start()):
+        kind = _bracket_prefix_kind(state.src, m.start())
+        if kind == "taken":
             return None
-        state.append_token({"type": token_type, "raw": m.group(0)})
+        state.append_token(
+            {
+                "type": token_type,
+                "raw": m.group(0),
+                "attrs": {"kind": kind},
+            }
+        )
         return m.end()
 
     return rule
@@ -1507,11 +1583,60 @@ class TracWikiRenderer(mistune.BaseRenderer):
         out: list[str] = []
         last = 0
         for m in _ESCAPE_SKIP_RE.finditer(text):
-            out.append(escape(text[last : m.start()]))
+            out.append(
+                escape(self._escape_brackets(text, last, m.start()))
+            )
             out.append(m.group(0))
             last = m.end()
-        out.append(escape(text[last:]))
+        out.append(escape(self._escape_brackets(text, last, len(text))))
         return "".join(out)
+
+    def _escape_brackets(self, text: str, lo: int, hi: int) -> str:
+        """`text[lo:hi]` with the bracket shapes in it escaped (ticket
+        #258, route 2: a backslash-escaped bracket, `x\\[1]`, which
+        mistune's escape rule emits as text so neither bracket rule sees
+        it). `text` is the whole merged run, so each shape is classified
+        (`_bracket_prefix_kind`) on everything before it, the run's start
+        counting as a token boundary; `lo` and `hi` bound the stretch
+        outside the URL and TracLink spans `text()` skips. The escape is the
+        renderers' (`_bracket_escape`): a numeric shape inside a link's
+        label is left bare, a quoted one gets `!`, and a shape after a
+        `taken` scheme run is left as it is. A shape the bracket rules took
+        is a non-text token and never arrives here, so none is escaped
+        twice."""
+        if "[" not in text[lo:hi]:
+            return text[lo:hi]
+        pieces: list[str] = []
+        last = lo
+        close = newline = -1
+        p = text.find("[", lo, hi)
+        while p != -1:
+            # Shapes end at a `]` before the next newline: skip the
+            # opener otherwise, so a line of `['a' ` costs one find, not
+            # one rescan per opener (as in `_closes_before_newline`).
+            if newline < p + 1:
+                newline = text.find("\n", p + 1)
+                newline = len(text) if newline == -1 else newline
+            if close < p + 2:
+                close = text.find("]", p + 2)
+                close = len(text) if close == -1 else close
+            m = None
+            if close < newline:
+                m = _NUMERIC_BRACKET_LINK_RE.match(text, p, hi)
+                numeric = m is not None
+                if m is None:
+                    m = _QUOTED_BRACKET_LINK_RE.match(text, p, hi)
+            if m is None:
+                p = text.find("[", p + 1, hi)
+                continue
+            kind = _bracket_prefix_kind(text, p)
+            if kind != "taken" and not (numeric and self._link_depth):
+                pieces.append(text[last:p])
+                pieces.append(self._bracket_escape(kind))
+                last = p
+            p = text.find("[", m.end(), hi)
+        pieces.append(text[last:hi])
+        return "".join(pieces)
 
     def strikethrough(self, text: str) -> str:
         """Render ``~~text~~`` as Trac's strike-out toggle (ticket #294).
@@ -1530,36 +1655,58 @@ class TracWikiRenderer(mistune.BaseRenderer):
         """Render bold text (double emphasis)."""
         return f"'''{text}'''"
 
-    def quoted_bracket(self, text: str) -> str:
+    def _bracket_escape(self, kind: str) -> str:
+        """The escape written before a bracket shape: `[[span()]]!` for a
+        shape directly after a bare `scheme:` (`bare_colon`, where a plain
+        `!` shows and Trac's shref cannot take the bracket; ticket #258),
+        else `!`. Inside a link's label a macro cannot sit, so `!`."""
+        if kind == "bare_colon" and not self._link_depth:
+            return "[[span()]]!"
+        return "!"
+
+    def quoted_bracket(self, text: str, kind: str = "plain") -> str:
         """Render a quoted-target bracket link shape found in prose
         (`_parse_quoted_bracket`, ticket #241) with Trac's `!` escape, so
         Trac shows ``x['KEY']`` as text instead of a wiki link, inside a
         link's label too. A `!` typed in Markdown is a literal character,
         so it is not an escape already: ``Wow!['a']`` gives
-        ``Wow!!['a']``."""
-        return f"!{text}"
+        ``Wow!!['a']``. `kind` is the shape's class from
+        `_bracket_prefix_kind` (`bare_colon` is written `[[span()]]!`,
+        outside a label). Character references in the span are decoded, as
+        `text()` does (`_decode_char_refs`)."""
+        return f"{self._bracket_escape(kind)}{_decode_char_refs(text)}"
 
-    def numeric_bracket(self, text: str) -> str:
+    def numeric_bracket(self, text: str, kind: str = "plain") -> str:
         """Render a numeric changeset or log bracket shape found in prose
         (`_parse_numeric_bracket`, ticket #249) with Trac's `!` escape, so
         Trac shows ``x[0]`` as text instead of a changeset link. Inside a
         link's label (`_link_depth`) it is written as it is: Trac does not
         consume the `!` there (``[http://x a ![0] b]`` renders the label
-        ``a ![0``) and the bare form links nothing."""
-        return text if self._link_depth else f"!{text}"
+        ``a ![0``) and the bare form links nothing. See `quoted_bracket`
+        for `kind` and the decoding."""
+        text = _decode_char_refs(text)
+        if self._link_depth:
+            return text
+        return f"{self._bracket_escape(kind)}{text}"
 
-    def quoted_bracket_open(self, text: str) -> str:
+    def quoted_bracket_open(
+        self, text: str, kind: str = "plain"
+    ) -> str:
         """Render the `[` of a quoted bracket shape that mistune 3.4 left
         as text (`_bracket_rule`, ticket #263): the rule let mistune open a
         link there, and none formed, so the shape that follows is plain
         text in the AST and the opener alone carries the escape."""
-        return f"!{text}"
+        return f"{self._bracket_escape(kind)}{text}"
 
-    def numeric_bracket_open(self, text: str) -> str:
+    def numeric_bracket_open(
+        self, text: str, kind: str = "plain"
+    ) -> str:
         """Render the `[` of a numeric bracket shape that mistune 3.4 left
         as text (`_bracket_rule`, ticket #263); see `quoted_bracket_open`,
         and `numeric_bracket` for the link label."""
-        return text if self._link_depth else f"!{text}"
+        if self._link_depth:
+            return text
+        return f"{self._bracket_escape(kind)}{text}"
 
     def codespan(self, text: str) -> str:
         """Render inline code."""
