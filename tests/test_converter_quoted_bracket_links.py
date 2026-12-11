@@ -165,11 +165,12 @@ def test_a_table_whose_cells_are_split_around_a_quoted_bracket():
 
 
 def test_a_link_label_holding_a_quoted_bracket():
-    """Pinned: the label's shape gets the escape (master wrote it bare:
-    `[http://x d["k"] docs]`; Trac's label already ends at the inner `]`
-    there). No special handling."""
+    """Pinned: the label's shape is written bare. Trac formats nothing in
+    a label, so a `!` would show there (measured on Trac 1.6:
+    `[http://e.com see x!['a'] y]` shows `see x!['a'`; #258 review,
+    finding 6). It was `d!["k"]` before."""
     assert markdown_to_tracwiki('[d["k"] docs](http://x)') == (
-        '[http://x d!["k"] docs]'
+        '[http://x d["k"] docs]'
     )
 
 
@@ -280,7 +281,7 @@ def test_a_scheme_run_before_the_shape_skips_the_escape(markdown, wiki):
 DEFERRED_CLOSE = {
     "inside a real link label": (
         "[x['a'] z](http://e.com)",
-        "[http://e.com x!['a'] z]",
+        "[http://e.com x['a'] z]",
     ),
     # The shape inside the label holds a nested bracket, so the label of
     # the outer link is not a plain run of text.
@@ -359,7 +360,7 @@ EMPHASIS_BOUNDARY = {
     ),
     "scheme run inside a bracketed label": (
         "[*x:['a']*](http://v)",
-        "[http://v ''x:!['a']'']",
+        "[http://v ''x:['a']'']",
     ),
     "word before the opening delimiter": (
         "a*x:['a']*",

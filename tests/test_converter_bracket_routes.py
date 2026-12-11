@@ -90,7 +90,7 @@ ROWS = {
     ),
     "escaped quoted in a link label": (
         "[x\\['a'\\]](http://e.com)",
-        "[http://e.com x!['a']]",
+        "[http://e.com x['a']]",
     ),
     "typed bang before an escaped shape": ("x!\\['a']", "x!!['a']"),
     "typed bang before a shape": ("x!['a']", "x!!['a']"),
@@ -108,6 +108,70 @@ ROWS = {
     "reference after a bare colon": (
         "x:['a&amp;b'] y",
         f"x:{SPAN}['a&b'] y",
+    ),
+    # -- review finding 1: nothing is escaped inside an escaped shape ----
+    "escaped quoted holding a toggle": (
+        "x\\['a//b'] e",
+        "x!['a//b'] e",
+    ),
+    "escaped quoted holding CamelCase": (
+        '\\["WikiStart"] e',
+        '!["WikiStart"] e',
+    ),
+    "quoted holding a toggle (rule path)": (
+        "x['a//b'] e",
+        "x!['a//b'] e",
+    ),
+    # -- finding 3: a link inside an escaped shape does not cut it -------
+    "escaped quoted holding a TracLink": (
+        "x\\['wiki:Foo'] e",
+        "x!['wiki:Foo'] e",
+    ),
+    "escaped quoted holding a url": (
+        "\\['https://e.com/a'] e",
+        "!['https://e.com/a'] e",
+    ),
+    # -- finding 4: the whole token decides, brackets and parens included
+    "bare colon after a parenthesis": (
+        "(see a)Sources:[3] e",
+        f"(see a)Sources:{SPAN}[3] e",
+    ),
+    "target after a parenthesis": ("f(x)y:a[0] e", "f(x)y:a[0] e"),
+    "parenthesis in the target": ("(x:a)['b'] e", "(x:a)['b'] e"),
+    "single pipe in the target": ("x:a|['b'] e", "x:a|['b'] e"),
+    "angle bracket closes the target": (
+        "<x:a>['b'] e",
+        "<x:a>!['b'] e",
+    ),
+    "double pipe ends the target": (
+        "x:a||['b'] e",
+        "x:a||!['b'] e",
+    ),
+    # -- finding 5: the decoded span decides whether it is a shape -------
+    "reference that decodes to a non-shape": (
+        'd["say &quot;hi&quot;"] e',
+        'd["say "hi""] e',
+    ),
+    "escaped reference that decodes to a non-shape": (
+        'd\\["say &quot;hi&quot;"] e',
+        'd["say "hi""] e',
+    ),
+    "numeric reference that stays a shape": (
+        "x[1?a&amp;b] y",
+        "x![1?a&b] y",
+    ),
+    # -- finding 7: a backslash escape in the token before the bracket --
+    "backslash-escaped colon before a bracket": (
+        "Sources\\:[3] e",
+        f"Sources:{SPAN}[3] e",
+    ),
+    "backslash-escaped colon, target present": (
+        "x\\:a[0] e",
+        "x:a[0] e",
+    ),
+    "escaped backslash is a literal backslash": (
+        "a\\\\b:[3] e",
+        f"a\\b:{SPAN}[3] e",
     ),
 }
 
@@ -140,11 +204,13 @@ LABELS = {
     # Not at the label's start: `[x:...` is taken by the
     # `_SINGLE_BRACKET_LINK_RE` pre-stash before mistune runs (a separate
     # defect, not covered here).
-    # A macro cannot sit in a label: quoted keeps the plain `!` (#241),
-    # numeric stays bare (#249), as the renderers always did.
+    # Trac formats nothing in a label, so a `!` shows there (measured,
+    # Trac 1.6: `[http://e.com see x!['a'] y]` shows `see x!['a'`): both
+    # shapes are written bare (#258 review, finding 6; #249 did so for
+    # numeric shapes).
     "quoted after a bare colon in a label": (
         "[see x:['a'] y](http://e.com)",
-        "[http://e.com see x:!['a'] y]",
+        "[http://e.com see x:['a'] y]",
     ),
     "numeric after a bare colon in a label": (
         "[see x:[0] y](http://e.com)",
@@ -160,7 +226,15 @@ LABELS = {
     ),
     "escaped quoted after a bare colon in a label": (
         "[see x:\\['a'\\] y](http://e.com)",
-        "[http://e.com see x:!['a'] y]",
+        "[http://e.com see x:['a'] y]",
+    ),
+    "quoted in a label": (
+        "[see x['a'] y](http://e.com)",
+        "[http://e.com see x['a'] y]",
+    ),
+    "quoted holding a link in a label": (
+        "[see x['wiki:Foo'] y](http://e.com)",
+        "[http://e.com see x['wiki:Foo'] y]",
     ),
 }
 
@@ -172,6 +246,32 @@ def test_label_row(markdown, wiki):
     out = markdown_to_tracwiki(markdown)
     assert out == wiki
     assert SPAN not in out
+    assert "!" not in out
+
+
+# -- finding 2: the heading anchor ignores the span marker --------------------
+@pytest.mark.parametrize(
+    ("markdown", "wiki"),
+    [
+        ("## Step:[1]", f"== Step:{SPAN}[1] == #step1\n"),
+        ("## x:['a']", f"== x:{SPAN}['a'] == #xa\n"),
+        ("## x['a']", "== x!['a'] == #xa\n"),
+    ],
+    ids=["numeric", "quoted", "plain escape"],
+)
+def test_the_heading_anchor_ignores_the_span_marker(markdown, wiki):
+    assert markdown_to_tracwiki(markdown, heading_anchors=True).rstrip(
+        "\n"
+    ) == wiki.rstrip("\n")
+
+
+def test_a_typed_span_macro_in_a_heading_keeps_its_word_in_the_slug():
+    """Only the marker the converter inserts is ignored: a `[[span()]]`
+    typed in the Markdown is a stashed placeholder at that point."""
+    out = markdown_to_tracwiki(
+        "## a [[span()]] b", heading_anchors=True
+    )
+    assert out == "== a [[span()]] b == #a-span-b"
 
 
 # -- two paths never escape one shape ----------------------------------------
@@ -215,6 +315,8 @@ PATHOLOGICAL = {
     "long run, one shape": "a" * 40000 + "\\[0]",
     "escaped openers, no close": "\\['a' " * 4000,
     "escaped openers, one close": "\\['a' " * 4000 + "]",
+    "glued escaped shapes after brackets": "(x)\\[0]" * 4000,
+    "glued shapes, no spaces": "x[0]" * 4000,
     "bare colon shapes": "x:[0] " * 4000,
     "bare colon quoted shapes": "x:['a'] " * 2000,
 }
@@ -224,7 +326,9 @@ PATHOLOGICAL = {
     "markdown", list(PATHOLOGICAL.values()), ids=list(PATHOLOGICAL)
 )
 def test_a_long_run_converts_in_linear_time(markdown):
-    if not _DEFERRED_LINK_CLOSE and "[0] " in markdown[:8]:
+    if not _DEFERRED_LINK_CLOSE and (
+        "[0] " in markdown[:8] or markdown.startswith("x[0]x[0]")
+    ):
         pytest.skip(
             "mistune 3.2/3.3 rescan per `[` in their own parser"
         )
