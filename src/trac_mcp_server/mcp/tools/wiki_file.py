@@ -60,8 +60,18 @@ from .file_io import (
 )
 from .registry import ToolSpec
 from .wiki_read import _info_version
-from .wiki_write import possible_overwrite_warning
-from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
+from .wiki_write import (
+    invalid_write_refusal,
+    possible_overwrite_warning,
+)
+from .write_gate import (
+    DRY_RUN_SCHEMA,
+    TARGET_CAP_SCHEMA,
+    GateItemResult,
+    dry_run_result,
+    gate_or_refuse,
+    gate_write,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +113,7 @@ WIKI_FILE_TOOLS = [
             "as base_version, and the push is refused with "
             "version_conflict (nothing stored) if the page has "
             "changed since."
+            " Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed)."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -177,6 +188,7 @@ WIKI_FILE_TOOLS = [
                 },
                 "flavor": FLAVOR_SCHEMA,
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
                 "strip_frontmatter": {
                     "type": "boolean",
                     "default": True,
@@ -596,13 +608,23 @@ async def _handle_push(
     # Joins the #68 refusal a few lines above rather than replacing it:
     # that one catches indentation the CONVERTER strips, which is
     # invisible in a render and so unreachable from `facts`.
-    refusal, gate_lines = await gate_or_refuse(
-        client,
-        {"content": wiki_content},
-        args,
-        recheck_with="wiki_render_check",
-        wiki_page=page_name,
-    )
+    dry_gate: GateItemResult | None = None
+    gate_kwargs = {
+        "recheck_with": "wiki_render_check",
+        "wiki_page": page_name,
+    }
+    if args.get("dry_run"):
+        # Ticket #256: the gate's whole result, and the return moves
+        # to just before the write, below -- the probe and the
+        # base_version compare between here and there only read.
+        dry_gate = await gate_write(
+            client, {"content": wiki_content}, args, **gate_kwargs
+        )
+        refusal, gate_lines = dry_gate.refusal, dry_gate.lines
+    else:
+        refusal, gate_lines = await gate_or_refuse(
+            client, {"content": wiki_content}, args, **gate_kwargs
+        )
     if refusal is not None:
         return refusal
 
@@ -666,6 +688,14 @@ async def _handle_push(
                     f"wiki_get), merge your changes into it, then push "
                     f"with base_version={known}.",
                 )
+
+    if dry_gate is not None:
+        # Nothing below this point reads or refuses: the write itself.
+        # put_wiki_page's own validation is answered here, as the write
+        # would answer it.
+        return invalid_write_refusal(
+            page_name, wiki_content
+        ) or dry_run_result(dry_gate)
 
     # The write: exactly one putPage, with no fallback.
     readback_error: str | None = None

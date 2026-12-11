@@ -17,6 +17,7 @@ import mcp.types as types
 
 from ...core.async_utils import RunBudget, run_sync, run_sync_deadline
 from ...core.client import (
+    MAX_COMMENT_CHARS,
     TicketCreateTimeout,
     TicketUpdateConflict,
     TracClient,
@@ -26,7 +27,13 @@ from .errors import build_error_response, classify_fault, compact_time
 from .preconditions import check_base_ts
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
-from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
+from .write_gate import (
+    DRY_RUN_SCHEMA,
+    TARGET_CAP_SCHEMA,
+    dry_run_result,
+    gate_or_refuse,
+    gate_write,
+)
 
 # Deadline for the changelog read-back that names the comment just posted
 # (#124). The write has already landed by then, so a slow read costs the
@@ -53,7 +60,7 @@ def _build_ticket_create_tool() -> types.Tool:
     type_list = TICKET_TYPE_LIST
     return types.Tool(
         name="ticket_create",
-        description="Create a new ticket. The description is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written.",
+        description="Create a new ticket. The description is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=False,
@@ -109,6 +116,7 @@ def _build_ticket_create_tool() -> types.Tool:
                     "description": "Keywords/tags",
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
             },
             "required": ["summary", "description"],
         },
@@ -120,7 +128,7 @@ TICKET_WRITE_TOOLS = [
     _build_ticket_create_tool(),
     types.Tool(
         name="ticket_update",
-        description="Update ticket attributes and/or add comments. Comment and description are TracWiki and are stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Pass base_ts (the change token returned by ticket_get) to enable optimistic locking: the update is rejected with a version_conflict error, naming what changed, if the ticket was modified since that token was read. Omitting base_ts skips conflict detection entirely -- the write always succeeds even if the ticket changed underneath you, so always read the ticket first and pass its base_ts back. The result carries the ticket's new change token (_ts, also in structuredContent): pass it as base_ts on your next ticket_update to the same ticket instead of calling ticket_get again. Any other write to the ticket moves _ts too without returning it (ticket_comment_reply, ticket_comment_edit, ticket_batch_update, another session), so after one of those, re-read with ticket_get. Set reply_to to quote an earlier comment. To correct or remove a comment you already posted, use ticket_comment_edit or ticket_comment_delete instead of posting a second comment; this tool only ever adds new ones. When a comment is added, the result names its comment number (comment_number, for ticket_render_check comment=N or ticket_comment_edit) and whether Trac stored it byte-for-byte as sent (comment_stored_matches, with the first difference if not), so no ticket_changelog or ticket_get read-back is needed. CR and CRLF line endings are folded to LF in transport before Trac stores the text; that is reported as comment_line_endings_folded, not as a mismatch. An update that stores nothing (a blank comment with no field change, or an unmoved _ts) says so and carries no comment_number.",
+        description="Update ticket attributes and/or add comments. Comment and description are TracWiki and are stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Pass base_ts (the change token returned by ticket_get) to enable optimistic locking: the update is rejected with a version_conflict error, naming what changed, if the ticket was modified since that token was read. Omitting base_ts skips conflict detection entirely -- the write always succeeds even if the ticket changed underneath you, so always read the ticket first and pass its base_ts back. The result carries the ticket's new change token (_ts, also in structuredContent): pass it as base_ts on your next ticket_update to the same ticket instead of calling ticket_get again. Any other write to the ticket moves _ts too without returning it (ticket_comment_reply, ticket_comment_edit, ticket_batch_update, another session), so after one of those, re-read with ticket_get. Set reply_to to quote an earlier comment. To correct or remove a comment you already posted, use ticket_comment_edit or ticket_comment_delete instead of posting a second comment; this tool only ever adds new ones. When a comment is added, the result names its comment number (comment_number, for ticket_render_check comment=N or ticket_comment_edit) and whether Trac stored it byte-for-byte as sent (comment_stored_matches, with the first difference if not), so no ticket_changelog or ticket_get read-back is needed. CR and CRLF line endings are folded to LF in transport before Trac stores the text; that is reported as comment_line_endings_folded, not as a mismatch. An update that stores nothing (a blank comment with no field change, or an unmoved _ts) says so and carries no comment_number. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=False,
@@ -189,6 +197,7 @@ TICKET_WRITE_TOOLS = [
                     "description": "Keywords/tags",
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
                 "reply_to": {
                     "type": "integer",
                     "description": "Comment number to reply to. Prepends Trac's standard \"Replying to [comment:N author]:\" quote block (quoting that comment's own text) before the new comment. Requires 'comment' to also be provided.",
@@ -290,6 +299,16 @@ async def _handle_create(
     # (#69) -- the author's bytes are the bytes that land.
     description_tracwiki = description
 
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"description": description_tracwiki},
+                args,
+                recheck_with="ticket_render_check",
+                new_ticket=True,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"description": description_tracwiki},
@@ -669,6 +688,38 @@ async def _handle_update(
     # keep -- a quoted comment is not theirs to edit. Ruling 4 says block on
     # everything in the submitted content; the quoted block is not
     # content this write is submitting, it is content it is repeating.
+    if args.get("dry_run"):
+        gate = await gate_write(
+            client,
+            {
+                "description": attributes.get("description"),
+                "comment": args.get("comment", ""),
+            },
+            args,
+            recheck_with="ticket_render_check",
+            ticket_id=ticket_id,
+        )
+        if gate.refusal is None:
+            # What update_ticket refuses before or at the write, answered
+            # with the same codes (ticket #256). The comment cap is on
+            # the text as it would be sent, reply_to's quote included.
+            if comment and len(comment) > MAX_COMMENT_CHARS:
+                return build_error_response(
+                    "validation_error",
+                    f"Comment exceeds maximum length of "
+                    f"{MAX_COMMENT_CHARS} characters",
+                    "Check parameter values and retry.",
+                )
+            if args.get("base_ts") is not None:
+                conflict = await check_base_ts(
+                    client,
+                    ticket_id,
+                    args["base_ts"],
+                    not_done="nothing was updated",
+                )
+                if conflict is not None:
+                    return conflict
+        return dry_run_result(gate)
     refusal, gate_lines = await gate_or_refuse(
         client,
         {

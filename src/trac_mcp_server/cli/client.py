@@ -35,6 +35,14 @@ Where to connect, in order:
    /trac_mcp_server #278), the same file that gates expansion;
 3. ``TRAC_MCP_URL`` and ``TRAC_MCP_AUTH_TOKEN`` from the environment.
 
+``--dry-run`` (ticket-comment, ticket-describe, ticket-comment-edit,
+ticket-create, wiki-push; Trac /trac_mcp_server #256) runs the server's
+link check and stops before writing. Exit 0: the check passed. 1: it
+refused (printed as a refusal is). 6: it did not run -- the daemon's gate
+is off or failed, or the daemon predates ``dry_run`` -- so the text is
+unchecked, not clean. 3: the connection failed (a dry run stores nothing,
+so never 5).
+
 Using the project's own ``.mcp.json`` means a session's CLI calls run as
 the same Trac identity as its MCP calls (e.g. ``auto_pm`` vs
 ``agent_rpc``), with no per-project setup.
@@ -85,11 +93,20 @@ EXIT_STORED_INCOMPLETE = 4
 # server answered that nothing was stored: a caller must check the
 # target before retrying on 5.
 EXIT_SENT_OUTCOME_UNKNOWN = 5
+# ``--dry-run`` (Trac /trac_mcp_server #256) only: the link check did not
+# say "passed". Either the daemon's gate is off or could not run on the
+# text (link_check "unchecked" -- not verified clean), or the daemon
+# predates ``dry_run`` and refused it as an unknown argument, in which
+# case nothing was checked at all. Never 0: a script that gates a write
+# on a dry run must not read "not checked" as "clean".
+EXIT_UNCHECKED = 6
 
 # The tools whose request can store something. Every one the CLI calls
 # through call_tool() that is not a read; a new subcommand that writes
 # through another tool must be added here, or its transport failures
-# stay exit 3.
+# stay exit 3. A call carrying ``dry_run`` is the exception (see
+# call_tool): it cannot store anything, so its transport failures are
+# exit 3 whatever the tool.
 WRITE_TOOLS = frozenset(
     {
         "ticket_update",
@@ -746,12 +763,16 @@ async def call_tool(
 ):
     """Open one MCP session, call one tool, return its CallToolResult.
 
-    For a write (``WRITE_TOOLS``) the run's :class:`_WriteState` records
+    For a write (``WRITE_TOOLS``, other than a ``dry_run`` one) the run's :class:`_WriteState` records
     that a write was sent, from just before the request, so
     :func:`main` can tell a failure after that from one before anything
     was sent."""
     async with _mcp_session(url, token) as session:
-        state = _write_state.get() if name in WRITE_TOOLS else None
+        # A dry run (Trac /trac_mcp_server #256) stores nothing, so a
+        # transport failure during one is retryable blindly: exit 3, not
+        # the 5 that says "check the target first".
+        is_write = name in WRITE_TOOLS and not arguments.get("dry_run")
+        state = _write_state.get() if is_write else None
         if state is not None:
             state.sent = True
             state.in_flight = True
@@ -987,9 +1008,14 @@ async def _ticket_update(
     }
     if not describe and args.reply_to is not None:
         arguments["reply_to"] = args.reply_to
+    if args.dry_run:
+        arguments["dry_run"] = True
     result = await call_tool(
         url, token, "ticket_update", _with_instance(args, arguments)
     )
+    if args.dry_run:
+        # Nothing was stored: no comment number to read back.
+        return _report_dry_run(result)
     if describe or result.isError:
         return _report(result)
 
@@ -1128,20 +1154,23 @@ async def _ticket_comment_edit(
                 EXIT_TOOL_ERROR,
             )
 
+    arguments: dict[str, Any] = {
+        "ticket_id": args.ticket,
+        "cnum": args.cnum,
+        "comment": text,
+        "base_ts": base_ts,
+    }
+    if args.dry_run:
+        arguments["dry_run"] = True
     result = await call_tool(
         url,
         token,
         "ticket_comment_edit",
-        _with_instance(
-            args,
-            {
-                "ticket_id": args.ticket,
-                "cnum": args.cnum,
-                "comment": text,
-                "base_ts": base_ts,
-            },
-        ),
+        _with_instance(args, arguments),
     )
+    if args.dry_run:
+        # Nothing was stored: no stored body to compare with the file.
+        return _report_dry_run(result)
     if result.isError:
         return _report(result)
 
@@ -1214,9 +1243,14 @@ async def _ticket_create(
         value = getattr(args, flag)
         if value is not None:
             arguments[key] = value
+    if args.dry_run:
+        arguments["dry_run"] = True
     result = await call_tool(
         url, token, "ticket_create", _with_instance(args, arguments)
     )
+    if args.dry_run:
+        # No ticket was created, so there is no number to look for.
+        return _report_dry_run(result)
     rc = _report(result)
     if rc != EXIT_OK:
         return rc
@@ -1381,6 +1415,48 @@ def _refuses_base_version(text: str) -> bool:
     return "'base_version'" in lowered and (
         "additional properties" in lowered or "unexpected" in lowered
     )
+
+
+def _refuses_dry_run(text: str) -> bool:
+    """Whether an error result is the input schema refusing the
+    ``dry_run`` argument, as a server that predates #256 does (its strict
+    schema allows no extra property: ``('dry_run' was unexpected)``). The
+    quoted name is matched, not the bare word.
+
+    A schema with ``patternProperties`` (``ticket_update``'s
+    ``action_*``) words the same refusal as ``'dry_run' does not match
+    any of the regexes``: that is what a pre-#256 ``mcp_lan`` answered
+    ``ticket-comment --dry-run`` on 2026-12-11, and the first wording
+    alone let it fall through as a plain refusal (exit 1)."""
+    lowered = text.lower()
+    return "'dry_run'" in lowered and (
+        "additional properties" in lowered
+        or "unexpected" in lowered
+        or "does not match any of the regexes" in lowered
+    )
+
+
+def _report_dry_run(result) -> int:
+    """Report a ``--dry-run`` call's result (Trac /trac_mcp_server #256).
+
+    0 only when the server says the link check ``passed``; its text goes
+    to stdout. A refusal is printed and counted exactly as a real
+    write's is (1). Everything else is 6: ``unchecked``, a server too
+    old to know ``dry_run``, or a success that does not say ``passed`` --
+    "not checked" must never read as clean."""
+    text = _result_text(result)
+    if result.isError:
+        if _refuses_dry_run(text):
+            print(
+                f"trac-mcp: server does not support --dry-run: {text}",
+                file=sys.stderr,
+            )
+            return EXIT_UNCHECKED
+        return _report(result)
+    print(text)
+    if _sc(result).get("link_check") == "passed":
+        return EXIT_OK
+    return EXIT_UNCHECKED
 
 
 def _check_flavor_args(args: argparse.Namespace) -> None:
@@ -1617,6 +1693,8 @@ async def _run(
             arguments["force"] = True
         if args.base_version is not None:
             arguments["base_version"] = args.base_version
+        if args.dry_run:
+            arguments["dry_run"] = True
         if args.flavor != DEFAULT_FLAVOR:
             # A flavour implies a Markdown source: --format left at auto
             # is sent as markdown, so inline-detected TracWiki cannot
@@ -1667,6 +1745,9 @@ async def _run(
                 "without --force",
                 EXIT_TOOL_ERROR,
             )
+        if args.dry_run:
+            # Nothing was stored: no version to read back.
+            return _report_dry_run(result)
         rc = _report(result)
         if rc == EXIT_OK and _sc(result).get("readback_failed"):
             # Stored, but the new version could not be read back (Trac
@@ -1883,6 +1964,21 @@ def _detect_format(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _add_dry_run(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Run the server's link check and stop before writing: "
+            "nothing is stored. Exit 0 the check passed, 1 it refused "
+            "(printed as a refusal is), 6 it did not run (the server's "
+            "gate is off or failed, or the server predates --dry-run), "
+            "3 the connection failed. A pass says only that the link "
+            "check passed, not that the write would succeed."
+        ),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trac-mcp",
@@ -1892,7 +1988,10 @@ def build_parser() -> argparse.ArgumentParser:
             "ticket-create, ticket-pull) "
             "between this machine and a trac-mcp-server over HTTP. "
             "Connects using --url, else the nearest .mcp.json's trac-http "
-            "entry, else TRAC_MCP_URL."
+            "entry, else TRAC_MCP_URL. Exit codes: 0 ok, 1 the server "
+            "refused, 2 usage, 3 cannot connect, 4 stored but not "
+            "fully reported, 5 sent with no answer (may be stored), "
+            "6 --dry-run's link check did not run (unchecked)."
         ),
     )
     parser.add_argument(
@@ -1984,6 +2083,7 @@ def build_parser() -> argparse.ArgumentParser:
             "since"
         ),
     )
+    _add_dry_run(p)
 
     p = sub.add_parser(
         "wiki-pull", help="Pull a wiki page to a local file"
@@ -2097,6 +2197,7 @@ def build_parser() -> argparse.ArgumentParser:
                 type=int,
                 help="Comment number to reply to (quotes it)",
             )
+        _add_dry_run(p)
 
     p = sub.add_parser(
         "ticket-comment-edit",
@@ -2120,6 +2221,7 @@ def build_parser() -> argparse.ArgumentParser:
         "(line endings folded to LF; covers an edit made in the web UI "
         "since you read it). '-' for stdin, unless FILE is '-'",
     )
+    _add_dry_run(p)
 
     p = sub.add_parser(
         "ticket-create",
@@ -2140,6 +2242,7 @@ def build_parser() -> argparse.ArgumentParser:
         "milestone",
     ):
         p.add_argument(f"--{flag}", help=f"Ticket {flag}")
+    _add_dry_run(p)
 
     p = sub.add_parser(
         "ticket-pull",

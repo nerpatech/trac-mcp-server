@@ -47,6 +47,12 @@ Convert a Markdown file to TracWiki on the command line:
 trac-convert --from md --to tracwiki < notes.md > notes.tw
 ```
 
+Check a ticket comment's links without posting it (exit `0` the link check passed, `1` it refused, `6` it did not run):
+
+```bash
+trac-mcp ticket-comment 42 note.wiki --dry-run
+```
+
 ### Documentation
 
 - [Configuration](docs/reference/configuration.md): environment variables, YAML config, `.env`, MCP client setup (Claude Desktop and others), multiple instances
