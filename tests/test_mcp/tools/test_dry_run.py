@@ -302,6 +302,156 @@ def test_dry_run_advisory_lines_follow_the_headline():
 
 
 # ---------------------------------------------------------------------
+# Refusals the write makes itself, answered by a read (review finding):
+# a dry run must not say "passed" for a write that would be refused.
+# ---------------------------------------------------------------------
+
+
+def test_dry_run_ticket_update_refuses_a_stale_base_ts():
+    client = _client()  # get_ticket answers _ts "100"
+    result = _call(
+        "ticket_update",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        base_ts="99",
+    )
+    assert result.isError
+    assert "version_conflict" in _text(result)
+    _assert_nothing_written("ticket_update", client)
+
+
+def test_dry_run_ticket_update_passes_a_current_base_ts():
+    client = _client()
+    result = _call(
+        "ticket_update",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        base_ts="100",
+    )
+    assert result.structuredContent == PASSED
+    _assert_nothing_written("ticket_update", client)
+
+
+def test_dry_run_ticket_update_refuses_an_over_cap_comment():
+    client = _client()
+    result = _call("ticket_update", client, "x" * 10001, dry_run=True)
+    assert result.isError
+    assert "validation_error" in _text(result)
+    assert "Comment exceeds maximum length of 10000" in _text(result)
+    _assert_nothing_written("ticket_update", client)
+
+
+def test_dry_run_ticket_update_allows_a_comment_at_the_cap():
+    result = _call(
+        "ticket_update", _client(), "x" * 10000, dry_run=True
+    )
+    assert not result.isError, _text(result)
+
+
+def test_dry_run_ticket_update_link_refusal_comes_before_the_conflict():
+    """The real write gates first, then conflicts; so does the dry run."""
+    client = _client(BROKEN_HTML)
+    result = _call(
+        "ticket_update",
+        client,
+        BROKEN_SOURCE,
+        dry_run=True,
+        base_ts="99",
+    )
+    assert "link_check_failed" in _text(result)
+
+
+def test_dry_run_wiki_update_refuses_a_stale_version():
+    client = _client()
+    client.get_wiki_page_info.return_value = {"name": "P", "version": 5}
+    result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
+    assert result.isError
+    assert "version_conflict" in _text(result)
+    assert (
+        "Current version is 5, you tried to update version 1"
+        in _text(result)
+    )
+    _assert_nothing_written("wiki_update", client)
+
+
+def test_dry_run_wiki_update_refuses_a_missing_page():
+    client = _client()
+    client.get_wiki_page_info.return_value = {}
+    result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
+    assert result.isError
+    assert "does not exist" in _text(result)
+    _assert_nothing_written("wiki_update", client)
+
+
+def test_dry_run_wiki_update_passes_the_current_version():
+    client = _client()
+    result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
+    assert result.structuredContent == PASSED
+
+
+@pytest.mark.parametrize(
+    "name", ["wiki_create", "wiki_update", "wiki_file_push"]
+)
+def test_dry_run_refuses_an_invalid_page_name(name):
+    handler, modules, make_args, writes = CASES[name]
+    client = _client()
+    args = {
+        **make_args(CLEAN_SOURCE),
+        "page_name": "a//b",
+        "dry_run": True,
+    }
+    result = _run(handler, modules, client, args)
+    assert result.isError
+    assert "validation_error" in _text(result)
+    _assert_nothing_written(name, client)
+
+
+def test_dry_run_wiki_file_push_refuses_a_stale_base_version():
+    client = _client()  # the page is at version 1
+    result = _call(
+        "wiki_file_push",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        base_version=3,
+    )
+    assert result.isError
+    assert "version_conflict" in _text(result)
+    assert "is at version 1" in _text(result)
+    _assert_nothing_written("wiki_file_push", client)
+
+
+def test_dry_run_wiki_file_push_refuses_base_version_on_a_missing_page():
+    client = _client()
+    client.get_wiki_page_info.return_value = {}
+    result = _call(
+        "wiki_file_push",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        base_version=1,
+    )
+    assert result.isError
+    assert "does not exist" in _text(result)
+    _assert_nothing_written("wiki_file_push", client)
+
+
+def test_dry_run_wiki_file_push_passes_the_current_base_version():
+    client = _client()
+    result = _call(
+        "wiki_file_push",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        base_version=1,
+    )
+    assert result.structuredContent == PASSED
+    _assert_nothing_written("wiki_file_push", client)
+
+
+# ---------------------------------------------------------------------
 # The schema: every tool declares it; an old daemon refuses it.
 # ---------------------------------------------------------------------
 

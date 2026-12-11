@@ -17,6 +17,7 @@ import mcp.types as types
 
 from ...core.async_utils import RunBudget, run_sync, run_sync_deadline
 from ...core.client import (
+    MAX_COMMENT_CHARS,
     TicketCreateTimeout,
     TicketUpdateConflict,
     TracClient,
@@ -688,18 +689,37 @@ async def _handle_update(
     # everything in the submitted content; the quoted block is not
     # content this write is submitting, it is content it is repeating.
     if args.get("dry_run"):
-        return dry_run_result(
-            await gate_write(
-                client,
-                {
-                    "description": attributes.get("description"),
-                    "comment": args.get("comment", ""),
-                },
-                args,
-                recheck_with="ticket_render_check",
-                ticket_id=ticket_id,
-            )
+        gate = await gate_write(
+            client,
+            {
+                "description": attributes.get("description"),
+                "comment": args.get("comment", ""),
+            },
+            args,
+            recheck_with="ticket_render_check",
+            ticket_id=ticket_id,
         )
+        if gate.refusal is None:
+            # What update_ticket refuses before or at the write, answered
+            # with the same codes (ticket #256). The comment cap is on
+            # the text as it would be sent, reply_to's quote included.
+            if comment and len(comment) > MAX_COMMENT_CHARS:
+                return build_error_response(
+                    "validation_error",
+                    f"Comment exceeds maximum length of "
+                    f"{MAX_COMMENT_CHARS} characters",
+                    "Check parameter values and retry.",
+                )
+            if args.get("base_ts") is not None:
+                conflict = await check_base_ts(
+                    client,
+                    ticket_id,
+                    args["base_ts"],
+                    not_done="nothing was updated",
+                )
+                if conflict is not None:
+                    return conflict
+        return dry_run_result(gate)
     refusal, gate_lines = await gate_or_refuse(
         client,
         {

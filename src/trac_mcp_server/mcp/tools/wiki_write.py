@@ -19,9 +19,11 @@ from ...core.client import (
     WikiPageNotModified,
     WikiPageStoredReadbackFailed,
 )
+from ...validators import validate_content, validate_page_name
 from .errors import build_error_response, classify_fault
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
+from .wiki_read import _info_version
 from .write_gate import (
     DRY_RUN_SCHEMA,
     TARGET_CAP_SCHEMA,
@@ -135,6 +137,53 @@ def possible_overwrite_warning(
         "other write landed just after this one instead, and nothing was "
         "dropped."
     )
+
+
+def invalid_write_refusal(
+    page_name: str, content: str
+) -> types.CallToolResult | None:
+    """The page-name and content validation ``put_wiki_page`` runs before
+    any RPC, answered as the registry answers its ``ValueError``.
+
+    For a dry run (ticket #256), which returns before ``put_wiki_page``
+    and must not call a text a write would refuse "passed"."""
+    for ok, reason, what in (
+        (*validate_page_name(page_name), "page name"),
+        (*validate_content(content), "content"),
+    ):
+        if not ok:
+            return build_error_response(
+                "validation_error",
+                f"Invalid {what}: {reason}",
+                "Check parameter values and retry.",
+            )
+    return None
+
+
+async def stale_version_refusal(
+    client: TracClient, page_name: str, version: int
+) -> types.CallToolResult | None:
+    """``wiki_update``'s ``version_conflict`` for a ``version`` that is
+    not the page's current one, from a read of the page, for a dry run
+    (ticket #256). Same error text as the write's own refusal. The write
+    checks again in the same transaction as the save; a change landing
+    between this read and a later real write is the race a dry run
+    cannot rule out."""
+    info = await run_sync(client.get_wiki_page_info, page_name)
+    current = _info_version(info)
+    if current is None:
+        return build_error_response(
+            "version_conflict",
+            f"Page '{page_name}' does not exist, so version {version} cannot be updated.",
+            f"Create it with wiki_create(page_name='{page_name}', content=...).",
+        )
+    if current != version:
+        return build_error_response(
+            "version_conflict",
+            f"Page has been modified. Current version is {current}, you tried to update version {version}.",
+            f"Fetch current content with wiki_get(page_name='{page_name}'), then retry update with version={current}.",
+        )
+    return None
 
 
 # Tool definitions for list_tools()
@@ -285,15 +334,18 @@ async def _handle_create(
     # was never going to land, and "already_exists" is the error its
     # caller can act on.
     if args.get("dry_run"):
-        return dry_run_result(
-            await gate_write(
-                client,
-                {"content": wiki_content},
-                args,
-                recheck_with="wiki_render_check",
-                wiki_page=page_name,
-            )
+        gate = await gate_write(
+            client,
+            {"content": wiki_content},
+            args,
+            recheck_with="wiki_render_check",
+            wiki_page=page_name,
         )
+        if gate.refusal is None:
+            invalid = invalid_write_refusal(page_name, wiki_content)
+            if invalid is not None:
+                return invalid
+        return dry_run_result(gate)
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"content": wiki_content},
@@ -412,15 +464,23 @@ async def _handle_update(
     wiki_content = content
 
     if args.get("dry_run"):
-        return dry_run_result(
-            await gate_write(
-                client,
-                {"content": wiki_content},
-                args,
-                recheck_with="wiki_render_check",
-                wiki_page=page_name,
-            )
+        gate = await gate_write(
+            client,
+            {"content": wiki_content},
+            args,
+            recheck_with="wiki_render_check",
+            wiki_page=page_name,
         )
+        if gate.refusal is None:
+            invalid = invalid_write_refusal(page_name, wiki_content)
+            if invalid is not None:
+                return invalid
+            stale = await stale_version_refusal(
+                client, page_name, version
+            )
+            if stale is not None:
+                return stale
+        return dry_run_result(gate)
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"content": wiki_content},
