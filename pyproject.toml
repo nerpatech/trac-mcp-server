@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trac-mcp-server"
-version = "3.0.0"
+dynamic = ["version"]
 description = "Standalone MCP Server for Trac integration"
 readme = "README.md"
 license = "MIT"
@@ -77,6 +77,11 @@ Changelog = "https://github.com/nerpa-tech/trac-mcp-server/blob/master/CHANGELOG
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# __version__ in src/trac_mcp_server/__init__.py is the only place the
+# version is written (Trac /trac_mcp_server #255).
+[tool.setuptools.dynamic]
+version = {attr = "trac_mcp_server.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

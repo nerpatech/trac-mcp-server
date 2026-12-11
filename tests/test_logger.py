@@ -35,7 +35,6 @@ from trac_mcp_server.logger import (
 )
 from trac_mcp_server.mcp.errors import StartupError
 from trac_mcp_server.mcp.server import (
-    _report_version,
     build_parser,
     config_overrides_from_args,
     main,
@@ -1169,49 +1168,3 @@ class TestStartupNote:
             print_fn=lambda t: None,
         )
         assert "logged" in log.read_text()
-
-
-class TestReportVersion:
-    """The version-mismatch warning in main() goes through one helper."""
-
-    _MSG = "Version mismatch: runtime 1 vs source 2"
-    _WARNING = f"⚠️  Warning: {_MSG}"
-
-    @pytest.fixture
-    def server_logger(self):
-        lg = logging.getLogger("trac_mcp_server.mcp.server")
-        saved = (lg.level, lg.propagate, list(lg.handlers))
-        yield lg
-        for handler in lg.handlers:
-            if handler not in saved[2]:
-                handler.close()
-        lg.level, lg.propagate = saved[0], saved[1]
-        lg.handlers = saved[2]
-
-    def test_http_shape_warns_once(self, server_logger, capsys):
-        server_logger.setLevel(logging.INFO)
-        server_logger.addHandler(logging.StreamHandler(sys.stderr))
-        _report_version(False, self._MSG)
-        err = capsys.readouterr().err
-        assert err.count(self._MSG) == 1
-        assert "⚠️" not in err
-
-    def test_stdio_file_shape_warns_once_on_stderr(
-        self, server_logger, tmp_path, capsys
-    ):
-        server_logger.setLevel(logging.WARNING)
-        log = tmp_path / "x.log"
-        server_logger.addHandler(logging.FileHandler(log))
-        _report_version(False, self._MSG)
-        assert capsys.readouterr().err == self._WARNING + "\n"
-        assert self._MSG in log.read_text()
-
-    def test_consistent_version_prints_nothing(
-        self, server_logger, tmp_path, capsys
-    ):
-        server_logger.setLevel(logging.INFO)
-        server_logger.addHandler(
-            logging.FileHandler(tmp_path / "x.log")
-        )
-        _report_version(True, "all good")
-        assert capsys.readouterr().err == ""

@@ -153,11 +153,6 @@ async def test_main_logs_the_registrys_write_gate(
         ),
         patch.object(server_module, "setup_logging"),
         patch.object(
-            server_module,
-            "check_version_consistency",
-            return_value=(True, "ok"),
-        ),
-        patch.object(
             server_module, "load_declared_instances", return_value=[]
         ),
         patch.object(server_module, "server_lifespan", _fake_lifespan),
@@ -192,11 +187,6 @@ async def test_file_access_is_logged_when_the_lifespan_fails(caplog):
             return_value=_server_config(),
         ),
         patch.object(server_module, "setup_logging"),
-        patch.object(
-            server_module,
-            "check_version_consistency",
-            return_value=(True, "ok"),
-        ),
         patch.object(
             server_module, "load_declared_instances", return_value=[]
         ),
@@ -248,11 +238,6 @@ async def test_oidc_clients_carry_the_logged_write_gate(caplog):
             ),
         ),
         patch.object(server_module, "setup_logging"),
-        patch.object(
-            server_module,
-            "check_version_consistency",
-            return_value=(True, "ok"),
-        ),
         patch.object(
             server_module, "load_declared_instances", return_value=[]
         ),

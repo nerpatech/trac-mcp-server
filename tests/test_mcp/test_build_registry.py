@@ -281,11 +281,6 @@ async def test_main_serves_the_registry_its_config_builds(
         ),
         patch.object(server_module, "setup_logging"),
         patch.object(
-            server_module,
-            "check_version_consistency",
-            return_value=(True, "ok"),
-        ),
-        patch.object(
             server_module, "load_declared_instances", return_value=[]
         ),
         patch.object(server_module, "server_lifespan", _fake_lifespan),

@@ -1,11 +1,12 @@
 """
 Tests for version module.
 
-Covers __version__ attribute and check_version_consistency().
+Covers the __version__ attribute (the version's single source, which
+pyproject.toml reads as a dynamic field), the build-commit stamp and
+the version strings.
 """
 
 import importlib.metadata
-import json
 import re
 import shutil
 import subprocess
@@ -19,9 +20,6 @@ import tomllib
 
 import trac_mcp_server
 from trac_mcp_server.version import (
-    _compare_versions,
-    _installed_version,
-    check_version_consistency,
     cli_version,
     format_cli_version,
     format_server_version,
@@ -47,265 +45,6 @@ class TestVersionAttribute:
 
 
 REPO = Path(__file__).resolve().parent.parent
-
-
-def _manifest(path, name="trac-mcp-server", version="3.0.0"):
-    """Write a pyproject.toml; ``name=None`` leaves ``[project].name``
-    out."""
-    lines = ["[project]"]
-    if name is not None:
-        lines.append(f'name = "{name}"')
-    lines.append(f'version = "{version}"')
-    path.write_text("\n".join(lines) + "\n")
-    return path
-
-
-def _dist(version):
-    """A stand-in for the installed-metadata lookup."""
-    return lambda: version
-
-
-class TestCompareVersions:
-    """``_compare_versions`` against real files: a source manifest
-    first, then the installed distribution's metadata, then nothing to
-    compare (Trac /trac_mcp_server #244)."""
-
-    def test_manifest_match(self, tmp_path):
-        manifest = _manifest(tmp_path / "pyproject.toml")
-        ok, message = _compare_versions("3.0.0", manifest, _dist(None))
-        assert ok is True
-        assert message == "Version verified: 3.0.0"
-
-    def test_manifest_mismatch(self, tmp_path):
-        manifest = _manifest(
-            tmp_path / "pyproject.toml", version="9.9.9"
-        )
-        ok, message = _compare_versions("3.0.0", manifest, _dist(None))
-        assert ok is False
-        assert "mismatch" in message.lower()
-        assert "Runtime: 3.0.0" in message
-        assert "Source: 9.9.9" in message
-        assert "pyinstaller" not in message.lower()
-        assert "__version__" in message
-        assert "[project].version" in message
-        assert "bump both together" in message
-
-    def test_manifest_compares_normalized_versions(self, tmp_path):
-        manifest = _manifest(
-            tmp_path / "pyproject.toml", version="3.1.0rc1"
-        )
-        ok, message = _compare_versions(
-            "3.1.0-rc1", manifest, _dist(None)
-        )
-        assert ok is True, message
-
-    def test_manifest_wins_over_stale_metadata(self, tmp_path):
-        # an editable install's dist metadata keeps the install-time
-        # version; the manifest is the live source
-        manifest = _manifest(tmp_path / "pyproject.toml")
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("2.2.0")
-        )
-        assert ok is True
-        assert message == "Version verified: 3.0.0"
-
-    def test_manifest_for_another_project_falls_through(self, tmp_path):
-        manifest = _manifest(
-            tmp_path / "pyproject.toml", name="other", version="9.9.9"
-        )
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("3.0.0")
-        )
-        assert ok is True
-        assert "installed package metadata" in message
-
-    def test_manifest_with_no_name_falls_through(self, tmp_path):
-        manifest = _manifest(
-            tmp_path / "pyproject.toml", name=None, version="9.9.9"
-        )
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("3.0.0")
-        )
-        assert ok is True
-        assert "installed package metadata" in message
-
-    def test_unparseable_manifest_falls_through_with_a_note(
-        self, tmp_path
-    ):
-        manifest = tmp_path / "pyproject.toml"
-        manifest.write_text("[project\nname = \n")
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("3.0.0")
-        )
-        # the verdict is the metadata branch's
-        assert ok is True
-        assert "installed package metadata" in message
-        assert (
-            f"; pyproject.toml at {manifest} could not be read: "
-            in (message)
-        )
-
-    def test_unreadable_manifest_falls_through_with_a_note(
-        self, tmp_path
-    ):
-        # a directory where the file should be: open() raises OSError
-        manifest = tmp_path / "pyproject.toml"
-        manifest.mkdir()
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("2.2.0")
-        )
-        # the verdict is the metadata branch's: a mismatch
-        assert ok is False
-        assert "Installed metadata: 2.2.0" in message
-        assert (
-            f"; pyproject.toml at {manifest} could not be read: "
-            in (message)
-        )
-
-    def test_unreadable_manifest_and_no_metadata_is_consistent(
-        self, tmp_path
-    ):
-        manifest = tmp_path / "pyproject.toml"
-        manifest.write_text("not = [toml")
-        ok, message = _compare_versions("3.0.0", manifest, _dist(None))
-        assert ok is True
-        assert "no source manifest or package metadata" in message
-        assert "could not be read" in message
-
-    def test_no_toml_reader_falls_through_with_a_note(
-        self, tmp_path, monkeypatch
-    ):
-        manifest = _manifest(tmp_path / "pyproject.toml")
-        # a None entry makes the import raise ImportError (Python 3.10
-        # with no tomli)
-        monkeypatch.setitem(sys.modules, "tomllib", None)
-        monkeypatch.setitem(sys.modules, "tomli", None)
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("3.0.0")
-        )
-        assert ok is True
-        assert "installed package metadata" in message
-        assert message.endswith(
-            f"; pyproject.toml at {manifest} could not be read: "
-            "tomllib/tomli not available"
-        )
-
-    def test_a_foreign_manifest_gets_no_note(self, tmp_path):
-        manifest = _manifest(tmp_path / "pyproject.toml", name="other")
-        ok, message = _compare_versions(
-            "3.0.0", manifest, _dist("3.0.0")
-        )
-        assert ok is True
-        assert "could not be read" not in message
-
-    def test_no_manifest_metadata_match(self, tmp_path):
-        ok, message = _compare_versions(
-            "3.0.0", tmp_path / "pyproject.toml", _dist("3.0.0")
-        )
-        assert ok is True
-        assert (
-            message
-            == "Version verified: 3.0.0 (installed package metadata)"
-        )
-
-    def test_no_manifest_metadata_mismatch(self, tmp_path):
-        ok, message = _compare_versions(
-            "3.0.0", tmp_path / "pyproject.toml", _dist("2.2.0")
-        )
-        assert ok is False
-        assert "mismatch" in message.lower()
-        assert "3.0.0" in message
-        assert "2.2.0" in message
-        assert "metadata" in message
-        assert "mismatched version literals" in message
-        assert "reinstall" not in message
-        assert "pyinstaller" not in message.lower()
-
-    def test_metadata_is_compared_normalized(self, tmp_path):
-        # importlib.metadata reports 3.1.0rc1 for a 3.1.0-rc1 literal
-        ok, message = _compare_versions(
-            "3.1.0-rc1", tmp_path / "pyproject.toml", _dist("3.1.0rc1")
-        )
-        assert ok is True, message
-        assert "installed package metadata" in message
-
-    def test_different_releases_still_mismatch_when_normalized(
-        self, tmp_path
-    ):
-        ok, _ = _compare_versions(
-            "3.1.0-rc1", tmp_path / "pyproject.toml", _dist("3.1.0rc2")
-        )
-        assert ok is False
-
-    def test_raw_strings_are_compared_without_packaging(
-        self, tmp_path, monkeypatch
-    ):
-        monkeypatch.setitem(sys.modules, "packaging", None)
-        monkeypatch.setitem(sys.modules, "packaging.version", None)
-        same = _compare_versions(
-            "3.0.0", tmp_path / "pyproject.toml", _dist("3.0.0")
-        )
-        assert same[0] is True
-        # normalization is unavailable, so the spellings differ
-        differ = _compare_versions(
-            "3.1.0-rc1", tmp_path / "pyproject.toml", _dist("3.1.0rc1")
-        )
-        assert differ[0] is False
-
-    def test_an_unparseable_version_is_compared_raw(self, tmp_path):
-        manifest = tmp_path / "pyproject.toml"
-        ok, _ = _compare_versions(
-            "not a version", manifest, _dist("not a version")
-        )
-        assert ok is True
-        ok, _ = _compare_versions(
-            "not a version", manifest, _dist("other")
-        )
-        assert ok is False
-
-    def test_neither_source_is_consistent_and_says_so(self, tmp_path):
-        ok, message = _compare_versions(
-            "3.0.0", tmp_path / "pyproject.toml", _dist(None)
-        )
-        # True: the server logs it at info, not as a warning
-        assert ok is True
-        assert "3.0.0" in message
-        assert "no source manifest or package metadata" in message
-
-
-class TestInstalledVersion:
-    def test_is_the_distributions_version(self, monkeypatch):
-        monkeypatch.setattr(
-            importlib.metadata, "version", lambda name: "1.2.3"
-        )
-        assert _installed_version() == "1.2.3"
-
-    def test_none_when_there_is_no_metadata(self, monkeypatch):
-        def missing(name):
-            raise importlib.metadata.PackageNotFoundError(name)
-
-        monkeypatch.setattr(importlib.metadata, "version", missing)
-        assert _installed_version() is None
-
-
-class TestCheckVersionConsistency:
-    """``check_version_consistency()`` itself, as run from this
-    checkout (a manifest that names this project)."""
-
-    def test_the_checkout_is_consistent(self):
-        ok, message = check_version_consistency()
-        assert ok is True, message
-        version = trac_mcp_server.__version__
-        src = (REPO / "src").resolve()
-        if Path(trac_mcp_server.__file__).resolve().is_relative_to(src):
-            # imported from this checkout: its manifest is found
-            assert message == f"Version verified: {version}"
-        else:
-            # the suite imported an installed copy (pip install .)
-            assert (
-                f"Version verified: {version} "
-                "(installed package metadata)"
-            ) in message
 
 
 #: What a wheel build prints when the interpreter lacks a build tool,
@@ -349,13 +88,10 @@ def _setuptools_version():
         return None
 
 
-@pytest.fixture
-def installed_site(tmp_path):
-    """This project built into a wheel and unpacked into a directory:
-    the layout of a non-editable install, where ``version.py`` sits
-    under ``site-packages`` and the parent-of-parent-of-parent path
-    names no manifest. The build runs in a copy, so parallel runs never
-    share ``build/`` or ``*.egg-info``."""
+def _build_wheel(tmp_path):
+    """Build this project into a wheel from a copy in ``tmp_path`` (so
+    parallel runs never share ``build/`` or ``*.egg-info``) and return
+    the wheel path."""
     root = tmp_path / "project"
     root.mkdir()
     shutil.copytree(
@@ -406,45 +142,48 @@ def installed_site(tmp_path):
             )
         pytest.fail(f"wheel build failed:\n{output}")
     (wheel,) = wheels.glob("trac_mcp_server-*.whl")
-    site = tmp_path / "site"
+    return wheel
+
+
+def _copied_version(tmp_path):
+    """``__version__`` as written in the build copy's ``__init__.py``."""
+    text = (
+        tmp_path / "project/src/trac_mcp_server/__init__.py"
+    ).read_text()
+    return re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M).group(
+        1
+    )
+
+
+def test_built_wheel_metadata_version_is_dunder_version(tmp_path):
+    """The built wheel's METADATA ``Version:`` is the ``__version__``
+    written in the copied source: pyproject.toml reads it through
+    ``[tool.setuptools.dynamic]``. A real ``pip wheel`` build, no mocks
+    (``Rules/testing/RealSubstrateNotMocks``; Trac /trac_mcp_server
+    #255)."""
+    wheel = _build_wheel(tmp_path)
     with zipfile.ZipFile(wheel) as zf:
-        zf.extractall(site)
-    return site
+        (name,) = [
+            n
+            for n in zf.namelist()
+            if n.endswith(".dist-info/METADATA")
+        ]
+        metadata = zf.read(name).decode()
+    match = re.search(r"^Version: (.+)$", metadata, re.M)
+    assert match, metadata[:300]
+    assert match.group(1) == _copied_version(tmp_path)
+    assert match.group(1) == trac_mcp_server.__version__
 
 
-def test_an_installed_copy_compares_against_its_package_metadata(
-    installed_site,
-):
-    """The installed layout, by subprocess against the real wheel
-    contents (``Rules/testing/RealSubstrateNotMocks``): before #244 this
-    reported ``Cannot find pyproject.toml`` and compared nothing."""
-    code = (
-        "import json, sys\n"
-        "sys.path.insert(0, sys.argv[1])\n"
-        "import trac_mcp_server.version as v\n"
-        "from trac_mcp_server import __version__\n"
-        "print(json.dumps([v.__file__, __version__,"
-        " list(v.check_version_consistency())]))\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", code, str(installed_site)],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr
-    module_file, version, (ok, message) = json.loads(
-        result.stdout.strip().splitlines()[-1]
-    )
-    # the installed copy was imported, not the checkout's
-    assert (
-        Path(module_file)
-        .resolve()
-        .is_relative_to(installed_site.resolve())
-    ), module_file
-    assert ok is True, message
-    assert "installed package metadata" in message
-    assert version in message
+def test_pyproject_does_not_write_the_version():
+    """``[project]`` carries no ``version`` literal and lists it as
+    dynamic, so ``__version__`` is the only place it is written (Trac
+    /trac_mcp_server #255)."""
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())[
+        "project"
+    ]
+    assert "version" not in project
+    assert "version" in project["dynamic"]
 
 
 class TestReleaseSha:
