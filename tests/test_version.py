@@ -1,8 +1,9 @@
 """
 Tests for version module.
 
-Covers the __version__ attribute, its single source in pyproject.toml,
-the build-commit stamp and the version strings.
+Covers the __version__ attribute (the version's single source, which
+pyproject.toml reads as a dynamic field), the build-commit stamp and
+the version strings.
 """
 
 import importlib.metadata
@@ -87,11 +88,10 @@ def _setuptools_version():
         return None
 
 
-def _build_wheel(tmp_path, attr="trac_mcp_server.__version__"):
+def _build_wheel(tmp_path):
     """Build this project into a wheel from a copy in ``tmp_path`` (so
     parallel runs never share ``build/`` or ``*.egg-info``) and return
-    the wheel path. ``attr`` is what the copy's ``[tool.setuptools.
-    dynamic]`` version points at."""
+    the wheel path."""
     root = tmp_path / "project"
     root.mkdir()
     shutil.copytree(
@@ -103,13 +103,6 @@ def _build_wheel(tmp_path, attr="trac_mcp_server.__version__"):
     )
     for name in ("pyproject.toml", "setup.py", "README.md", "LICENSE"):
         shutil.copy(REPO / name, root / name)
-    if attr != "trac_mcp_server.__version__":
-        manifest = root / "pyproject.toml"
-        manifest.write_text(
-            manifest.read_text().replace(
-                "trac_mcp_server.__version__", attr
-            )
-        )
     # --no-build-isolation does not enforce the [build-system] floor, and
     # an older setuptools rejects the PEP 639 license fields with an
     # error no marker below names: skip with the reason instead
