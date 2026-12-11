@@ -407,15 +407,6 @@ def _decode_char_ref(m: re.Match[str]) -> str:
     return decoded if _is_trac_safe(decoded) else ref
 
 
-# The start of a character reference left open at the end of a text piece
-# (`&`, `&am`, `&#3`, `&#x4`), for `render_tokens`' merge of text tokens
-# (ticket #257): a piece after it would complete a reference that mistune
-# kept apart on purpose (`\\&amp;`).
-_ENDS_IN_PARTIAL_CHAR_REF_RE = re.compile(
-    r"&(?:#[xX]?[0-9a-fA-F]{0,6}|[A-Za-z][A-Za-z0-9]{0,31})?"
-)
-
-
 def _last_ampersand_tail(raw: str) -> str:
     """The part of `raw` from its last `&` when that is within the last 40
     characters, else `""` (at most 40 characters are looked at, so a merge
@@ -423,6 +414,21 @@ def _last_ampersand_tail(raw: str) -> str:
     tail = raw[-40:]
     i = tail.rfind("&")
     return tail[i:] if i >= 0 else ""
+
+
+def _joins_into_char_ref(prev: str, nxt: str) -> bool:
+    """True when `prev` followed by `nxt` reads as a character reference
+    (per `_CHAR_REF_RE`) that starts in `prev` and ends in `nxt`.
+
+    Only the tail of `prev` from its last `&` and the first 40 characters
+    of `nxt` are looked at, enough for the longest reference, so a merge
+    costs the same however long the run is.
+    """
+    tail = _last_ampersand_tail(prev)
+    if not tail:
+        return False
+    m = _CHAR_REF_RE.match(tail + nxt[:40])
+    return m is not None and m.end() > len(tail)
 
 
 def _decode_char_refs(text: str) -> str:
@@ -1368,32 +1374,52 @@ class TracWikiRenderer(mistune.BaseRenderer):
         the whole run. Done at render time and not in a mistune hook so it
         holds for every mistune release the project allows. The tokens are
         copied, not changed: the AST is also walked by
-        `find_list_item_splits`. A run is not extended past a piece that ends
-        in the start of a character reference (``\\&amp; x`` is ``&``,
-        ``amp; x``): joined, the pieces would read as the reference
-        ``&amp;`` that the backslash kept literal.
+        `find_list_item_splits`. A run is not extended where joining two pieces
+        would create a character reference (``\\&amp; x`` is ``&``,
+        ``amp; x``, which joined read as the reference ``&amp;`` that the
+        backslash kept literal), decided with `_CHAR_REF_RE`. A run also
+        continues across an inline HTML comment, which renders as nothing,
+        so Trac sees the same joined text; the comment is still rendered,
+        after the merged text.
         """
-        merged: list[dict[str, Any]] = []
+        out: list[dict[str, Any]] = []
+        # Dropped inline comments seen since the last text token; they sit
+        # after the merged text when emitted, which changes nothing since
+        # they render as "".
+        held: list[dict[str, Any]] = []
         for token in tokens:
+            if self._is_dropped_comment(token) and out:
+                if out[-1].get("type") == "text":
+                    held.append(token)
+                    continue
             if (
-                merged
+                out
                 and token.get("type") == "text"
-                and merged[-1].get("type") == "text"
+                and out[-1].get("type") == "text"
                 and "raw" in token
-                and "raw" in merged[-1]
-                and not _ENDS_IN_PARTIAL_CHAR_REF_RE.fullmatch(
-                    _last_ampersand_tail(merged[-1]["raw"])
+                and "raw" in out[-1]
+                and not _joins_into_char_ref(
+                    out[-1]["raw"], token["raw"]
                 )
             ):
-                merged[-1] = {
-                    **merged[-1],
-                    "raw": merged[-1]["raw"] + token["raw"],
+                out[-1] = {
+                    **out[-1],
+                    "raw": out[-1]["raw"] + token["raw"],
                 }
-            else:
-                merged.append(token)
-        return "".join(
-            self.render_token(token, state) for token in merged
-        )
+                continue
+            out.extend(held)
+            held = []
+            out.append(token)
+        out.extend(held)
+        return "".join(self.render_token(token, state) for token in out)
+
+    @staticmethod
+    def _is_dropped_comment(token: Any) -> bool:
+        """True for an `inline_html` token that `inline_html` renders as
+        nothing (an HTML comment, ticket #294)."""
+        return token.get("type") == "inline_html" and str(
+            token.get("raw", "")
+        ).startswith("<!--")
 
     def text(self, text: str) -> str:
         """Render plain text.

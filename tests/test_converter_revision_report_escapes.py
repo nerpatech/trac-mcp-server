@@ -8,6 +8,7 @@ joined output, so adjacent text tokens are merged before they render
 (`r12\\_x` arrives as `r12`, `_`, `x`).
 """
 
+import importlib
 import time
 
 import pytest
@@ -301,3 +302,60 @@ class TestCharacterReferencesStayApart:
 
     def test_a_real_reference_still_decodes_next_to_a_revision(self):
         assert markdown_to_tracwiki("&amp;r12") == "&!r12"
+
+
+class TestPartialReferenceGuardIsExact:
+    def test_name_like_tail_that_is_no_reference_merges(self):
+        # `&r12` looks like the start of an entity name but `&r12_x` is no
+        # reference, so the pieces merge and `r12` is no revision.
+        assert markdown_to_tracwiki(r"Q&r12\_x") == "Q&r12_x"
+        assert markdown_to_tracwiki(r"a &r1\_b") == "a &r1_b"
+
+    def test_seven_digit_numeric_reference_stays_literal(self):
+        # `_CHAR_REF_RE` decodes up to seven digits; the escaped `;` is
+        # the author's literal.
+        assert markdown_to_tracwiki("&#0000065\\; x") == "&#0000065; x"
+
+    def test_other_escaped_references_stay_literal(self):
+        assert markdown_to_tracwiki(r"\&amp; x") == "&amp; x"
+        assert markdown_to_tracwiki(r"&#65\; x") == "&#65; x"
+        assert markdown_to_tracwiki(r"&#x10FFFF\; x") == "&#x10FFFF; x"
+
+    def test_escaped_semicolon_after_a_name_stays_literal(self):
+        assert markdown_to_tracwiki(r"&amp\; x") == "&amp; x"
+
+    def test_escaped_ampersand_and_semicolon_stay_literal(self):
+        assert markdown_to_tracwiki(r"\&amp\; x") == "&amp; x"
+
+
+class TestInlineCommentDoesNotSplitTheRun:
+    def test_comment_between_revision_and_word_character(self):
+        assert (
+            markdown_to_tracwiki("fixed r12<!-- note -->_x here")
+            == "fixed r12_x here"
+        )
+
+    def test_comment_inside_a_report_shape(self):
+        assert markdown_to_tracwiki("fix{<!-- c -->1}") == "fix!{1}"
+
+    def test_comment_inside_a_revision(self):
+        assert markdown_to_tracwiki("a r<!-- -->12") == "a !r12"
+
+    def test_comment_is_still_recorded(self):
+        mod = importlib.import_module(
+            "trac_mcp_server.converters.markdown_to_tracwiki"
+        )
+        events: list[str] = []
+        mod._render_markdown(
+            "a r<!-- -->12",
+            heading_anchors=False,
+            flavor=mod.DEFAULT_FLAVOR,
+            html_comment_events=events,
+        )
+        assert events == ["inline"]
+
+    def test_other_inline_html_still_ends_the_run(self):
+        assert (
+            markdown_to_tracwiki("r12<span>x</span>")
+            == "!r12<span>x</span>"
+        )
