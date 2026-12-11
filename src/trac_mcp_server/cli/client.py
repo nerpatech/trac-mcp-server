@@ -1421,10 +1421,18 @@ def _refuses_dry_run(text: str) -> bool:
     """Whether an error result is the input schema refusing the
     ``dry_run`` argument, as a server that predates #256 does (its strict
     schema allows no extra property: ``('dry_run' was unexpected)``). The
-    quoted name is matched, not the bare word."""
+    quoted name is matched, not the bare word.
+
+    A schema with ``patternProperties`` (``ticket_update``'s
+    ``action_*``) words the same refusal as ``'dry_run' does not match
+    any of the regexes``: that is what a pre-#256 ``mcp_lan`` answered
+    ``ticket-comment --dry-run`` on 2026-12-11, and the first wording
+    alone let it fall through as a plain refusal (exit 1)."""
     lowered = text.lower()
     return "'dry_run'" in lowered and (
-        "additional properties" in lowered or "unexpected" in lowered
+        "additional properties" in lowered
+        or "unexpected" in lowered
+        or "does not match any of the regexes" in lowered
     )
 
 

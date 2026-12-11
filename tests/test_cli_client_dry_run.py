@@ -190,6 +190,28 @@ def test_a_server_without_dry_run_is_6_with_its_message(
     assert SERVER_ARGUMENT_ERROR in err
 
 
+# What a pre-#256 daemon actually answered for ticket_update (mcp_lan,
+# 2026-12-11): that schema has patternProperties for action_*, so
+# jsonschema reports an extra key as matching none of the patterns, not
+# as an additional property.
+SERVER_PATTERN_ERROR = (
+    "Input validation error: 'dry_run' does not match any of the "
+    "regexes: '^action_[A-Za-z0-9_]+$'"
+)
+
+
+@pytest.mark.parametrize("name", ["ticket-comment", "ticket-describe"])
+def test_a_pattern_schema_refusing_dry_run_is_also_6(
+    isolated_config, sent, reply, tmp_path, capsys, name
+):
+    reply["dry_run_result"] = _result(SERVER_PATTERN_ERROR, error=True)
+    argv, _ = COMMANDS[name]
+    assert _main(tmp_path, argv, "--dry-run") == cli.EXIT_UNCHECKED
+    err = capsys.readouterr().err
+    assert "server does not support --dry-run" in err
+    assert SERVER_PATTERN_ERROR in err
+
+
 def test_an_unrelated_validation_error_is_a_plain_refusal(
     isolated_config, sent, reply, tmp_path, capsys
 ):
