@@ -41,7 +41,6 @@ from ..instances import (
 from ..instances import caller_identity as _caller_identity
 from ..logger import setup_logging, startup_note
 from ..version import (
-    check_version_consistency,
     cli_version,
     format_server_version,
     release_sha,
@@ -529,20 +528,6 @@ def _startup_note(
     startup_note(logger, message, *args, level=level)
 
 
-def _report_version(is_consistent: bool, message: str) -> None:
-    """Report the version check: a warning that also reaches stderr when
-    no handler writes it there, else an info line in the log."""
-    if not is_consistent:
-        startup_note(
-            logger,
-            message,
-            level=logging.WARNING,
-            printed=f"\u26a0\ufe0f  Warning: {message}",
-        )
-    else:
-        logger.info(message)
-
-
 def advertised_specs(
     server_config: ServerConfig, declared_names: list[str]
 ) -> list[ToolSpec]:
@@ -683,10 +668,6 @@ async def main(config_overrides: dict | None = None):
         raise StartupError(
             f"Cannot open log file {e.filename}: {reason}"
         ) from e
-
-    # Version check (non-blocking warning for stale binaries)
-    is_consistent, message = check_version_consistency()
-    _report_version(is_consistent, message)
 
     # Build ToolRegistry with optional permission filtering
     permissions_file = (
