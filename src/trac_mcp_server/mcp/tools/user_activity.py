@@ -577,7 +577,9 @@ async def _handle_user_activity(
         user,
         start,
         end,
-        args.get("include_wiki", True) is not False,
+        # Only True or omitted, the values the registry's WIKI_VIEW
+        # check refuses (#322), so a non-boolean fails closed.
+        args.get("include_wiki", True) is True,
     )
     activities = found["activities"]
     totals: dict[str, int] = {}
