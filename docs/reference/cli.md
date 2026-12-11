@@ -264,8 +264,11 @@ trac-mcp ticket-comment 42 note.wiki              # TracWiki body sent verbatim;
 trac-mcp ticket-comment-edit 42 3 note.wiki       # replace comment 3 from a file, verified byte for byte; --expect-file OLD guards a web edit
 trac-mcp ticket-describe 42 body.wiki             # replace the description, locked against concurrent edits
 trac-mcp ticket-create --summary "Title" --description-file body.wiki
+trac-mcp ticket-comment 42 note.wiki --dry-run    # run the link check only; exit 0 passed, 1 refused, 6 unchecked
 trac-mcp ticket-pull 42 body.wiki [--comment N]   # description (or one comment) back, byte for byte
 ```
+
+`--dry-run` (Trac /trac_mcp_server #256) on `ticket-comment`, `ticket-describe`, `ticket-comment-edit`, `ticket-create` and `wiki-push` sends `dry_run: true`: the server runs the write's preconditions and its link gate and stops before writing, so nothing is stored and the CLI skips every read-back (the new comment number, the stored comment, the new page version). The reads before the write, such as the `_ts` lock token, still happen. The exit code says what the check found: `0` it passed (the result text goes to stdout), `1` it refused, printed as a refusal is (`link_check_failed`), `6` it did not run, `3` the connection failed. Exit `6` is `link_check: "unchecked"` (the daemon's gate is off, or could not render the text) and also a daemon that predates `dry_run`; it is deliberately not `0`, so a script that gates a write on a dry run never reads "not checked" as "clean". A pass says only that the link check passed, not that the write would succeed (a stale `base_ts`, a missing page or a permissions problem can still refuse it).
 
 It connects with the nearest `.mcp.json` entry (or `--url`); see [Connecting](#connecting). What each exit code means for a write, and which are safe to retry, is in the [Exit Codes](#exit-codes-1) table. The server's file tools and their `file_access` setting are in [File Access](http-transport.md#file-access-file_access).
 
@@ -310,7 +313,9 @@ Create it once with `mkdir -p ~/.config/trac-mcp && chmod 700 ~/.config/trac-mcp
 | 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, a `ticket-comment-edit` whose stored text could not be read back, or a `wiki-push` whose new page version could not be read. Do not retry the write |
 | 5 | A write was sent and the run then failed with something other than one of the exits above: no answer came back (a dropped connection, a timeout, an HTTP 5xx from a proxy) or the answer could not be reported (a closed pipe). The server may have stored it. Check the ticket or page before retrying. Once a write has been sent, every such failure in the run is exit 5, whatever call it was in |
 
-Exit 1 means the server answered with an error, so nothing was stored. Exit 3 means no write was sent in the run, or the write's request was refused outright (401, 403, 404), so a retry cannot write twice. Exit 4 and exit 5 both mean a write may be stored (4: it was, and only the read-back failed; 5: no answer came back), so neither is safe to retry blindly.
+| 6 | `--dry-run` only: the link check did not say it passed. The daemon's gate is off or could not run on the text (`link_check` is `unchecked`: not verified clean), or the daemon predates `dry_run` and refused it as an unknown argument (the message is `trac-mcp: server does not support --dry-run: ...`). Nothing was stored |
+
+Exit 1 means the server answered with an error, so nothing was stored. Exit 3 means no write was sent in the run, or the write's request was refused outright (401, 403, 404), so a retry cannot write twice. Exit 4 and exit 5 both mean a write may be stored (4: it was, and only the read-back failed; 5: no answer came back), so neither is safe to retry blindly. Exit 6 only ever comes from `--dry-run`, which stores nothing; so does a transport failure during one, which is exit 3, never 5.
 
 ### Installation
 
