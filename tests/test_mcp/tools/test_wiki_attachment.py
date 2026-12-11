@@ -473,10 +473,16 @@ class TestList:
         client.list_wiki_attachments.assert_called_once_with(
             "WikiStart"
         )
+        # A non-empty list proves the page exists: no extra call.
+        client.get_wiki_page_info.assert_not_called()
 
     async def test_list_empty(self):
         client = _make_client()
         client.list_wiki_attachments.return_value = []
+        client.get_wiki_page_info.return_value = {
+            "name": "WikiStart",
+            "version": 3,
+        }
 
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_list",
@@ -485,6 +491,35 @@ class TestList:
         )
         assert result.structuredContent["count"] == 0
         assert "no attachments" in result.content[0].text
+        client.get_wiki_page_info.assert_called_once_with("WikiStart")
+
+    async def test_list_missing_page_is_not_found(self):
+        """getPageInfo answers a missing page with 0, not a fault
+        (#253, #119, #121)."""
+        client = _make_client()
+        client.list_wiki_attachments.return_value = []
+        client.get_wiki_page_info.return_value = 0
+
+        result = await handle_wiki_attachment_tool(
+            "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
+        )
+        assert result.isError is True
+        text = result.content[0].text
+        assert "not_found" in text
+        assert "NoSuchPage" in text
+
+    async def test_list_missing_page_fault_is_not_found(self):
+        client = _make_client()
+        client.list_wiki_attachments.return_value = []
+        client.get_wiki_page_info.side_effect = xmlrpc.client.Fault(
+            404, "Wiki page NoSuchPage does not exist."
+        )
+
+        result = await handle_wiki_attachment_tool(
+            "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
+        )
+        assert result.isError is True
+        assert "not_found" in result.content[0].text
 
     async def test_list_missing_page_name(self):
         client = _make_client()
@@ -657,6 +692,17 @@ async def test_live_round_trip(tmp_path):
     )
     cleanup_error = None
     try:
+        # Existing page, no attachments yet -- count 0, not an error
+        # (Trac #253).
+        empty_result = await handle_wiki_attachment_tool(
+            "wiki_attachment_list", {"page_name": page_name}, client
+        )
+        assert (
+            empty_result.isError is None
+            or empty_result.isError is False
+        )
+        assert empty_result.structuredContent["count"] == 0
+
         # Push
         push_result = await handle_wiki_attachment_tool(
             "wiki_attachment_put",
@@ -713,3 +759,23 @@ async def test_live_round_trip(tmp_path):
             f"page {page_name} left behind on /trac_test: "
             f"{cleanup_error!r}"
         )
+
+
+@pytest.mark.live
+async def test_live_list_missing_page_is_not_found():
+    """A page that does not exist is not_found, not "no attachments"
+    (Trac #253)."""
+    import uuid
+
+    from tests.live_helpers import trac_test_client
+
+    client = trac_test_client()
+    page_name = f"NoSuchPage-{uuid.uuid4().hex[:8]}"
+
+    result = await handle_wiki_attachment_tool(
+        "wiki_attachment_list", {"page_name": page_name}, client
+    )
+    assert result.isError is True
+    text = result.content[0].text
+    assert "not_found" in text
+    assert page_name in text

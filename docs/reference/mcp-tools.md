@@ -371,6 +371,13 @@ fails, `comments_included` is `false` and `comments_error` carries the reason.
     "text": "Error (validation_error): ticket_id is required\n\nAction: Provide ticket_id parameter."
   }
   ```
+- **not_found:** The ticket does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `ticket.get` only when the list comes back empty; a non-empty list makes no extra call. The text is Trac's fault text.
+  ```json
+  {
+    "type": "text",
+    "text": "Error (not_found): Ticket 99999 does not exist.\n\nAction: Use ticket_search to verify ticket exists."
+  }
+  ```
 
 - **not_found:** Ticket does not exist
   ```json
@@ -1221,7 +1228,7 @@ An inline result over the server's `max_inline_bytes` is refused with a `validat
 }
 ```
 
-A ticket with none answers `Ticket #42 has no attachments.` with `count` `0` and an empty `attachments` list. `time` is Trac's compact `YYYYMMDDTHH:MM:SS` string.
+An existing ticket with none answers `Ticket #42 has no attachments.` with `count` `0` and an empty `attachments` list. `time` is Trac's compact `YYYYMMDDTHH:MM:SS` string.
 
 **Error Responses:**
 
@@ -1233,7 +1240,6 @@ A ticket with none answers `Ticket #42 has no attachments.` with `count` `0` and
   }
   ```
 
-**Known failure:** a missing ticket (or the wrong `instance`) is not an error. Neither the handler nor TracXMLRPC's `ticket.listAttachments` checks that the ticket exists, so the call answers `Ticket #999 has no attachments.` with `count` `0`, exactly as for an existing ticket with none. Check the ticket with `ticket_get` first when that matters. Tracked as Trac /trac_mcp_server #253.
 
 **Example Call:**
 ```json
@@ -2309,6 +2315,13 @@ Revisions are newest first. A version whose metadata cannot be fetched (a gap, o
     "text": "Error (validation_error): page_name is required\n\nAction: Provide page_name parameter."
   }
   ```
+- **not_found:** The page does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `wiki.getPageInfo` only when the list comes back empty; a non-empty list makes no extra call.
+  ```json
+  {
+    "type": "text",
+    "text": "Error (not_found): Wiki page \"NoSuchPage\" does not exist\n\nAction: Use wiki_search to find pages similar to 'NoSuchPage'."
+  }
+  ```
 
 - **not_found:** Page does not exist
   ```json
@@ -2959,7 +2972,7 @@ An inline result over the server's `max_inline_bytes` is refused with a `validat
 }
 ```
 
-`attachments` is a flat list of `PageName/filename` strings, not the per-attachment records `ticket_attachment_list` returns (no size, author or description). A page with none answers `Wiki page 'DevelopmentGuide' has no attachments.` with `count` `0`.
+`attachments` is a flat list of `PageName/filename` strings, not the per-attachment records `ticket_attachment_list` returns (no size, author or description). An existing page with none answers `Wiki page 'DevelopmentGuide' has no attachments.` with `count` `0`.
 
 **Error Responses:**
 
@@ -2971,7 +2984,6 @@ An inline result over the server's `max_inline_bytes` is refused with a `validat
   }
   ```
 
-**Known failure:** a missing page (or the wrong `instance`) is not an error. Neither the handler nor TracXMLRPC's `wiki.listAttachments` checks that the page exists, so the call answers `Wiki page 'NoSuchPage' has no attachments.` with `count` `0`, exactly as for an existing page with none. Check the page with `wiki_get` first when that matters. Tracked as Trac /trac_mcp_server #253.
 
 **Example Call:**
 ```json
