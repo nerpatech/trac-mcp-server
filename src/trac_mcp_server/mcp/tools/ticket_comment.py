@@ -36,7 +36,13 @@ from ...core.faults import is_missing_method_fault
 from .errors import build_error_response, compact_time
 from .preconditions import check_base_ts
 from .registry import ToolSpec
-from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
+from .write_gate import (
+    DRY_RUN_SCHEMA,
+    TARGET_CAP_SCHEMA,
+    dry_run_result,
+    gate_or_refuse,
+    gate_write,
+)
 
 # Raised by Trac's RPC dispatcher when the plugin is not installed/enabled.
 _MISSING_METHOD_HINT = (
@@ -75,6 +81,7 @@ TICKET_COMMENT_TOOLS = [
             "RPC has no precondition of its own, so without it a call that "
             "resolves to the wrong instance or ticket overwrites an "
             "unrelated comment there with no warning (ticket #104)."
+            " Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed)."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -108,6 +115,7 @@ TICKET_COMMENT_TOOLS = [
                     ),
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
             },
             "required": ["ticket_id", "cnum", "comment", "base_ts"],
         },
@@ -173,6 +181,7 @@ TICKET_COMMENT_TOOLS = [
             "as a quote block. TracWiki, stored byte-for-byte, and checked "
             "by the same write-time link gate as ticket_update -- on the "
             "reply's own new text, not the quoted parent."
+            " Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed)."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -204,6 +213,7 @@ TICKET_COMMENT_TOOLS = [
                     "default": False,
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
             },
             "required": ["ticket_id", "cnum", "comment"],
         },
@@ -289,6 +299,16 @@ async def _handle_edit(
     if conflict is not None:
         return conflict
 
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"comment": comment},
+                args,
+                recheck_with="ticket_render_check",
+                ticket_id=ticket_id,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"comment": comment},
@@ -410,6 +430,16 @@ async def _handle_reply(
     # they did not write and cannot edit would be the same mistake
     # ticket_update's reply_to already avoids (this host has no comment
     # edit at all short of this tool, see #38).
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"comment": comment},
+                args,
+                recheck_with="ticket_render_check",
+                ticket_id=ticket_id,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"comment": comment},

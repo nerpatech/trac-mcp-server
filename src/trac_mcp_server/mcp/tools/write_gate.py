@@ -85,6 +85,23 @@ TARGET_CAP_SCHEMA = {
     "maximum": 500,
 }
 
+#: Ticket #256. The ``dry_run`` parameter of the seven single-write tools,
+#: shared like ``TARGET_CAP_SCHEMA`` so the call sites cannot drift. Batch
+#: tools do not take it.
+DRY_RUN_SCHEMA = {
+    "type": "boolean",
+    "description": (
+        "Run this write's preconditions and its link gate, and stop "
+        "before writing. A refusal is the same link_check_failed error "
+        "the write would give; a pass writes nothing and says so "
+        '(structuredContent link_check is "passed", or '
+        '"unchecked" when the gate is off or could not run). It '
+        "checks only the link gate: a pass does not mean the write "
+        "would succeed."
+    ),
+    "default": False,
+}
+
 
 class GateOutcome:
     """What the gate decided about one field.
@@ -497,6 +514,8 @@ class GateItemResult:
     per-item ``error`` field), and ``lines`` the render-failed note and
     advisory findings of a write that went through -- empty when the
     write was refused, as ``gate_or_refuse`` has always returned them.
+    ``checked`` and ``had_text`` are ticket #256's: what a dry run needs
+    to tell "passed" from "unchecked" from "nothing to check".
     """
 
     def __init__(
@@ -504,10 +523,18 @@ class GateItemResult:
         refusal: types.CallToolResult | None = None,
         refusal_text: str = "",
         lines: list[str] | None = None,
+        checked: bool = True,
+        had_text: bool = False,
     ):
         self.refusal = refusal
         self.refusal_text = refusal_text
         self.lines = lines if lines is not None else []
+        #: Ticket #256. False when the gate was off, or when any
+        #: non-empty field's check could not run (the render-failed
+        #: UNCHECKED path). A dry run must not report that as a pass.
+        self.checked = checked
+        #: Whether any field carried text to check at all.
+        self.had_text = had_text
 
     @property
     def refused(self) -> bool:
@@ -584,7 +611,7 @@ async def gate_item(
     item.
     """
     if not gate_enabled(client):
-        return GateItemResult()
+        return GateItemResult(checked=False)
 
     target_cap = args.get("target_cap", DEFAULT_TARGET_CAP)
     comment_numbers: frozenset[int] | None = None
@@ -616,6 +643,8 @@ async def gate_item(
         )
 
     lines: list[str] = []
+    checked = True
+    had_text = False
     for field, content in fields.items():
         outcome = await check_write(
             client,
@@ -630,9 +659,48 @@ async def gate_item(
             return GateItemResult(
                 refusal=outcome.refusal,
                 refusal_text=outcome.refusal_text,
+                had_text=True,
             )
         lines.extend(outcome.summary_lines())
-    return GateItemResult(lines=lines)
+        if content:
+            had_text = True
+            checked = checked and outcome.checked
+    return GateItemResult(
+        lines=lines, checked=checked, had_text=had_text
+    )
+
+
+async def gate_write(
+    client: TracClient,
+    fields: dict[str, str | None],
+    args: dict,
+    *,
+    recheck_with: str | None,
+    ticket_id: int | None = None,
+    new_ticket: bool = False,
+    wiki_page: str | None = None,
+) -> GateItemResult:
+    """:func:`gate_or_refuse`, returning the whole :class:`GateItemResult`.
+
+    Ticket #256: a dry run has to tell a clean pass from a gate that did
+    not run, which the ``(refusal, lines)`` pair cannot say. With the
+    gate off (ticket #153) nothing is checked, ``checked`` is False and
+    the one line is :data:`GATE_OFF_LINE`, on every call, whether or not
+    this write carries any text: the line reports the daemon's state, and
+    a field-only edit is the cheapest write on which to notice it.
+    """
+    if not gate_enabled(client):
+        return GateItemResult(lines=[GATE_OFF_LINE], checked=False)
+
+    return await gate_item(
+        client,
+        fields,
+        args,
+        recheck_with=recheck_with,
+        ticket_id=ticket_id,
+        new_ticket=new_ticket,
+        wiki_page=wiki_page,
+    )
 
 
 async def gate_or_refuse(
@@ -650,17 +718,10 @@ async def gate_or_refuse(
     The common shape for a handler: pass the fields this call is
     writing, get back either a refusal to return immediately, or the
     advisory lines to append to a successful response. The checks, and
-    what each parameter means, are :func:`gate_item`'s.
-
-    With the gate off (ticket #153) nothing is checked and the one line
-    returned is :data:`GATE_OFF_LINE`, on every call, whether or not
-    this write carries any text: the line reports the daemon's state,
-    and a field-only edit is the cheapest write on which to notice it.
+    what each parameter means, are :func:`gate_item`'s; the gate-off
+    behaviour is :func:`gate_write`'s.
     """
-    if not gate_enabled(client):
-        return None, [GATE_OFF_LINE]
-
-    result = await gate_item(
+    result = await gate_write(
         client,
         fields,
         args,
@@ -670,3 +731,48 @@ async def gate_or_refuse(
         wiki_page=wiki_page,
     )
     return result.refusal, result.lines
+
+
+DRY_RUN_PASSED_LINE = "dry run: link check passed; nothing written"
+DRY_RUN_UNCHECKED_LINE = (
+    "dry run: link check did NOT run (unchecked, not verified clean); "
+    "nothing written"
+)
+DRY_RUN_NO_TEXT_LINE = "This write carries no text to check."
+
+
+def dry_run_result(gate: GateItemResult) -> types.CallToolResult:
+    """What a single-write handler returns for ``dry_run=true``, right
+    after its gate ran (ticket #256). One helper, so the seven tools
+    cannot drift into answering differently.
+
+    A refusal is returned unchanged -- the identical ``link_check_failed``
+    result the write would give. Otherwise the result is not an error and
+    its ``structuredContent`` is ``{"dry_run": true, "written": false,
+    "link_check": "passed" | "unchecked"}``. A gate that was off or could
+    not run is ``unchecked``, with the same note a real write carries:
+    an unchecked write must never read as a checked one. The text claims
+    only the link check, never that the write would succeed.
+    """
+    if gate.refusal is not None:
+        return gate.refusal
+    extra: list[str] = []
+    if not gate.checked:
+        headline, state = DRY_RUN_UNCHECKED_LINE, "unchecked"
+    else:
+        headline, state = DRY_RUN_PASSED_LINE, "passed"
+        if not gate.had_text:
+            extra.append(DRY_RUN_NO_TEXT_LINE)
+    return types.CallToolResult(
+        content=[
+            types.TextContent(
+                type="text",
+                text="\n".join([headline, *extra, *gate.lines]),
+            )
+        ],
+        structuredContent={
+            "dry_run": True,
+            "written": False,
+            "link_check": state,
+        },
+    )

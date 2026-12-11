@@ -413,6 +413,7 @@ fails, `comments_included` is `false` and `comments_error` carries the reason.
 | `cc` | string | No | - | CC email addresses |
 | `keywords` | string | No | - | Keywords/tags |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 
 **Success Response:**
 ```json
@@ -481,6 +482,7 @@ fails, `comments_included` is `false` and `comments_error` carries the reason.
 | `cc` | string | No | - | CC email addresses |
 | `keywords` | string | No | - | Keywords/tags |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 | `reply_to` | integer | No | - | Comment number to reply to. Prepends Trac's standard `Replying to [comment:N author]:` quote block (quoting that comment's own text) before the new comment. Requires `comment` (minimum: 1) |
 | `base_ts` | string | No | - | Change token from a prior `ticket_get` call's `_ts` field, or the new token a previous `ticket_update` on this ticket returned (a numeric string; pass it through as-is). When provided, the update is rejected with a `version_conflict` error naming what changed if the ticket was modified since that token was read. Strongly recommended: without it, this write silently overwrites any concurrent change |
 
@@ -1333,6 +1335,7 @@ An existing ticket with none answers `Ticket #42 has no attachments.` with `coun
 | `comment` | string | **Yes** | - | Reply body. TracWiki, verbatim. |
 | `quote` | boolean | No | `false` | Prepend the parent comment as a quote block. Default false. |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 
 `cnum` is the comment number `ticket_changelog` (or `ticket_get`) reports, never a row count: description edits consume numbers and deletes never renumber, so gaps are normal. The write-time link gate checks the reply's own `comment`, not the quoted parent (see [Write Gate Status](#write-gate-status)).
 
@@ -1402,6 +1405,7 @@ The text only; the tool returns no `structuredContent`. With the write gate off 
 | `comment` | string | **Yes** | - | Replacement body. TracWiki, verbatim. |
 | `base_ts` | string | **Yes** | - | Change token from a ticket_get() call on THIS ticket_id, made on THIS instance, immediately before this edit (a numeric string -- pass it through as-is). Rejected with a version_conflict error if it does not match the ticket's current _ts -- which is also what happens when the instance/ticket_id resolved to a ticket other than the one just read. Required: unlike ticket_update, there is no server-side lock this falls back to, so omitting it would leave every call unprotected. |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 
 `base_ts` is checked client-side against a fresh `ticket.get` before the edit, because the underlying RPC has no precondition of its own. Take it from `ticket_get`'s `_ts` on the same `ticket_id` and the same instance, immediately before the edit.
 
@@ -2019,6 +2023,7 @@ Every page with a positive score is returned, best first (ties by page name), so
 | `page` | string | **One of** | - | Alias for `page_name`; pass one of the two |
 | `content` | string | **Yes** | - | Page content. TracWiki, stored verbatim |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 | `comment` | string | No | - | Change comment |
 
 **Success Response:**
@@ -2084,6 +2089,7 @@ Every page with a positive score is returned, best first (ties by page name), so
 | `content` | string | **Yes** | - | Page content. TracWiki, stored verbatim |
 | `version` | integer | **Yes** | - | The version you read; checked against the page's current version before the write (minimum: 1) |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 | `comment` | string | No | - | Change comment |
 
 **Success Response:**
@@ -2518,6 +2524,7 @@ A template's record has `name`, `available`, `reason` and `message` (no `instanc
 | `format` | string | No | `"auto"` | Source format override: `auto`, `markdown`, or `tracwiki`. Default auto-detects from extension then content |
 | `flavor` | string | No | `"commonmark"` | One of `commonmark`, `chatgpt`, `gemini`. Markdown flavour of the source: `chatgpt` converts ChatGPT's `\( \)` and `\[ \]` math (code spans and `{{{#!latex}}}` blocks), favicon citation residue and `utm_*` URL parameters; `gemini` rebuilds a copied Gemini page's code blocks (from the 'Use code with caution' marker), its bullet characters and `[N] (url)` citations; a flavour other than the default `commonmark` makes the source Markdown, so it conflicts with `format` `tracwiki`. With `format` `auto` a non-default flavour converts as Markdown even for inline content with no `filename`. See [Flavour profiles](format-conversion.md#flavour-profiles) |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets the write-time link check probes (default: 50). Anything beyond the cap is reported as target_check_capped, which BLOCKS the write -- an unchecked target must not read as a clean one. Raise this for a legitimately link-dense document; there is deliberately no way to switch the check off. (minimum: 1, maximum: 500) |
+| `dry_run` | boolean | No | `false` | Run this write's preconditions and its link gate and stop before writing. A refusal is the same `link_check_failed` error the write would give; a pass writes nothing and says so (`structuredContent.link_check` is `"passed"`, or `"unchecked"` when the gate is off or could not run). It checks only the link gate: a pass does not mean the write would succeed |
 | `strip_frontmatter` | boolean | No | `true` | Strip YAML frontmatter from .md files before pushing |
 | `force` | boolean | No | `false` | Push Markdown whose front matter says it was exported from Trac (carries `trac_page`). Without it such a push is refused: the Markdown export is one-way |
 

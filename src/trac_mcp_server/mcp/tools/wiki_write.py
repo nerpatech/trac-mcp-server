@@ -22,7 +22,13 @@ from ...core.client import (
 from .errors import build_error_response, classify_fault
 from .registry import ToolSpec
 from .source_format import reject_removed_conversion_args
-from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
+from .write_gate import (
+    DRY_RUN_SCHEMA,
+    TARGET_CAP_SCHEMA,
+    dry_run_result,
+    gate_or_refuse,
+    gate_write,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +141,7 @@ def possible_overwrite_warning(
 WIKI_WRITE_TOOLS = [
     types.Tool(
         name="wiki_create",
-        description="Create a new wiki page. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Fails if the page exists (use wiki_update instead). If the result says the page WAS stored but its version could not be read back, do not create it again.",
+        description="Create a new wiki page. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Fails if the page exists (use wiki_update instead). If the result says the page WAS stored but its version could not be read back, do not create it again. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=False,
@@ -154,6 +160,7 @@ WIKI_WRITE_TOOLS = [
                     "description": "Page content (required). TracWiki, stored verbatim.",
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
                 "comment": {
                     "type": "string",
                     "description": "Change comment (optional)",
@@ -164,7 +171,7 @@ WIKI_WRITE_TOOLS = [
     ),
     types.Tool(
         name="wiki_update",
-        description="Update an existing wiki page. Requires the version you read: it is checked against the page's current version immediately before the write, and a stale one is refused with version_conflict. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. If the result says the page WAS stored but its new version could not be read back, do not update it again. A 'possible overwrite' warning means the stored version is not version + 1: another write most likely landed just before this one and was replaced; inspect it with wiki_diff. Content identical to the stored page stores nothing and returns an \"unchanged\" result, not an error.",
+        description="Update an existing wiki page. Requires the version you read: it is checked against the page's current version immediately before the write, and a stale one is refused with version_conflict. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. If the result says the page WAS stored but its new version could not be read back, do not update it again. A 'possible overwrite' warning means the stored version is not version + 1: another write most likely landed just before this one and was replaced; inspect it with wiki_diff. Content identical to the stored page stores nothing and returns an \"unchanged\" result, not an error. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=False,
@@ -188,6 +195,7 @@ WIKI_WRITE_TOOLS = [
                     "minimum": 1,
                 },
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
                 "comment": {
                     "type": "string",
                     "description": "Change comment (optional)",
@@ -276,6 +284,16 @@ async def _handle_create(
     # render plus probes. A create aimed at a page that already exists
     # was never going to land, and "already_exists" is the error its
     # caller can act on.
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"content": wiki_content},
+                args,
+                recheck_with="wiki_render_check",
+                wiki_page=page_name,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"content": wiki_content},
@@ -393,6 +411,16 @@ async def _handle_update(
     # Stored as written -- see the matching comment in _handle_create.
     wiki_content = content
 
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"content": wiki_content},
+                args,
+                recheck_with="wiki_render_check",
+                wiki_page=page_name,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"content": wiki_content},

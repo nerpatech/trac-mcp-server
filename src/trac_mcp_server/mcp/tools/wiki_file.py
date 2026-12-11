@@ -61,7 +61,13 @@ from .file_io import (
 from .registry import ToolSpec
 from .wiki_read import _info_version
 from .wiki_write import possible_overwrite_warning
-from .write_gate import TARGET_CAP_SCHEMA, gate_or_refuse
+from .write_gate import (
+    DRY_RUN_SCHEMA,
+    TARGET_CAP_SCHEMA,
+    dry_run_result,
+    gate_or_refuse,
+    gate_write,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +109,7 @@ WIKI_FILE_TOOLS = [
             "as base_version, and the push is refused with "
             "version_conflict (nothing stored) if the page has "
             "changed since."
+            " Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed)."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
@@ -177,6 +184,7 @@ WIKI_FILE_TOOLS = [
                 },
                 "flavor": FLAVOR_SCHEMA,
                 "target_cap": TARGET_CAP_SCHEMA,
+                "dry_run": DRY_RUN_SCHEMA,
                 "strip_frontmatter": {
                     "type": "boolean",
                     "default": True,
@@ -596,6 +604,16 @@ async def _handle_push(
     # Joins the #68 refusal a few lines above rather than replacing it:
     # that one catches indentation the CONVERTER strips, which is
     # invisible in a render and so unreachable from `facts`.
+    if args.get("dry_run"):
+        return dry_run_result(
+            await gate_write(
+                client,
+                {"content": wiki_content},
+                args,
+                recheck_with="wiki_render_check",
+                wiki_page=page_name,
+            )
+        )
     refusal, gate_lines = await gate_or_refuse(
         client,
         {"content": wiki_content},
