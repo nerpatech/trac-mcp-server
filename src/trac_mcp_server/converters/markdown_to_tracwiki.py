@@ -1621,6 +1621,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 close = text.find("]", p + 2)
                 close = len(text) if close == -1 else close
             m = None
+            numeric = False
             if close < newline:
                 m = _NUMERIC_BRACKET_LINK_RE.match(text, p, hi)
                 numeric = m is not None
