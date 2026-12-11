@@ -508,6 +508,21 @@ class TestList:
         assert "not_found" in text
         assert "NoSuchPage" in text
 
+    async def test_list_empty_page_info_is_not_found(self):
+        """Some Trac instances answer getPageInfo with {} for a
+        missing page; the codebase treats {} as no page (#253)."""
+        client = _make_client()
+        client.list_wiki_attachments.return_value = []
+        client.get_wiki_page_info.return_value = {}
+
+        result = await handle_wiki_attachment_tool(
+            "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
+        )
+        assert result.isError is True
+        text = result.content[0].text
+        assert "not_found" in text
+        assert "NoSuchPage" in text
+
     async def test_list_missing_page_fault_is_not_found(self):
         client = _make_client()
         client.list_wiki_attachments.return_value = []

@@ -371,13 +371,6 @@ fails, `comments_included` is `false` and `comments_error` carries the reason.
     "text": "Error (validation_error): ticket_id is required\n\nAction: Provide ticket_id parameter."
   }
   ```
-- **not_found:** The ticket does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `ticket.get` only when the list comes back empty; a non-empty list makes no extra call. The text is Trac's fault text.
-  ```json
-  {
-    "type": "text",
-    "text": "Error (not_found): Ticket 99999 does not exist.\n\nAction: Use ticket_search to verify ticket exists."
-  }
-  ```
 
 - **not_found:** Ticket does not exist
   ```json
@@ -1239,7 +1232,13 @@ An existing ticket with none answers `Ticket #42 has no attachments.` with `coun
     "text": "Error (validation_error): ticket_id is required\n\nAction: Provide ticket_id parameter."
   }
   ```
-
+- **not_found:** The ticket does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `ticket.get` only when the list comes back empty; a non-empty list makes no extra call. The text is Trac's fault text.
+  ```json
+  {
+    "type": "text",
+    "text": "Error (not_found): Ticket 99999 does not exist.\n\nAction: Use ticket_search to verify ticket exists."
+  }
+  ```
 
 **Example Call:**
 ```json
@@ -2315,13 +2314,6 @@ Revisions are newest first. A version whose metadata cannot be fetched (a gap, o
     "text": "Error (validation_error): page_name is required\n\nAction: Provide page_name parameter."
   }
   ```
-- **not_found:** The page does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `wiki.getPageInfo` only when the list comes back empty; a non-empty list makes no extra call.
-  ```json
-  {
-    "type": "text",
-    "text": "Error (not_found): Wiki page \"NoSuchPage\" does not exist\n\nAction: Use wiki_search to find pages similar to 'NoSuchPage'."
-  }
-  ```
 
 - **not_found:** Page does not exist
   ```json
@@ -2983,7 +2975,13 @@ An inline result over the server's `max_inline_bytes` is refused with a `validat
     "text": "Error (validation_error): page_name is required\n\nAction: Provide page_name parameter."
   }
   ```
-
+- **not_found:** The page does not exist (or the call reached the wrong `instance`). Trac's `listAttachments` does not check the parent, so the handler confirms it with `wiki.getPageInfo` only when the list comes back empty; a non-empty list makes no extra call.
+  ```json
+  {
+    "type": "text",
+    "text": "Error (not_found): Wiki page \"NoSuchPage\" does not exist\n\nAction: Use wiki_search to find pages similar to 'NoSuchPage'."
+  }
+  ```
 
 **Example Call:**
 ```json

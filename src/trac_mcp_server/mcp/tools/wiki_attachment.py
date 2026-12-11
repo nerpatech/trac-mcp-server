@@ -410,8 +410,9 @@ async def _handle_list(
         except xmlrpc.client.Fault as err:
             return translate_xmlrpc_error(err, "wiki", page_name)
         # getPageInfo answers a missing page with 0, not a fault
-        # (tickets #119, #121); same wording as wiki_get_history.
-        if not isinstance(info, dict):
+        # (tickets #119, #121), and some instances with {}; a non-dict
+        # or empty dict is no page. Same wording as wiki_get_history.
+        if not isinstance(info, dict) or not info:
             return build_error_response(
                 "not_found",
                 f'Wiki page "{page_name}" does not exist',
