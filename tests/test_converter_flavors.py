@@ -122,7 +122,7 @@ INLINE_MATH_ROWS = [
         "doubled unescapes underscore and star",
         "Doubled \\\\(R\\_{\\text{OK1}}\\\\) and \\\\(a\\*b\\\\) end",
         "Doubled `R_{\\text{OK1}}` and `a*b` end",
-        "Doubled \\(R_{\\text{OK1}}\\) and \\(a*b\\) end",
+        "Doubled \\(R_{\\text!{OK1}}\\) and \\(a*b\\) end",
     ),
     (
         "single keeps the content as written",

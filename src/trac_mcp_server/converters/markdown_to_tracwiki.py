@@ -157,6 +157,27 @@ _CAMELCASE_ESCAPE_RE = re.compile(r"!(?=[A-Z][a-z]+(?:[A-Z][a-z]+)+\b)")
 # is Trac's, so a run of seven quotes is `'''''` then `''`, as Trac reads it.
 _TRAC_TOGGLE_RE = re.compile(r"'''''|'''|''|\*\*|//|__|~~|,,|\^")
 
+# Trac's changeset and log links, which read `r12` anywhere in prose
+# (ticket #257). Trac 1.6 compiles, in `trac/versioncontrol/web_ui/changeset.py`,
+# `(?:\b|!)r[0-9]+\b(?!:[0-9])(?:/[a-zA-Z0-9_/+-]+)?` and, in `log.py`,
+# `(?:\b|!)r<RANGES>\b(?:/[a-zA-Z0-9_/+-]+)?` with RANGES
+# `[0-9]+(?:[-:][0-9]+)?(?:,<ZWSP>?[0-9]+(?:[-:][0-9]+)?)*`. Both start at
+# `\br` + digits, and the `!` is consumed before either, so the union of
+# where one goes is `\br[0-9]+\b`, written with Python's default Unicode
+# `\b` as Trac compiles it. Measured on Trac 1.6, linked: `r12`, `r0`,
+# `(r12)`, `-r12-`, `r12.`, `r1:3`, `r1:3/p`, `r1-3` and `r1,3` (only `r1`
+# links), `r12/path`. Not matched, so untouched: `xr12`, `r12x`, `_r12`,
+# `R12`. Markdown has neither as syntax, so a match is literal text.
+_REVISION_SHORT_RE = re.compile(r"\br[0-9]+\b")
+
+# Trac's report link, `!?\{[a-zA-Z.+-]*?\s*[0-9]+\}` in
+# `trac/ticket/report.py` (Trac 1.6), anywhere in prose (ticket #257). `\s`
+# is `[^\S\n]` here, line-local. Measured on Trac 1.6, linked: `{1}`,
+# `x{1}y`, `{trac 1}`, `{trac1}`, `{rookery 1}`, `{{1}}` (the inner one);
+# matched but resolved to text, so escaped all the same (the `!` is
+# consumed): `{abc 1}`, `{ 1}`. Not matched: `{auto_pm 1}`, `{1,2}`.
+_REPORT_SHORT_RE = re.compile(r"\{[a-zA-Z.+-]*?[^\S\n]*[0-9]+\}")
+
 # A bare absolute URL sitting directly in prose (no Markdown link syntax
 # around it, no backticks). A resolved `[text](url)`/autolink never
 # reaches `text()` at all -- mistune hands its url straight to `link()`
@@ -384,6 +405,30 @@ def _decode_char_ref(m: re.Match[str]) -> str:
             return ref
         decoded = named
     return decoded if _is_trac_safe(decoded) else ref
+
+
+def _last_ampersand_tail(raw: str) -> str:
+    """The part of `raw` from its last `&` when that is within the last 40
+    characters, else `""` (at most 40 characters are looked at, so a merge
+    costs the same however long the run is)."""
+    tail = raw[-40:]
+    i = tail.rfind("&")
+    return tail[i:] if i >= 0 else ""
+
+
+def _joins_into_char_ref(prev: str, nxt: str) -> bool:
+    """True when `prev` followed by `nxt` reads as a character reference
+    (per `_CHAR_REF_RE`) that starts in `prev` and ends in `nxt`.
+
+    Only the tail of `prev` from its last `&` and the first 40 characters
+    of `nxt` are looked at, enough for the longest reference, so a merge
+    costs the same however long the run is.
+    """
+    tail = _last_ampersand_tail(prev)
+    if not tail:
+        return False
+    m = _CHAR_REF_RE.match(tail + nxt[:40])
+    return m is not None and m.end() > len(tail)
 
 
 def _decode_char_refs(text: str) -> str:
@@ -1313,6 +1358,69 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # (no `-->`: the comment runs to the end of its block).
         self.html_comment_events: list[str] = []
 
+    def render_tokens(self, tokens: Any, state: Any) -> str:
+        """Render sibling tokens, a run of text tokens as one (ticket #257).
+
+        mistune splits one stretch of prose into several `text` tokens
+        wherever its inline scanner stopped: at an escaped character
+        (``r12\\_x`` arrives as ``r12``, ``_``, ``x``; ``x\\{1}`` as ``x``,
+        ``{``, ``1}``) and at a bare ``_`` or ``[``. `text()` escapes what
+        Trac would read in its input, but Trac reads the joined output, so a
+        shape split across tokens was either missed (``x{1}``, a report
+        link) or escaped on a piece that is no match in the whole
+        (``!r12_x``, where Trac shows the ``!``). Each run of consecutive
+        ``{"type": "text"}`` siblings is merged into one token (their
+        ``raw`` concatenated) here, on the finished AST, so `text()` sees
+        the whole run. Done at render time and not in a mistune hook so it
+        holds for every mistune release the project allows. The tokens are
+        copied, not changed: the AST is also walked by
+        `find_list_item_splits`. A run is not extended where joining two pieces
+        would create a character reference (``\\&amp; x`` is ``&``,
+        ``amp; x``, which joined read as the reference ``&amp;`` that the
+        backslash kept literal), decided with `_CHAR_REF_RE`. A run also
+        continues across an inline HTML comment, which renders as nothing,
+        so Trac sees the same joined text; the comment is still rendered,
+        after the merged text.
+        """
+        out: list[dict[str, Any]] = []
+        # Dropped inline comments seen since the last text token; they sit
+        # after the merged text when emitted, which changes nothing since
+        # they render as "".
+        held: list[dict[str, Any]] = []
+        for token in tokens:
+            if self._is_dropped_comment(token) and out:
+                if out[-1].get("type") == "text":
+                    held.append(token)
+                    continue
+            if (
+                out
+                and token.get("type") == "text"
+                and out[-1].get("type") == "text"
+                and "raw" in token
+                and "raw" in out[-1]
+                and not _joins_into_char_ref(
+                    out[-1]["raw"], token["raw"]
+                )
+            ):
+                out[-1] = {
+                    **out[-1],
+                    "raw": out[-1]["raw"] + token["raw"],
+                }
+                continue
+            out.extend(held)
+            held = []
+            out.append(token)
+        out.extend(held)
+        return "".join(self.render_token(token, state) for token in out)
+
+    @staticmethod
+    def _is_dropped_comment(token: Any) -> bool:
+        """True for an `inline_html` token that `inline_html` renders as
+        nothing (an HTML comment, ticket #294)."""
+        return token.get("type") == "inline_html" and str(
+            token.get("raw", "")
+        ).startswith("<!--")
+
     def text(self, text: str) -> str:
         """Render plain text.
 
@@ -1364,6 +1472,12 @@ class TracWikiRenderer(mistune.BaseRenderer):
         Markdown prose has none of them as syntax (ticket #294). Not inside a
         link's label (`_link_depth`): Trac formats nothing there, so the
         token already shows as typed and a ``!`` would show too.
+
+        A changeset or log shape (``r12``, `_REVISION_SHORT_RE`) and a report
+        shape (``{1}``, `_REPORT_SHORT_RE`) get the same escape, under the
+        same two skips, since Trac links them anywhere in prose (ticket
+        #257). They are matched on a whole run of text, not on a mistune
+        fragment: `render_tokens` merges adjacent text tokens first.
         """
         typed = text
         text = _decode_char_refs(text)
@@ -1378,7 +1492,15 @@ class TracWikiRenderer(mistune.BaseRenderer):
             # typed already, and a `!` there would show too (ticket #294).
             if self._link_depth:
                 return segment
-            return _TRAC_TOGGLE_RE.sub(
+            segment = _TRAC_TOGGLE_RE.sub(
+                lambda m: f"!{m.group(0)}", segment
+            )
+            # A `!` typed in Markdown is a literal character, not an
+            # escape: `x!r12` gives `x!!r12` (ticket #257).
+            segment = _REVISION_SHORT_RE.sub(
+                lambda m: f"!{m.group(0)}", segment
+            )
+            return _REPORT_SHORT_RE.sub(
                 lambda m: f"!{m.group(0)}", segment
             )
 
