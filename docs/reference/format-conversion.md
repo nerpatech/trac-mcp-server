@@ -387,6 +387,24 @@ TracWiki:  O(n!^2) and snake!__case!__name and it!''s and a !// b
 > as CamelCase words (code, a link's label, a bare URL or TracLink, `[[...]]`).
 > A Markdown `\*\*stars\*\*` (literal stars) is stored `!**stars!**`.
 
+**Changeset, log and report shapes:**
+```
+Markdown:  fixed in r12 and r1:3, see {1} and {trac 2}
+TracWiki:  fixed in !r12 and !r1:3, see !{1} and !{trac 2}
+```
+
+> **Note:** Trac links `r<N>` (changeset or log: `r12`, `r1:3`, `r12/path`)
+> and `{N}` (report: `{1}`, `{trac 1}`) anywhere in prose. Markdown has
+> neither as syntax, so each is prefixed with `!` (ticket #257): `r` plus digits
+> as a whole word (`xr12`, `r12x`, `_r12` and `R12` are not links and stay as
+> written), and a `{`, optional letters and spaces, digits and `}`. The same
+> exceptions apply as for the toggles (code, a link's label, a bare URL or
+> TracLink, `[[...]]`). A `!` typed in Markdown is a literal character, so
+> `x!r12` is stored `x!!r12`. Adjacent text pieces mistune splits at an escape
+> (`r12\_x` is `r12`, `_`, `x`) are merged before the escapes are applied, so
+> `r12\_x` is stored `r12_x` (not a link, no `!`) and `x\{1}` is stored `x!{1}`.
+> A backslash-escaped bracket shape such as `x\[1]` is not covered (#323).
+
 **HTML comments:**
 ```
 Markdown:  <!-- TODO: internal note -->
