@@ -12,6 +12,7 @@ Key concepts:
 - load_permissions_file: Reads a simple text file of Trac permission names.
 """
 
+import json
 import logging
 import xmlrpc.client
 from collections.abc import Awaitable, Callable, Mapping
@@ -52,14 +53,14 @@ class ToolSpec:
     handler: Callable[
         [TracClient, dict], Awaitable[types.CallToolResult]
     ]
-    argument_permissions: Mapping[tuple[str, str], frozenset[str]] = (
-        field(default_factory=dict)
-    )
+    argument_permissions: Mapping[
+        tuple[str, object], frozenset[str]
+    ] = field(default_factory=dict)
 
 
 # (tool, argument, value) -> corrective action of the permission_denied
 # refusal; any other pair gets the generic wording.
-_ARGUMENT_REFUSAL_HINTS: dict[tuple[str, str, str], str] = {
+_ARGUMENT_REFUSAL_HINTS: dict[tuple[str, str, object], str] = {
     **{
         ("wiki_file_pull", "format", fmt): (
             "Pass format=tracwiki for the stored source; markdown and "
@@ -67,6 +68,10 @@ _ARGUMENT_REFUSAL_HINTS: dict[tuple[str, str, str], str] = {
         )
         for fmt in ("markdown", "html")
     },
+    ("user_activity", "include_wiki", True): (
+        "Pass include_wiki=false for the ticket activity alone; the "
+        "wiki edits also need WIKI_VIEW."
+    ),
 }
 
 
@@ -120,7 +125,7 @@ class ToolRegistry:
         # Tool name -> {(argument, value): permissions the allowed set
         # lacks}, only for pairs not covered; empty without a filter.
         self._uncovered: dict[
-            str, dict[tuple[str, str], frozenset[str]]
+            str, dict[tuple[str, object], frozenset[str]]
         ] = {}
         for spec in specs:
             if spec.tool.name in disabled_tools:
@@ -181,13 +186,16 @@ class ToolRegistry:
             from .errors import build_error_response
 
             needs = ", ".join(sorted(missing))
+            shown = (
+                json.dumps(value) if isinstance(value, bool) else value
+            )
             return build_error_response(
                 "permission_denied",
-                f"{spec.tool.name} {arg}={value} needs {needs}, which "
+                f"{spec.tool.name} {arg}={shown} needs {needs}, which "
                 "this server's permissions file does not grant",
                 _ARGUMENT_REFUSAL_HINTS.get(
                     (spec.tool.name, arg, value),
-                    f"Pass another {arg}; {arg}={value} also needs "
+                    f"Pass another {arg}; {arg}={shown} also needs "
                     f"{needs}.",
                 ),
             )
