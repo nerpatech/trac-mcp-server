@@ -414,16 +414,34 @@ class TestList:
         assert attachments[0]["size"] == 1024
         assert attachments[0]["author"] == "alice"
         assert attachments[1]["filename"] == "notes.txt"
+        # A non-empty list proves the ticket exists: no extra call.
+        client.get_ticket.assert_not_called()
 
     async def test_list_empty(self):
         client = _make_client()
         client.list_ticket_attachments.return_value = []
+        client.get_ticket.return_value = (42, 0, 0, {"summary": "x"})
 
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_list", {"ticket_id": 42}, client
         )
         assert result.structuredContent["count"] == 0
         assert "no attachments" in result.content[0].text
+        client.get_ticket.assert_called_once_with(42)
+
+    async def test_list_missing_ticket_is_not_found(self):
+        """Trac's listAttachments does not check the parent (#253)."""
+        client = _make_client()
+        client.list_ticket_attachments.return_value = []
+        client.get_ticket.side_effect = xmlrpc.client.Fault(
+            404, "Ticket 99999 does not exist."
+        )
+
+        result = await handle_ticket_attachment_tool(
+            "ticket_attachment_list", {"ticket_id": 99999}, client
+        )
+        assert result.isError is True
+        assert "not_found" in result.content[0].text
 
     async def test_list_missing_ticket_id(self):
         client = _make_client()
@@ -645,6 +663,44 @@ async def test_live_round_trip(tmp_path):
             cleanup_error = exc
     # Reached only when the body passed: a body failure propagates
     # unchanged out of the finally above.
+    if cleanup_error is not None:
+        pytest.fail(
+            f"ticket {ticket_id} left behind on /trac_test: "
+            f"{cleanup_error!r}"
+        )
+
+
+@pytest.mark.live
+async def test_live_list_existence_check():
+    """A missing ticket is not_found; an existing one with no
+    attachments lists count 0 (Trac #253). Scratch ticket on
+    `/trac_test`, deleted at the end."""
+    from tests.live_helpers import trac_test_client
+
+    client = trac_test_client()
+
+    missing = await handle_ticket_attachment_tool(
+        "ticket_attachment_list", {"ticket_id": 99999999}, client
+    )
+    assert missing.isError is True
+    assert "not_found" in missing.content[0].text
+
+    ticket_id = client.create_ticket(
+        "Ticket253AttachmentListLive",
+        "Throwaway; deleted by the test.",
+    )
+    cleanup_error = None
+    try:
+        empty = await handle_ticket_attachment_tool(
+            "ticket_attachment_list", {"ticket_id": ticket_id}, client
+        )
+        assert empty.isError is None or empty.isError is False
+        assert empty.structuredContent["count"] == 0
+    finally:
+        try:
+            client.delete_ticket(ticket_id)
+        except Exception as exc:
+            cleanup_error = exc
     if cleanup_error is not None:
         pytest.fail(
             f"ticket {ticket_id} left behind on /trac_test: "

@@ -28,7 +28,12 @@ import mcp.types as types
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
 from .attachment_common import coerce_attachment_payload
-from .errors import build_error_response, classify_fault, compact_time
+from .errors import (
+    build_error_response,
+    classify_fault,
+    compact_time,
+    translate_xmlrpc_error,
+)
 from .file_io import (
     check_output_path,
     deliver_output,
@@ -339,6 +344,10 @@ async def _handle_list(
 
     Returns the raw attachment tuples plus a summary text rendering.
     Each tuple is ``[filename, description, size, time, author]``.
+
+    ``ticket.listAttachments`` never checks the ticket exists, so an
+    EMPTY list is confirmed with ``ticket.get`` and a missing ticket
+    answers ``not_found`` (#253). A non-empty list makes no extra call.
     """
     ticket_id = args.get("ticket_id")
     if not ticket_id:
@@ -349,6 +358,12 @@ async def _handle_list(
         )
 
     raw = await run_sync(client.list_ticket_attachments, ticket_id)
+
+    if not raw:
+        try:
+            await run_sync(client.get_ticket, ticket_id)
+        except xmlrpc.client.Fault as err:
+            return translate_xmlrpc_error(err, "ticket", str(ticket_id))
 
     attachments: list[dict[str, Any]] = []
     for entry in raw or []:

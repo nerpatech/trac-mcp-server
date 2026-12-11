@@ -32,7 +32,11 @@ import mcp.types as types
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
 from .attachment_common import coerce_attachment_payload
-from .errors import build_error_response, classify_fault
+from .errors import (
+    build_error_response,
+    classify_fault,
+    translate_xmlrpc_error,
+)
 from .file_io import (
     check_output_path,
     deliver_output,
@@ -385,6 +389,10 @@ async def _handle_list(
     returned by Trac. Unlike the ticket equivalent, this is a flat
     ``list[str]`` and not a list of tuples — preserved here intentionally
     because the wire format is asymmetric.
+
+    ``wiki.listAttachments`` never checks the page exists, so an EMPTY
+    list is confirmed with ``wiki.getPageInfo`` and a missing page
+    answers ``not_found`` (#253). A non-empty list makes no extra call.
     """
     page_name = args.get("page_name")
     if not page_name:
@@ -395,6 +403,21 @@ async def _handle_list(
         )
 
     raw = await run_sync(client.list_wiki_attachments, page_name)
+
+    if not raw:
+        try:
+            info = await run_sync(client.get_wiki_page_info, page_name)
+        except xmlrpc.client.Fault as err:
+            return translate_xmlrpc_error(err, "wiki", page_name)
+        # getPageInfo answers a missing page with 0, not a fault
+        # (tickets #119, #121), and some instances with {}; a non-dict
+        # or empty dict is no page. Same wording as wiki_get_history.
+        if not isinstance(info, dict) or not info:
+            return build_error_response(
+                "not_found",
+                f'Wiki page "{page_name}" does not exist',
+                f"Use wiki_search to find pages similar to '{page_name}'.",
+            )
 
     # Defensively coerce each entry to a string (Trac returns
     # list[str], but be tolerant of variants).
