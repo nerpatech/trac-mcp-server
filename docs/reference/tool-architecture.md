@@ -244,9 +244,9 @@ The registry includes a tool only if:
 - Its `permissions` frozenset is empty (always available), OR
 - Its `permissions` are a subset of the allowed permissions
 
-A tool that is only partly a Trac render declares it per argument value: `ToolSpec.argument_permissions` maps an `(argument, value)` pair to the permissions that value needs on top of `permissions`. `wiki_file_pull` declares `("format", "markdown")` and `("format", "html")` as needing `TICKET_VIEW`, since Trac's render expands ticket content while `format=tracwiki` returns the stored source. The tool stays listed when its `permissions` are granted; while a permissions file is active, the registry works out at construction which pairs the file does not cover, and `call_tool` refuses such a call with `permission_denied` before dispatching to the handler, so no Trac call is made. The value is the call's argument or, when omitted, the `default` in the tool's `inputSchema` (an omitted `format` counts as `markdown`). The refusal's action says to pass `format=tracwiki`. Without a permissions file nothing changes.
+A tool that is only partly a Trac render declares it per argument value: `ToolSpec.argument_permissions` maps an `(argument, value)` pair to the permissions that value needs on top of `permissions`. `wiki_file_pull` declares `("format", "markdown")` and `("format", "html")` as needing `TICKET_VIEW`, since Trac's render expands ticket content while `format=tracwiki` returns the stored source; `user_activity` declares `("include_wiki", True)` as needing `WIKI_VIEW`, since its wiki half lists page names, versions, times and change comments (Trac /trac_mcp_server #322). The value may be a boolean. The tool stays listed when its `permissions` are granted; while a permissions file is active, the registry works out at construction which pairs the file does not cover, and `call_tool` refuses such a call with `permission_denied` before dispatching to the handler, so no Trac call is made. The value is the call's argument or, when omitted, the `default` in the tool's `inputSchema` (an omitted `format` counts as `markdown`, an omitted `include_wiki` as `true`). The refusal's action says to pass `format=tracwiki` (or `include_wiki=false`), and a boolean is spelled as JSON (`true`) in its message. Without a permissions file nothing changes.
 
-A permissions file narrows the tool list; it is not a read boundary. While every call reaches Trac as one account, the write gate's refusals can also quote rendered link labels and titles from expanded macros, and some tools still return other-realm data under one VIEW permission (`user_activity`'s wiki half, tracked as Trac /trac_mcp_server #322). Real isolation is a separate Trac account per caller (`TRAC_IDENTITIES`, tracked as Trac /trac_mcp_server #320; see "Multiple Identities" in `docs/reference/http-transport.md`).
+A permissions file narrows the tool list; it is not a read boundary. While every call reaches Trac as one account, the write gate's refusals can also quote rendered link labels and titles from expanded macros, and some tools may still return other-realm data under one VIEW permission. Real isolation is a separate Trac account per caller (`TRAC_IDENTITIES`, tracked as Trac /trac_mcp_server #320; see "Multiple Identities" in `docs/reference/http-transport.md`).
 
 ### Permission mapping
 
@@ -259,6 +259,7 @@ A permissions file narrows the tool list; it is not a read boundary. While every
 | `ticket_changelog` | `TICKET_VIEW` |
 | `ticket_fields` | `TICKET_VIEW` |
 | `ticket_actions` | `TICKET_VIEW` |
+| `user_activity` | `TICKET_VIEW`; `include_wiki=true` (the default) also needs `WIKI_VIEW`, enforced per call (Trac /trac_mcp_server #322) |
 | `ticket_create` | `TICKET_CREATE` |
 | `ticket_update` | `TICKET_MODIFY` |
 | `ticket_delete` | `TICKET_ADMIN` |

@@ -90,7 +90,11 @@ USER_ACTIVITY_TOOLS = [
             "changes first; complete is false when it was cut). The period "
             "is at most 92 days. Not in the result: Trac "
             "keeps no history of milestone changes, and its XML-RPC gives "
-            "wiki attachments without time or author."
+            "wiki attachments without time or author. Under a server "
+            "permissions file, the wiki edits (include_wiki, on by "
+            "default) also need WIKI_VIEW: without it pass "
+            "include_wiki=false, or the call is refused with "
+            "permission_denied."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
@@ -120,7 +124,7 @@ USER_ACTIVITY_TOOLS = [
                 },
                 "include_wiki": {
                     "type": "boolean",
-                    "description": "Also list wiki page edits (default true).",
+                    "description": "Also list wiki page edits (default true). Under a server permissions file, true (or omitted) also needs WIKI_VIEW; without it pass false.",
                     "default": True,
                 },
             },
@@ -573,7 +577,9 @@ async def _handle_user_activity(
         user,
         start,
         end,
-        args.get("include_wiki", True) is not False,
+        # Only True or omitted, the values the registry's WIKI_VIEW
+        # check refuses (#322), so a non-boolean fails closed.
+        args.get("include_wiki", True) is True,
     )
     activities = found["activities"]
     totals: dict[str, int] = {}
@@ -625,5 +631,10 @@ USER_ACTIVITY_SPECS: list[ToolSpec] = [
         tool=USER_ACTIVITY_TOOLS[0],
         permissions=frozenset({"TICKET_VIEW"}),
         handler=_handle_user_activity,
+        # Trac /trac_mcp_server #322: the wiki half lists page names,
+        # versions, times and change comments, which is WIKI_VIEW data.
+        argument_permissions={
+            ("include_wiki", True): frozenset({"WIKI_VIEW"}),
+        },
     ),
 ]

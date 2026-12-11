@@ -3388,7 +3388,7 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
 
 **Description:** What one account did in Trac in a period, in one call: tickets it created, every ticket change and comment it made (also on tickets changed again later, which a `changetime` query misses), and wiki page edits.
 
-**Permission:** TICKET_VIEW, with `TRAC_MCP_ACTIVITY_TIMELINE` also TIMELINE_VIEW. Needs no plugin: it uses `ticket.query`, `ticket.changeLog` (batched through `system.multicall`), `ticket.get`, `wiki.getRecentChanges` and `wiki.getPageInfo`.
+**Permission:** TICKET_VIEW, with `TRAC_MCP_ACTIVITY_TIMELINE` also TIMELINE_VIEW; under a server permissions file, `include_wiki` true (the default) also needs WIKI_VIEW, and a call without it is refused with `permission_denied` before any Trac call (pass `include_wiki=false`; Trac /trac_mcp_server #322). Needs no plugin: it uses `ticket.query`, `ticket.changeLog` (batched through `system.multicall`), `ticket.get`, `wiki.getRecentChanges` and `wiki.getPageInfo`.
 
 **Parameters:**
 
@@ -3398,7 +3398,7 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
 | `date_to` | string | No | - | Last day, inclusive; empty means the day of `date_from`. The period spans at most 92 days; a longer one is refused with a `validation_error`. |
 | `username` | string | No | - | Trac user name; empty means the signed-in account. A name holding a TracQuery character (`\| & = \ ! ~ ^ $`) is refused. |
 | `time_zone` | string | No | `UTC` | IANA time zone of the days and of the times in the answer. |
-| `include_wiki` | boolean | No | `true` | Also list wiki page edits. |
+| `include_wiki` | boolean | No | `true` | Also list wiki page edits. Under a server permissions file, true (or omitted) also needs WIKI_VIEW; without it pass `false`. |
 
 How it works:
 

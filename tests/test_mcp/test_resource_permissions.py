@@ -306,6 +306,23 @@ RENDER_RETURNING_ARGUMENTS = [
     ("wiki_file_pull", "format", "html"),
 ]
 
+# (tool, argument, value) whose value adds another realm's data to the
+# answer; it must need the permission of that realm (Trac /trac_mcp_server
+# #322).
+REALM_ARGUMENTS = [
+    ("user_activity", "include_wiki", True, "WIKI_VIEW"),
+]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arg", "value", "needed"), REALM_ARGUMENTS
+)
+def test_realm_arguments_need_their_view_permission(
+    tool, arg, value, needed
+):
+    (spec,) = [s for s in SPECS if s.tool.name == tool]
+    assert needed in spec.argument_permissions[(arg, value)]
+
 
 @pytest.mark.parametrize(
     ("tool", "arg", "value"), RENDER_RETURNING_ARGUMENTS
@@ -377,6 +394,79 @@ def test_wiki_file_pull_without_a_filter_dispatches_every_format(fmt):
     result, client, handler = _pull(None, fmt)
     assert result == "dispatched"
     handler.assert_awaited_once()
+
+
+# Shipped profile -> for user_activity: None when the tool is absent, else
+# the include_wiki values a call is dispatched with (None = omitted).
+ACTIVITY_VALUES = (True, False, None)
+ACTIVITY_PROFILES = {
+    "full_access": set(ACTIVITY_VALUES),
+    "readonly": set(ACTIVITY_VALUES),
+    "ticket_manager": {False},
+    "wiki_editor": None,
+}
+
+
+def _activity(profile, include_wiki):
+    """Call user_activity through the real registry; return (result,
+    client, handler) -- handler is a mock replacing the real one."""
+    registry = _registry(profile)
+    spec = registry._specs["user_activity"]
+    handler = AsyncMock(return_value="dispatched")
+    registry._specs["user_activity"] = dataclasses.replace(
+        spec, handler=handler
+    )
+    client = MagicMock()
+    args = {"date_from": "2026-12-01"}
+    if include_wiki is not None:
+        args["include_wiki"] = include_wiki
+    result = asyncio.run(
+        registry.call_tool("user_activity", args, client)
+    )
+    return result, client, handler
+
+
+@pytest.mark.parametrize("include_wiki", ACTIVITY_VALUES)
+@pytest.mark.parametrize(
+    ("profile", "values"),
+    sorted(ACTIVITY_PROFILES.items()),
+)
+def test_user_activity_include_wiki_under_each_shipped_profile(
+    profile, values, include_wiki
+):
+    if values is None:
+        assert not _registry(profile).has_tool("user_activity")
+        return
+    result, client, handler = _activity(profile, include_wiki)
+    if include_wiki in values:
+        assert result == "dispatched"
+        handler.assert_awaited_once()
+        return
+    handler.assert_not_called()
+    assert not client.method_calls
+    assert result.isError
+    text = result.content[0].text
+    assert text.startswith("Error (permission_denied): ")
+    assert "user_activity include_wiki=true" in text
+    assert "WIKI_VIEW" in text
+    assert "include_wiki=false" in text.split("Action:")[1]
+
+
+@pytest.mark.parametrize("include_wiki", ACTIVITY_VALUES)
+def test_user_activity_without_a_filter_dispatches_every_value(
+    include_wiki,
+):
+    result, client, handler = _activity(None, include_wiki)
+    assert result == "dispatched"
+    handler.assert_awaited_once()
+
+
+def test_the_refusal_spells_a_boolean_as_json():
+    spec, _ = _synthetic({("flag", True): frozenset({"TICKET_VIEW"})})
+    result, _ = _call(spec, frozenset({"WIKI_VIEW"}), {"flag": True})
+    text = result.content[0].text
+    assert "synth flag=true needs" in text
+    assert "True" not in text
 
 
 def _synthetic(
@@ -487,6 +577,7 @@ def test_every_shipped_profile_is_covered():
     assert shipped == {profile for profile, _ in CONVERT_PREVIEW}
     assert shipped == set(RENDER_TOOL_PROFILES)
     assert shipped == set(PULL_PROFILES)
+    assert shipped == set(ACTIVITY_PROFILES)
 
 
 def test_the_package_exports_the_template_names():

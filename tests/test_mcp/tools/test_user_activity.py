@@ -417,6 +417,32 @@ def test_unknown_user_and_bad_dates():
         assert result.isError, args
 
 
+@pytest.mark.parametrize(
+    ("value", "wiki"),
+    [
+        (True, True),
+        (False, False),
+        (None, False),
+        (0, False),
+        ("false", False),
+    ],
+)
+def test_only_true_or_omitted_include_wiki_lists_wiki_edits(
+    stamps, value, wiki
+):
+    """The handler reads include_wiki as the registry's WIKI_VIEW check
+    does: only True (or omitted) turns the wiki half on, so a value that
+    escaped schema validation fails closed (Trac /trac_mcp_server #322)."""
+    out = call(
+        FakeClient(),
+        date_from="2026-11-05",
+        username="alice",
+        time_zone="Europe/Berlin",
+        include_wiki=value,
+    )
+    assert ("wiki_edit" in out["by_kind"]) is wiki
+
+
 def test_timeline_unused_with_basic_auth(monkeypatch):
     """/timeline answers as anonymous behind the usual basic-auth layout."""
     monkeypatch.setenv("TRAC_MCP_ACTIVITY_TIMELINE", "true")
