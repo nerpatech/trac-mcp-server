@@ -28,8 +28,16 @@ def _require_ticket_view(req, id):
     Loading first would answer a caller without TICKET_VIEW with
     ResourceNotFound or "Comment N not found" instead of a permission
     error, telling them whether the ticket or comment exists.
+
+    Returns the id canonicalised as ``Ticket._fetch_ticket`` does
+    (``int(id)`` when ``Ticket.id_is_valid``). tracrpc passes the raw RPC
+    argument, so ``"05"`` loads ticket 5; checking ``ticket:"05"`` would
+    bypass a per-resource policy on ``ticket:5``. Callers must load the
+    ticket with the returned id so the checked and loaded ids are equal.
     """
-    req.perm(Resource("ticket", id)).require("TICKET_VIEW")
+    tid = int(id) if Ticket.id_is_valid(id) else id
+    req.perm(Resource("ticket", tid)).require("TICKET_VIEW")
+    return tid
 
 
 def _require_change(ticket, cnum):
@@ -132,8 +140,8 @@ class TicketCommentRPC(Component):
         comment is loaded, so a caller who cannot view it cannot learn
         whether the ticket or comment exists.
         """
-        _require_ticket_view(req, id)
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         change = _require_change(ticket, cnum)
         req.perm(_comment_resource(ticket, cnum)).require(
             "TICKET_EDIT_COMMENT"
@@ -158,8 +166,8 @@ class TicketCommentRPC(Component):
         comment is loaded, so a caller who cannot view it cannot learn
         whether the ticket or comment exists.
         """
-        _require_ticket_view(req, id)
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         change = _require_change(ticket, cnum)
         req.perm(ticket.resource).require("TICKET_ADMIN")
 
@@ -187,8 +195,8 @@ class TicketCommentRPC(Component):
         comment is loaded, so a caller who cannot view it cannot learn
         whether the ticket or comment exists.
         """
-        _require_ticket_view(req, id)
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         history = ticket.get_comment_history(cnum)
         if not history:
             return []
@@ -222,8 +230,8 @@ class TicketCommentRPC(Component):
         comment is loaded, so a caller who cannot view it cannot learn
         whether the ticket or comment exists.
         """
-        _require_ticket_view(req, id)
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         parent = _require_change(ticket, cnum)
         req.perm(ticket.resource).require("TICKET_APPEND")
 
@@ -253,8 +261,8 @@ class TicketCommentRPC(Component):
         loaded and before `ts` is validated, so a caller who cannot view it
         cannot learn whether the ticket exists.
         """
-        _require_ticket_view(req, id)
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         if not (isinstance(ts, str) and ts.isascii() and ts.isdigit()):
             raise TracError(
                 "ts must be a string of integer microseconds, got %r"
