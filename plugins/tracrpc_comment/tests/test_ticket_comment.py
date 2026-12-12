@@ -8,8 +8,13 @@ import unittest
 # registered for every plugin test module collected in the same pytest run
 # that enables "trac.*" (e.g. test_timeline.py).
 import trac.ticket.web_ui  # noqa: F401
-from trac.core import TracError
-from trac.perm import PermissionError, PermissionSystem
+from trac.core import Component, TracError, implements
+from trac.perm import (
+    IPermissionPolicy,
+    PermissionError,
+    PermissionSystem,
+)
+from trac.resource import Resource, ResourceNotFound
 from trac.test import EnvironmentStub, MockRequest
 from trac.ticket.model import Ticket
 from tracrpc_comment.ticket_comment import (
@@ -470,6 +475,136 @@ class PermissionRefusalTestCase(unittest.TestCase):
             self.rpc.getCommentHistory(
                 self._req("nobody"), ticket.id, 1
             )
+
+    # Existence oracle (#281): TICKET_VIEW is checked before the ticket or
+    # comment is loaded, so a caller who cannot view learns nothing.
+
+    def _calls(self):
+        """Each cnum-taking method as a callable of (req, id, cnum)."""
+        rpc = self.rpc
+        return {
+            "editComment": lambda r, i, c: rpc.editComment(
+                r, i, c, "x"
+            ),
+            "deleteComment": lambda r, i, c: rpc.deleteComment(r, i, c),
+            "getCommentHistory": lambda r, i, c: rpc.getCommentHistory(
+                r, i, c
+            ),
+            "replyToComment": lambda r, i, c: rpc.replyToComment(
+                r, i, c, "x"
+            ),
+        }
+
+    def _assert_permission_error(self, call, *args):
+        # ResourceNotFound and "Comment N not found" are not
+        # PermissionErrors, so this fails on the existence answers.
+        with self.assertRaises(PermissionError):
+            call(*args)
+
+    def test_nonexistent_ticket_is_a_permission_error_for_a_non_viewer(
+        self,
+    ):
+        self._lacks("nobody", Resource("ticket", 9999), "TICKET_VIEW")
+        for name, call in self._calls().items():
+            with self.subTest(method=name):
+                self._assert_permission_error(
+                    call, self._req("nobody"), 9999, 1
+                )
+        with self.subTest(method="getChangeAt"):
+            self._assert_permission_error(
+                self.rpc.getChangeAt, self._req("nobody"), 9999, "12345"
+            )
+
+    def test_nonexistent_comment_is_a_permission_error_for_a_non_viewer(
+        self,
+    ):
+        ticket = self._ticket_with_comment("alice")
+        self._lacks("nobody", ticket.resource, "TICKET_VIEW")
+        for name, call in self._calls().items():
+            with self.subTest(method=name):
+                self._assert_permission_error(
+                    call, self._req("nobody"), ticket.id, 99
+                )
+
+    def test_viewer_still_learns_a_ticket_does_not_exist(self):
+        self._grant("viewer", "TICKET_VIEW")
+        with self.assertRaises(ResourceNotFound):
+            self.rpc.getCommentHistory(self._req("viewer"), 9999, 1)
+
+
+class DenyTicketView(Component):
+    """Test policy: refuse TICKET_VIEW on the one ticket in ``denied``."""
+
+    implements(IPermissionPolicy)
+
+    denied = None
+
+    def check_permission(self, action, username, resource, perm):
+        if (
+            action == "TICKET_VIEW"
+            and resource is not None
+            and resource.realm == "ticket"
+            and resource.id == self.denied
+        ):
+            return False
+        return None
+
+
+class CanonicalTicketIdTestCase(unittest.TestCase):
+    """The id checked for TICKET_VIEW is the id Trac loads (#281): ``"05"``
+    loads ticket 5, so it must be checked as ``ticket:5``."""
+
+    def setUp(self):
+        self.env = EnvironmentStub(
+            default_data=True,
+            enable=["trac.*", "tracrpc_comment.*", DenyTicketView],
+        )
+        self.env.config.set(
+            "trac",
+            "permission_policies",
+            "DenyTicketView, DefaultTicketPolicy, DefaultPermissionPolicy",
+        )
+        perms = PermissionSystem(self.env)
+        perms.revoke_permission("anonymous", "TICKET_VIEW")
+        perms.revoke_permission("authenticated", "TICKET_MODIFY")
+        for action in ("TICKET_VIEW", "TICKET_APPEND", "TICKET_ADMIN"):
+            perms.grant_permission("bob", action)
+        self.rpc = TicketCommentRPC(self.env)
+        ticket = Ticket(self.env)
+        ticket["summary"] = "a ticket"
+        ticket["status"] = "new"
+        ticket.insert()
+        ticket.save_changes("alice", "original")
+        self.ticket = ticket
+        DenyTicketView(self.env).denied = ticket.id
+
+    def tearDown(self):
+        DenyTicketView.denied = None
+        self.env.reset_db()
+
+    def test_non_canonical_id_is_checked_as_the_ticket_it_loads(self):
+        req = MockRequest(self.env, authname="bob")
+        # Sanity: the policy refuses the canonical id.
+        self.assertFalse(
+            req.perm(self.ticket.resource).has_permission("TICKET_VIEW")
+        )
+        rpc = self.rpc
+        calls = {
+            "getCommentHistory": lambda i: rpc.getCommentHistory(
+                req, i, 1
+            ),
+            "getChangeAt": lambda i: rpc.getChangeAt(req, i, "12345"),
+            "editComment": lambda i: rpc.editComment(req, i, 1, "x"),
+            "deleteComment": lambda i: rpc.deleteComment(req, i, 1),
+            "replyToComment": lambda i: rpc.replyToComment(
+                req, i, 1, "x"
+            ),
+        }
+        for raw in ("0%d" % self.ticket.id, " %d" % self.ticket.id):
+            for name, call in calls.items():
+                with self.subTest(method=name, id=raw):
+                    with self.assertRaises(PermissionError):
+                        call(raw)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,24 @@ def _comment_resource(ticket, cnum):
     return Resource("comment", cnum, parent=ticket.resource)
 
 
+def _require_ticket_view(req, id):
+    """Refuse a caller who cannot view ticket `id`, BEFORE it is loaded.
+
+    Loading first would answer a caller without TICKET_VIEW with
+    ResourceNotFound or "Comment N not found" instead of a permission
+    error, telling them whether the ticket or comment exists.
+
+    Returns the id canonicalised as ``Ticket._fetch_ticket`` does
+    (``int(id)`` when ``Ticket.id_is_valid``). tracrpc passes the raw RPC
+    argument, so ``"05"`` loads ticket 5; checking ``ticket:"05"`` would
+    bypass a per-resource policy on ``ticket:5``. Callers must load the
+    ticket with the returned id so the checked and loaded ids are equal.
+    """
+    tid = int(id) if Ticket.id_is_valid(id) else id
+    req.perm(Resource("ticket", tid)).require("TICKET_VIEW")
+    return tid
+
+
 def _require_change(ticket, cnum):
     """Return the change-set for ``cnum``, or raise as Trac's UI does."""
     change = ticket.get_change(cnum)
@@ -114,9 +132,16 @@ class TicketCommentRPC(Component):
         destructively. The edit is attributed to the authenticated caller.
 
         Requires TICKET_EDIT_COMMENT on the comment, which a user holding
-        TICKET_APPEND on the ticket also has for their own comments.
+        TICKET_APPEND on the ticket also has for their own comments. That
+        check stays after the comment is loaded, because Trac's policy
+        grants it to the comment's author by reading the change.
+
+        TICKET_VIEW on the ticket is checked first, before the ticket or
+        comment is loaded, so a caller who cannot view it cannot learn
+        whether the ticket or comment exists.
         """
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         change = _require_change(ticket, cnum)
         req.perm(_comment_resource(ticket, cnum)).require(
             "TICKET_EDIT_COMMENT"
@@ -136,8 +161,13 @@ class TicketCommentRPC(Component):
         the fields that would be reverted.
 
         Requires TICKET_ADMIN on the ticket.
+
+        TICKET_VIEW on the ticket is checked first, before the ticket or
+        comment is loaded, so a caller who cannot view it cannot learn
+        whether the ticket or comment exists.
         """
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         change = _require_change(ticket, cnum)
         req.perm(ticket.resource).require("TICKET_ADMIN")
 
@@ -161,10 +191,12 @@ class TicketCommentRPC(Component):
         never-edited comment yields exactly one entry, so an empty list means
         the comment does not exist rather than that it has no history.
 
-        Requires TICKET_VIEW on the ticket.
+        Requires TICKET_VIEW on the ticket, checked before the ticket or
+        comment is loaded, so a caller who cannot view it cannot learn
+        whether the ticket or comment exists.
         """
-        ticket = Ticket(self.env, id)
-        req.perm(ticket.resource).require("TICKET_VIEW")
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         history = ticket.get_comment_history(cnum)
         if not history:
             return []
@@ -193,8 +225,13 @@ class TicketCommentRPC(Component):
         presentation.
 
         Requires TICKET_APPEND on the ticket.
+
+        TICKET_VIEW on the ticket is checked first, before the ticket or
+        comment is loaded, so a caller who cannot view it cannot learn
+        whether the ticket or comment exists.
         """
-        ticket = Ticket(self.env, id)
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         parent = _require_change(ticket, cnum)
         req.perm(ticket.resource).require("TICKET_APPEND")
 
@@ -220,10 +257,12 @@ class TicketCommentRPC(Component):
         Lets a client find the comment it just posted without reading the
         whole changelog.
 
-        Requires TICKET_VIEW on the ticket.
+        Requires TICKET_VIEW on the ticket, checked before the ticket is
+        loaded and before `ts` is validated, so a caller who cannot view it
+        cannot learn whether the ticket exists.
         """
-        ticket = Ticket(self.env, id)
-        req.perm(ticket.resource).require("TICKET_VIEW")
+        tid = _require_ticket_view(req, id)
+        ticket = Ticket(self.env, tid)
         if not (isinstance(ts, str) and ts.isascii() and ts.isdigit()):
             raise TracError(
                 "ts must be a string of integer microseconds, got %r"
