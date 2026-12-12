@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from trac_mcp_server import instances
 from trac_mcp_server.config import Config
 from trac_mcp_server.instances import (
     Identity,
@@ -464,6 +465,63 @@ class TestClientCache:
 # ---------------------------------------------------------------------------
 # describe()
 # ---------------------------------------------------------------------------
+
+
+class TestClientCacheCap:
+    """#283: the client cache is LRU-capped; the seeded default is pinned."""
+
+    @pytest.fixture(autouse=True)
+    def _small_cap(self, monkeypatch):
+        monkeypatch.setattr(instances, "_MAX_CACHED_CLIENTS", 3)
+
+    @staticmethod
+    def _registry():
+        return InstanceRegistry(_default_config(), {})
+
+    def test_cache_never_exceeds_cap(self):
+        registry = self._registry()
+        for i in range(20):
+            registry.get_client(f"/p{i}")
+            assert len(registry._clients) <= 3
+        assert len(registry._clients) == 3
+
+    def test_lru_evicted_and_hit_refreshes_recency(self):
+        registry = self._registry()
+        a = registry.get_client("/a")
+        b = registry.get_client("/b")
+        c = registry.get_client("/c")
+        assert registry.get_client("/a") is a
+        registry.get_client("/d")
+
+        assert registry.get_client("/a") is a
+        assert registry.get_client("/c") is c
+        assert registry.get_client("/b") is not b
+
+    def test_evicted_client_closed_once_and_rebuilt(self, monkeypatch):
+        registry = self._registry()
+        first = registry.get_client("/a")
+        closed = []
+        monkeypatch.setattr(first, "close", lambda: closed.append(1))
+        registry.get_client("/b")
+        registry.get_client("/c")
+        assert closed == []
+        registry.get_client("/d")
+
+        assert closed == [1]
+        again = registry.get_client("/a")
+        assert again is not first
+        assert closed == [1]
+
+    def test_seeded_default_is_pinned(self):
+        registry = self._registry()
+        seeded = MagicMock()
+        registry.seed_default(seeded)
+        for i in range(20):
+            registry.get_client(f"/p{i}")
+
+        assert len(registry._clients) == 3
+        assert registry.get_client(None) is seeded
+        seeded.close.assert_not_called()
 
 
 class TestDescribe:
