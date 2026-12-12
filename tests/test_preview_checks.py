@@ -2027,7 +2027,7 @@ def test_converter_escaped_shapes_pass_the_gate(
         # check, and blocks.
         (
             "[![CI](u)](l)![cov](bad u)",
-            "[wiki:l [[Image(u)]]]![cov](bad u)",
+            '[wiki:l "[[Image(u)]]"]![cov](bad u)',
             '<p><a href="/wiki/l"><img src="u" /></a>[cov](bad u)</p>',
         ),
     ],

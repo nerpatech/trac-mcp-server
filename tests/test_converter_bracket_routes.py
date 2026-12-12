@@ -86,11 +86,11 @@ ROWS = {
     ),
     "escaped in a link label, escaped close": (
         "[x\\[0\\]](http://e.com)",
-        "[http://e.com x[0]]",
+        '[http://e.com "x[0]"]',
     ),
     "escaped quoted in a link label": (
         "[x\\['a'\\]](http://e.com)",
-        "[http://e.com x['a']]",
+        "[http://e.com \"x['a']\"]",
     ),
     "typed bang before an escaped shape": ("x!\\['a']", "x!!['a']"),
     "typed bang before a shape": ("x!['a']", "x!!['a']"),
@@ -210,31 +210,31 @@ LABELS = {
     # numeric shapes).
     "quoted after a bare colon in a label": (
         "[see x:['a'] y](http://e.com)",
-        "[http://e.com see x:['a'] y]",
+        "[http://e.com \"see x:['a'] y\"]",
     ),
     "numeric after a bare colon in a label": (
         "[see x:[0] y](http://e.com)",
-        "[http://e.com see x:[0] y]",
+        '[http://e.com "see x:[0] y"]',
     ),
     "numeric in a label": (
         "[a [0] b](http://e.com)",
-        "[http://e.com a [0] b]",
+        '[http://e.com "a [0] b"]',
     ),
     "escaped numeric after a bare colon in a label": (
         "[see x:\\[0\\] y](http://e.com)",
-        "[http://e.com see x:[0] y]",
+        '[http://e.com "see x:[0] y"]',
     ),
     "escaped quoted after a bare colon in a label": (
         "[see x:\\['a'\\] y](http://e.com)",
-        "[http://e.com see x:['a'] y]",
+        "[http://e.com \"see x:['a'] y\"]",
     ),
     "quoted in a label": (
         "[see x['a'] y](http://e.com)",
-        "[http://e.com see x['a'] y]",
+        "[http://e.com \"see x['a'] y\"]",
     ),
     "quoted holding a link in a label": (
         "[see x['wiki:Foo'] y](http://e.com)",
-        "[http://e.com see x['wiki:Foo'] y]",
+        "[http://e.com \"see x['wiki:Foo'] y\"]",
     ),
 }
 
