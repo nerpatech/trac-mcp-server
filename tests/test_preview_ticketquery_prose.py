@@ -81,8 +81,10 @@ def test_same_text_in_authored_prose_still_fires_blocking():
 
 
 def test_tail_after_the_stripped_table_stays_prose_and_fires():
-    html = (
-        TABLE.replace("{SUMMARY}", "neutral") + f"after {MD_LINK} text"
+    # The text sits inside the wrapping <div>, directly after </table>,
+    # so it is the stripped element's own tail (not the div's).
+    html = TABLE.replace("{SUMMARY}", "neutral").replace(
+        "</table></div>", f"</table>after {MD_LINK} text</div>"
     )
     facts = extract_facts(html)
     assert MD_LINK in facts.prose_text
@@ -91,7 +93,9 @@ def test_tail_after_the_stripped_table_stays_prose_and_fires():
 
 def test_tail_after_the_stripped_dl_stays_prose():
     facts = extract_facts(
-        DL.replace("{SUMMARY}", "neutral") + "tail words"
+        DL.replace("{SUMMARY}", "neutral").replace(
+            "</dl></div>", "</dl>tail words</div>"
+        )
     )
     assert "tail words" in facts.prose_text
 
