@@ -213,12 +213,12 @@ INNER_LINK_IN_LABEL = {
     "inline destination": (
         "[x[0] [b](http://u)](http://v)",
         "[x![0] [http://u b]](http://v)",
-        "[http://v x[0] [b](http://u)]",
+        '[http://v "x[0] [b](http://u)"]',
     ),
     "reference label": (
         "[[0] [b](http://u)][r]\n\n[r]: http://r",
         "[![0] [http://u b]][http://r r]",
-        "[http://r [0] [b](http://u)]",
+        '[http://r "[0] [b](http://u)"]',
     ),
 }
 

@@ -341,7 +341,7 @@ def test_an_outer_opener_that_an_inner_link_deactivates_keeps_its_escape():
         )
     else:
         assert markdown_to_tracwiki(md) == (
-            "[http://v 'a' [b](http://u)]"
+            "[http://v \"'a' [b](http://u)\"]"
         )
 
 
@@ -399,9 +399,10 @@ def test_an_emphasis_delimiter_ends_the_scheme_run_token(
 
 
 def test_a_quoted_bracket_beside_an_inner_link_keeps_its_escape():
-    """The shape is escaped inside a label either way; on 3.4 the inner
-    link deactivates the outer opener, which carries no escape of its own
-    here (it is not a shape)."""
+    """On 3.4 the inner link deactivates the outer opener, which carries
+    no escape of its own here (it is not a shape), so the shape is prose
+    and escaped. On 3.2/3.3 the outer link wins: the shape is bare in its
+    label, which is quoted because it holds a `]` (#265)."""
     md = "[x['a'] [b](http://u)](http://v)"
     if _DEFERRED_LINK_CLOSE:
         assert markdown_to_tracwiki(md) == (
@@ -409,7 +410,7 @@ def test_a_quoted_bracket_beside_an_inner_link_keeps_its_escape():
         )
     else:
         assert markdown_to_tracwiki(md) == (
-            "[http://v x!['a'] [b](http://u)]"
+            "[http://v \"x['a'] [b](http://u)\"]"
         )
 
 
