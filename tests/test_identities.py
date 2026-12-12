@@ -167,6 +167,27 @@ class TestLoadIdentities:
         with pytest.raises(ValueError, match="no token"):
             load_identities()
 
+    @pytest.mark.parametrize(
+        "token_yaml", ["12345", "[a, b]"], ids=["int", "list"]
+    )
+    def test_non_string_token_raises(
+        self, tmp_path, monkeypatch, token_yaml
+    ):
+        """YAML ``token: 12345`` is an int; it would make the auth
+        middleware's compare raise on every request (#282)."""
+        identities_file = tmp_path / "identities.yml"
+        identities_file.write_text(
+            "identities:\n"
+            "  alice:\n"
+            f"    token: {token_yaml}\n"
+            "    username: alice-trac\n"
+            "    password: alice-pw\n"
+        )
+        monkeypatch.setenv("TRAC_IDENTITIES", str(identities_file))
+
+        with pytest.raises(ValueError, match="alice.*not a string"):
+            load_identities()
+
     def test_duplicate_token_raises(self, tmp_path, monkeypatch):
         identities_file = tmp_path / "identities.yml"
         identities_file.write_text(

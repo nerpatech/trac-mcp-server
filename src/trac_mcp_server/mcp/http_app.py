@@ -127,6 +127,15 @@ class BearerAuthMiddleware:
     ``"static"``. ``caller_identity`` refuses a request with no mark when
     identities are configured, so the static-token path keeps resolving
     to the default credentials only because it is marked here.
+
+    Trac /trac_mcp_server #282: tokens are compared as bytes. The
+    presented credential is the header's wire bytes (Starlette decodes
+    latin-1, so ``.encode("latin-1")`` restores them) and the configured
+    tokens are UTF-8 encoded, so a non-ASCII token is a 401 or a match,
+    never the ``TypeError`` ``compare_digest`` raises on a non-ASCII
+    ``str``. The header read is ``Headers(scope=scope).get``, so with
+    duplicate ``Authorization`` headers the first is the one checked,
+    the same as ``OidcTokenRequiredMiddleware``.
     """
 
     def __init__(
@@ -138,6 +147,11 @@ class BearerAuthMiddleware:
         self._app = app
         self._token = token
         self._identities = identities or {}
+        self._token_bytes = token.encode("utf-8") if token else None
+        self._identity_tokens = [
+            (candidate.encode("utf-8"), candidate_identity)
+            for candidate, candidate_identity in self._identities.items()
+        ]
 
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
@@ -150,11 +164,9 @@ class BearerAuthMiddleware:
             await self._app(scope, receive, send)
             return
 
-        headers = dict(scope["headers"])
-        auth_header = headers.get(b"authorization", b"").decode(
-            "latin-1"
-        )
+        auth_header = Headers(scope=scope).get("authorization", "")
         scheme, _, credential = auth_header.partition(" ")
+        credential_bytes = credential.encode("latin-1")
 
         # Compare against every configured token -- the static one AND
         # every identity's -- rather than looking one up in a dict and
@@ -163,15 +175,17 @@ class BearerAuthMiddleware:
         matched = False
         identity: Identity | None = None
         if scheme.lower() == "bearer":
-            if self._token and secrets.compare_digest(
-                credential, self._token
+            if self._token_bytes and secrets.compare_digest(
+                credential_bytes, self._token_bytes
             ):
                 matched = True
             for (
                 candidate_token,
                 candidate_identity,
-            ) in self._identities.items():
-                if secrets.compare_digest(credential, candidate_token):
+            ) in self._identity_tokens:
+                if secrets.compare_digest(
+                    credential_bytes, candidate_token
+                ):
                     matched = True
                     identity = candidate_identity
 

@@ -232,6 +232,37 @@ async def _assert_two_sessions_never_cross_identities(
     )
 
 
+def _raw_get_status(port: int, auth_value: bytes) -> int:
+    """Send one raw HTTP/1.1 request over a real socket with the given
+    Authorization value (bytes, so non-ASCII goes out unmodified) and
+    return the status code of the response."""
+    request = (
+        b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:"
+        + str(port).encode()
+        + b"\r\nAuthorization: "
+        + auth_value
+        + b"\r\nConnection: close\r\n\r\n"
+    )
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(request)
+        data = b""
+        while chunk := s.recv(4096):
+            data += chunk
+    return int(data.split(b" ", 2)[1])
+
+
+class TestNonAsciiBearerTokenRealSocket:
+    """Trac /trac_mcp_server #282: a non-ASCII bearer token over a real
+    socket is a 401, not the 500 the str compare_digest raised."""
+
+    def test_non_ascii_token_is_401_not_500(self):
+        port = _free_port()
+        with _running_app(
+            _make_identity_probe_server(), _probe_server_config(port)
+        ):
+            assert _raw_get_status(port, b"Bearer t\xc3\xa9st") == 401
+
+
 class TestConcurrentSessionsHermetic:
     """Real uvicorn + real streamablehttp_client, no TestClient/AsyncMock.
 
