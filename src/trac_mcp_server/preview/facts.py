@@ -73,7 +73,14 @@ class PreviewFacts:
         prose_text: Like ``plain_text``, but excluding ``<pre>``/``<code>``
             subtrees -- a page that legitimately documents TracWiki syntax
             inside a code block must not trip a scan for that same syntax
-            surviving in prose (ticket #55).
+            surviving in prose (ticket #55). Also excludes the result
+            wrappers of a ``[[TicketQuery]]`` macro (``<table
+            class="listing tickets">`` and ``<dl class="wiki compact">``):
+            macro output is other documents' text (another ticket's
+            summary), which the page's author did not write and cannot
+            fix in the source (ticket #260). Only TicketQuery is excluded:
+            on a sweep of both stores no other macro put another
+            document's text on an authored page.
     """
 
     anchors: tuple[Anchor, ...] = field(default_factory=tuple)
@@ -139,6 +146,12 @@ def extract_facts(rendered_html: str) -> PreviewFacts:
     # and silently eats that adjacent prose (found live: text right
     # after an empty `<code></code>` vanished from prose_text entirely).
     strip_elements(prose_tree, "pre", "code", with_tail=False)
+    # TicketQuery output is other tickets' text: the author cannot fix a
+    # summary from this page's source, so the render checks must not read
+    # it (#260). `strip_elements` takes tags, not classes, hence the
+    # xpath; whole class tokens, so `wiki` tables/lists stay prose.
+    for el in prose_tree.xpath(_TICKETQUERY_XPATH):
+        _remove_keeping_tail(el)
     prose_text = prose_tree.text_content()
 
     return PreviewFacts(
@@ -149,6 +162,32 @@ def extract_facts(rendered_html: str) -> PreviewFacts:
         code_blocks=code_blocks,
         prose_text=prose_text,
     )
+
+
+_TICKETQUERY_XPATH = (
+    "//table[contains(concat(' ', normalize-space(@class), ' '), ' listing ')"
+    " and contains(concat(' ', normalize-space(@class), ' '), ' tickets ')]"
+    " | //dl[contains(concat(' ', normalize-space(@class), ' '), ' compact ')]"
+)
+
+
+def _remove_keeping_tail(el) -> None:
+    """Remove ``el`` from its tree, leaving its tail text in place.
+
+    Same contract as ``strip_elements(..., with_tail=False)``: the text
+    right after the element is prose and moves to the previous sibling's
+    tail (or the parent's text).
+    """
+    parent = el.getparent()
+    if parent is None:
+        return
+    if el.tail:
+        prev = el.getprevious()
+        if prev is not None:
+            prev.tail = (prev.tail or "") + el.tail
+        else:
+            parent.text = (parent.text or "") + el.tail
+    parent.remove(el)
 
 
 def _is_highlighted_code_block(pre) -> bool:
