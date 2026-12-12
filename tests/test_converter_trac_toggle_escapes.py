@@ -205,7 +205,7 @@ class TestOtherBlocks:
     def test_a_linked_image_is_untouched(self):
         assert (
             markdown_to_tracwiki("[![a^b](http://x/i.png)](http://x/p)")
-            == "[http://x/p [[Image(http://x/i.png)]]]"
+            == '[http://x/p "[[Image(http://x/i.png)]]"]'
         )
 
 

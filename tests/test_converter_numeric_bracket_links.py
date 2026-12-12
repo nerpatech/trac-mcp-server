@@ -148,7 +148,7 @@ def test_a_link_label_holding_a_numeric_bracket_gets_no_escape():
     """Pinned to master: the escape would show as a visible `!` inside a
     Trac bracket-link label, and the bare form links nothing."""
     assert markdown_to_tracwiki("[a [0] b](http://x)") == (
-        "[http://x a [0] b]"
+        '[http://x "a [0] b"]'
     )
 
 
@@ -163,11 +163,11 @@ DEFERRED_CLOSE = {
     # close the link's own opener early.
     "inside a real link label": (
         "[x[0] docs](http://e.com)",
-        "[http://e.com x[0] docs]",
+        '[http://e.com "x[0] docs"]',
     ),
     "inside a real link label, then prose": (
         "[x[0] z](http://e.com) and a[1]",
-        "[http://e.com x[0] z] and a![1]",
+        '[http://e.com "x[0] z"] and a![1]',
     ),
     # `!` before a shape is a typed literal, but before a real image it is
     # the image marker.

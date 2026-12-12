@@ -444,6 +444,53 @@ def _decode_char_refs(text: str) -> str:
     return _CHAR_REF_RE.sub(_decode_char_ref, text)
 
 
+def _link_is_bracket(url: str) -> bool:
+    """True when `link()` writes `url` as a Trac bracket link, False for
+    the `[text](url)` fallback (a sentinel such as ``foo:bar``, whose
+    label is prose). Wiki page names never contain ":" -- Trac reserves it
+    for the resolvers in TRACLINK_SCHEMES -- so a ":" left after the
+    known forms means the url is not a page path. `render_tokens` and
+    `link()` both call this, so they cannot disagree (ticket #265)."""
+    if url.startswith(
+        ("http://", "https://", "ftp://", "mailto:", "#", "//")
+    ):
+        return True
+    traclink = SCHEME_RE.match(url)
+    if (
+        traclink
+        and traclink.group("scheme").lower() in TRACLINK_SCHEMES
+    ):
+        return True
+    return ":" not in url
+
+
+_QUOTED_LABEL_RE = re.compile(r"\"[^\"]+\"|'[^']+'")
+
+
+def _bracket_link(target: str, label: str) -> str:
+    """Write a Trac bracket link `target` with `label` (ticket #265).
+
+    Trac ends an unquoted label at the first ``]``, and a label that is
+    exactly one quoted string shows the quotes' content, so a label holding
+    ``]`` or being one quoted string is written quoted: ``"label"`` if it
+    has no ``"``, else ``'label'`` if it has no ``'``, else the
+    double-bracket form ``[[target|label]]``. In that last form a label
+    ending in ``]`` gets one space appended before the closing brackets
+    and any ``]]`` inside is written ``] ]``, so the residue costs one
+    visible space. Any other label is written bare."""
+    if "]" not in label and not _QUOTED_LABEL_RE.fullmatch(label):
+        return f"[{target} {label}]"
+    if '"' not in label:
+        return f'[{target} "{label}"]'
+    if "'" not in label:
+        return f"[{target} '{label}']"
+    while "]]" in label:
+        label = label.replace("]]", "] ]")
+    if label.endswith("]"):
+        label += " "
+    return f"[[{target}|{label}]]"
+
+
 def _unescape_camelcase(text: str) -> str:
     """Undo `text()`'s CamelCase `!`-escaping for a link's display text.
 
@@ -1634,7 +1681,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         it, the run's start counting as a token boundary. The escape is the
         renderers' (`_bracket_escape`); a shape after a `taken` scheme run
         is left as it is and is not listed, and none is listed inside a
-        link's label, where a shape is written bare. A shape the bracket
+        link's label, where a shape is written bare and `link()` quotes the
+        label, since Trac ends an unquoted label at the first `]`
+        (`_bracket_link`, ticket #265). A shape the bracket
         rules took is a non-text token and never arrives here, so none is
         escaped twice."""
         if self._link_depth or "[" not in text:
@@ -1689,7 +1738,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         `!` shows and Trac's shref cannot take the bracket; ticket #258),
         else `!`. Inside a link's label none: Trac formats nothing there, so
         a `!` shows (`[http://e.com see x!['a'] y]` shows `see x!['a'`, and
-        a macro cannot sit there either), and the bare shape links nothing."""
+        a macro cannot sit there either), and the bare shape links nothing. The
+        shape is bare AND its label is quoted by `link()` (`_bracket_link`):
+        Trac ends an unquoted label at the first `]` (ticket #265)."""
         if self._link_depth:
             return ""
         if kind == "bare_colon":
@@ -1713,8 +1764,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         """Render a numeric changeset or log bracket shape found in prose
         (`_parse_numeric_bracket`, ticket #249) with Trac's `!` escape, so
         Trac shows ``x[0]`` as text instead of a changeset link; bare
-        inside a link's label (`_bracket_escape`). See `quoted_bracket`
-        for `kind` and the decoding."""
+        inside a link's label, where `link()` also quotes the label
+        (`_bracket_escape`, `_bracket_link`). See `quoted_bracket` for
+        `kind` and the decoding."""
         return self._decoded_shape(text, kind, _NUMERIC_BRACKET_LINK_RE)
 
     def _decoded_shape(
@@ -2184,63 +2236,49 @@ class TracWikiRenderer(mistune.BaseRenderer):
                   [url text] for already-resolved TracLinks (wiki:, ticket:, ...)
                   [wiki:page text] for internal wiki pages
 
+        Trac ends an unquoted label at the first ``]`` and reads a label
+        that is one quoted string as the quotes' content, so such a label
+        is written quoted (`_bracket_link`, ticket #265).
+
         Refuses non-URL-shaped "links" (e.g., sentinels like ``auto-pm:``)
         so state-marker syntax such as ``[auto-pm: state NEEDS_CODE]``
         is kept as typed instead of getting mangled into a broken
         TracWiki link.
         """
+        # The fallback form is prose: its label keeps every prose escape
+        # (`render_tokens` did not raise `_link_depth` for it).
+        if not _link_is_bracket(url):
+            return f"[{text}]({url})"
+
         # A link's label is opaque to Trac's WikiFormatting -- undo any
         # CamelCase "!"-escaping text() applied before it knew this text
         # was headed into a link rather than plain prose (ticket #27).
         text = _unescape_camelcase(text)
 
-        # External URLs - no prefix needed
-        if url.startswith(("http://", "https://", "ftp://", "mailto:")):
-            return f"[{url} {text}]"
-
-        # Anchor-only links - keep as-is
-        if url.startswith("#"):
-            return f"[{url} {text}]"
-
-        # Server-relative targets (`//other_instance/ticket/13`) are the
-        # sanctioned way to link across Trac instances on the same host
-        # without hardcoding scheme/host/port. A leading "//" with no
-        # scheme is a valid URL reference (protocol-relative in the
-        # general case, server-relative as Trac uses it) -- pass it
-        # through verbatim rather than falling into the "no ':'" internal
-        # wiki-page branch below, which would wrongly wiki:-prefix it into
-        # a dead link (ticket #40).
-        if url.startswith("//"):
-            return f"[{url} {text}]"
-
-        # Already-resolved TracLinks (`wiki:Page`, `ticket:42`,
-        # `source:trunk/f.py`, ...) are valid TracWiki targets as they
-        # stand — emit them verbatim; wrapping one in a second `wiki:`
-        # prefix would corrupt it (ticket #17).
+        # Only a TracLink scheme url can take the short `[target]` form
+        # (`<wiki:Page>` autolinks arrive with text == url).
         traclink = SCHEME_RE.match(url)
         if (
             traclink
             and traclink.group("scheme").lower() in TRACLINK_SCHEMES
+            and not url.startswith(
+                ("http://", "https://", "ftp://", "mailto:")
+            )
         ):
-            # `<wiki:Page>` autolinks arrive with text == url; `[target]`
-            # is the tidier equivalent of `[target target]`.
-            if text == url:
-                return f"[{url}]"
-            return f"[{url} {text}]"
+            return (
+                f"[{url}]" if text == url else _bracket_link(url, text)
+            )
 
-        # Refuse non-URL-shaped "links". A real URL or wiki link either
-        # starts with a known scheme (handled above), is an anchor
-        # (handled above), or is a wiki-page-shaped path. Wiki page names
-        # never contain ":" — Trac reserves it for the resolvers listed in
-        # TRACLINK_SCHEMES — so any ":" still present here means the url
-        # is a sentinel like "auto-pm:" or "foo:bar", not a page path.
-        # Emit the original Markdown link syntax verbatim so the text is
-        # preserved downstream rather than wrapped as a broken wiki link.
-        if ":" in url:
-            return f"[{text}]({url})"
+        if (
+            url.startswith(
+                ("http://", "https://", "ftp://", "mailto:", "#", "//")
+            )
+            or traclink
+        ):
+            return _bracket_link(url, text)
 
         # Internal wiki links - add wiki: prefix
-        return f"[wiki:{url} {text}]"
+        return _bracket_link(f"wiki:{url}", text)
 
     def image(self, text: str, url: str, title=None) -> str:
         """Render image.
@@ -2712,9 +2750,15 @@ class TracWikiRenderer(mistune.BaseRenderer):
                     # Used by table_cell tokens
                     text = token["text"]
                 elif "children" in token:
-                    if token_type == "link":
-                        # A link's label is where a numeric bracket shape
-                        # is not escaped (`numeric_bracket`).
+                    if token_type == "link" and _link_is_bracket(
+                        (attrs or {}).get("url", "")
+                    ):
+                        # The label of a Trac bracket link is where a
+                        # bracket shape is written bare (`numeric_bracket`)
+                        # and `link()` quotes the label when it holds a `]`
+                        # (`_bracket_link`). The fallback form
+                        # `[text](url)` is prose, so its label gets every
+                        # prose escape and is not counted here.
                         self._link_depth += 1
                         try:
                             text = self.render_tokens(

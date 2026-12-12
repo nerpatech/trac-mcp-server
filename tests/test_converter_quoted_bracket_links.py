@@ -82,7 +82,7 @@ def test_a_fenced_code_block_is_unchanged():
 def test_a_markdown_inline_link_with_a_quoted_label_is_unchanged():
     """`(?!\\()` leaves a real Markdown link to mistune."""
     assert markdown_to_tracwiki('["T"](https://e.com)') == (
-        '[https://e.com "T"]'
+        "[https://e.com '\"T\"']"
     )
 
 
@@ -107,7 +107,7 @@ MASTER_SAME = {
     ),
     "autolink": (
         "<http://x/['a']>",
-        "[http://x/%5B%27a%27%5D http://x/['a']]",
+        "[http://x/%5B%27a%27%5D \"http://x/['a']\"]",
     ),
     "bare url": (
         "see https://e.com/a['b'] now",
@@ -115,15 +115,15 @@ MASTER_SAME = {
     ),
     "full reference link with a quoted label": (
         '["T"][id]\n\n[id]: http://x',
-        '[http://x "T"]',
+        "[http://x '\"T\"']",
     ),
     "shortcut reference link with a quoted label": (
         'see ["a"] y\n\n["a"]: http://x',
-        'see [http://x "a"] y',
+        "see [http://x '\"a\"'] y",
     ),
     "collapsed reference link with a quoted label": (
         '["T"][] y\n\n["t"]: http://x',
-        '[http://x "T"] y',
+        "[http://x '\"T\"'] y",
     ),
     "link title": ("[t](http://x \"d['k']\")", "[http://x t]"),
     "reference link with a quoted label": (
@@ -170,7 +170,7 @@ def test_a_link_label_holding_a_quoted_bracket():
     `[http://e.com see x!['a'] y]` shows `see x!['a'`; #258 review,
     finding 6). It was `d!["k"]` before."""
     assert markdown_to_tracwiki('[d["k"] docs](http://x)') == (
-        '[http://x d["k"] docs]'
+        "[http://x 'd[\"k\"] docs']"
     )
 
 
@@ -186,13 +186,16 @@ LINKS_FIRST = {
         "handlers!['get'](req, resp)",
     ),
     "call with a space": ("f['k'](a b)", "f!['k'](a b)"),
-    "real inline link": ("['T'](https://e.com)", "[https://e.com 'T']"),
+    "real inline link": (
+        "['T'](https://e.com)",
+        "[https://e.com \"'T'\"]",
+    ),
     # Pinned to the converter before #241 (34eb0a9^1): a real link directly
     # after a `word:` is converted, the scheme-run check applies only to
     # the escape.
     "real inline link after a colon": (
         "Note:['a'](http://x)",
-        "Note:[http://x 'a']",
+        "Note:[http://x \"'a'\"]",
     ),
 }
 
@@ -281,13 +284,13 @@ def test_a_scheme_run_before_the_shape_skips_the_escape(markdown, wiki):
 DEFERRED_CLOSE = {
     "inside a real link label": (
         "[x['a'] z](http://e.com)",
-        "[http://e.com x['a'] z]",
+        "[http://e.com \"x['a'] z\"]",
     ),
     # The shape inside the label holds a nested bracket, so the label of
     # the outer link is not a plain run of text.
     "nested brackets in a real link label": (
         "['a' [b]](http://e.com)",
-        "[http://e.com 'a' [b]]",
+        "[http://e.com \"'a' [b]\"]",
     ),
     "a real image after a bang": (
         "![a['k']](http://e.com/i.png)",
@@ -360,7 +363,7 @@ EMPHASIS_BOUNDARY = {
     ),
     "scheme run inside a bracketed label": (
         "[*x:['a']*](http://v)",
-        "[http://v ''x:['a']'']",
+        "[http://v \"''x:['a']''\"]",
     ),
     "word before the opening delimiter": (
         "a*x:['a']*",
