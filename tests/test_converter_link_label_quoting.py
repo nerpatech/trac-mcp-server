@@ -59,6 +59,18 @@ ROWS = {
         "[x [0]](//trac_test/ticket/1)",
         '[//trac_test/ticket/1 "x [0]"]',
     ),
+    "code span holding a bracket": (
+        "[`x[0]`](http://h)",
+        '[http://h "`x[0]`"]',
+    ),
+    "inner link holding a bracket": (
+        "[see [wiki:Foo bar] x](http://h)",
+        '[http://h "see [wiki:Foo bar] x"]',
+    ),
+    "code span with a double quote and a bracket": (
+        "[x[0] `a\"b`](http://h)",
+        "[http://h 'x[0] `a\"b`']",
+    ),
     "internal page": ("[x [0]](Page)", '[wiki:Page "x [0]"]'),
 }
 

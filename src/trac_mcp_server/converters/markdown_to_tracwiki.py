@@ -2255,6 +2255,11 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # was headed into a link rather than plain prose (ticket #27).
         text = _unescape_camelcase(text)
 
+        # The label is final only with its stashed code spans, macros and
+        # links put back: a `]` or `"` inside one decides the quoting
+        # (`_bracket_link`), so it must be visible here (ticket #265).
+        text = _restore_bracket_syntax(text, self._placeholders)
+
         # Only a TracLink scheme url can take the short `[target]` form
         # (`<wiki:Page>` autolinks arrive with text == url).
         traclink = SCHEME_RE.match(url)
