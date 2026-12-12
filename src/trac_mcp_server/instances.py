@@ -18,6 +18,7 @@ import dataclasses
 import logging
 import os
 import threading
+from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -351,6 +352,10 @@ def _identities_configured(scope: Mapping[str, Any]) -> bool:
     return bool(getattr(state, IDENTITIES_CONFIGURED_STATE, False))
 
 
+# LRU cap on the registry's client cache, one entry per distinct key (#283).
+_MAX_CACHED_CLIENTS = 256
+
+
 class InstanceRegistry:
     """Resolves an optional ``instance`` argument to a Config, with caching.
 
@@ -382,9 +387,13 @@ class InstanceRegistry:
         self._declared = declared
         # Keyed by (url, username, password, allowlist) -- see
         # get_client() (#102, #110).
-        self._clients: dict[
+        self._clients: OrderedDict[
             tuple[str, str, str, frozenset[str] | None], TracClient
-        ] = {}
+        ] = OrderedDict()
+        # Key of the client seed_default() installed; never evicted (#283).
+        self._pinned_key: (
+            tuple[str, str, str, frozenset[str] | None] | None
+        ) = None
         self._lock = threading.Lock()
         self._sources = _instance_source_paths()
         self._mtimes = self._snapshot_mtimes()
@@ -629,6 +638,11 @@ class InstanceRegistry:
         (ticket #110): the client's Config carries the scope its probes
         enforce, so two callers with the same credentials but different
         scopes must not share one.
+
+        The cache is LRU-capped at ``_MAX_CACHED_CLIENTS`` (#283): past
+        the cap the least recently used client is evicted and closed, the
+        client installed by ``seed_default`` is pinned and never evicted,
+        and a later call for an evicted key just builds a new client.
         """
         config = self.resolve(name, identity)
         key = (
@@ -637,12 +651,24 @@ class InstanceRegistry:
             config.password,
             config.allowed_instances,
         )
+        evicted = None
         with self._lock:
             client = self._clients.get(key)
-            if client is None:
-                client = TracClient(config)
-                self._clients[key] = client
-            return client
+            if client is not None:
+                self._clients.move_to_end(key)
+                return client
+            client = TracClient(config)
+            self._clients[key] = client
+            if len(self._clients) > _MAX_CACHED_CLIENTS:
+                oldest = next(
+                    (k for k in self._clients if k != self._pinned_key),
+                    None,
+                )
+                if oldest is not None:
+                    evicted = self._clients.pop(oldest)
+        if evicted is not None:
+            evicted.close()
+        return client
 
     def seed_default(self, client: TracClient) -> None:
         """Install the lifespan-built client under the default key.
@@ -658,6 +684,7 @@ class InstanceRegistry:
         )
         with self._lock:
             self._clients[key] = client
+            self._pinned_key = key
 
     @property
     def write_gate(self) -> bool:
