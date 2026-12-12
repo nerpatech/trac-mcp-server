@@ -68,12 +68,12 @@ ROWS = {
         '[http://h "see [wiki:Foo bar] x"]',
     ),
     "code span with a double quote and a bracket": (
-        "[x[0] `a\"b`](http://h)",
+        '[x[0] `a"b`](http://h)',
         "[http://h 'x[0] `a\"b`']",
     ),
     "label with both quote kinds around words": (
         '["a" or "b"](http://h)',
-        "[http://h '\"a\" or \"b\"']",
+        '[http://h \'"a" or "b"\']',
     ),
     "emphasis label starts and ends with a quote": (
         "[*x*](http://h)",
@@ -86,6 +86,10 @@ ROWS = {
     "lone double quote label": (
         '[\\"](http://h)',
         "[http://h '\"']",
+    ),
+    "quote-bounded label with an inner apostrophe and bracket": (
+        '["it\'s [0]"](http://h)',
+        '[[http://h|"it\'s [0]" ]]',
     ),
     "internal page": ("[x [0]](Page)", '[wiki:Page "x [0]"]'),
 }

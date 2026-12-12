@@ -477,12 +477,14 @@ def _bracket_link(target: str, label: str) -> str:
     Trac ends an unquoted label at the first ``]``, and a label that
     starts and ends with the same quote character (`_trac_unquotes`) shows
     the quotes' content, so a label holding ``]`` or meeting that
-    condition is written quoted: ``"label"`` if it
-    has no ``"``, else ``'label'`` if it has no ``'``, else the
-    double-bracket form ``[[target|label]]``. In that last form a label
-    ending in ``]`` gets one space appended before the closing brackets
-    and any ``]]`` inside is written ``] ]``, so the residue costs one
-    visible space. Any other label is written bare."""
+    condition is written quoted: ``"label"`` if it has no ``"``, else
+    ``'label'`` if it has no ``'``, else the double-bracket form
+    ``[[target|label]]``. Trac applies the same unquote to that form, so
+    there a label ending in ``]`` or meeting the condition gets one space
+    appended before the closing brackets (``"it's [0]" `` shows
+    ``"it's [0]"``), and any ``]]`` inside is written ``] ]``. Those two
+    padding cases and the split cost one visible space.
+    Any other label is written bare."""
     if "]" not in label and not _trac_unquotes(label):
         return f"[{target} {label}]"
     if '"' not in label:
@@ -491,7 +493,7 @@ def _bracket_link(target: str, label: str) -> str:
         return f"[{target} '{label}']"
     while "]]" in label:
         label = label.replace("]]", "] ]")
-    if label.endswith("]"):
+    if label.endswith("]") or _trac_unquotes(label):
         label += " "
     return f"[[{target}|{label}]]"
 
