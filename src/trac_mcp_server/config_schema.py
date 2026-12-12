@@ -281,7 +281,9 @@ class ServerConfig(BaseModel):
         ),
     )
 
-    model_config = {"frozen": True}
+    # The default error text echoes the offending input, which would print a
+    # non-string auth_token (Trac /trac_mcp_server #282).
+    model_config = {"frozen": True, "hide_input_in_errors": True}
 
 
 class LoggingConfig(BaseModel):

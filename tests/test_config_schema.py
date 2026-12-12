@@ -172,6 +172,12 @@ class TestServerConfig:
         with pytest.raises(ValidationError):
             config.port = 9999
 
+    def test_non_string_auth_token_error_does_not_echo_token(self):
+        """A bare-number static token is refused without printing it."""
+        with pytest.raises(ValidationError) as excinfo:
+            ServerConfig(auth_token=11112222)  # type: ignore[arg-type]
+        assert "11112222" not in str(excinfo.value)
+
 
 # ---------------------------------------------------------------------------
 # LoggingConfig tests
