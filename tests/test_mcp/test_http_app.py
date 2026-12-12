@@ -363,6 +363,105 @@ async def _call_middleware(
     return sent
 
 
+async def _call_middleware_raw(
+    middleware: BearerAuthMiddleware,
+    raw_headers: list[tuple[bytes, bytes]],
+) -> list[dict]:
+    """Like ``_call_middleware`` but with the header list given as raw
+    wire bytes, so a test can send bytes a ``str`` token cannot spell
+    and duplicate headers."""
+    sent: list[dict] = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "path": "/mcp", "headers": raw_headers}
+    await middleware(scope, _noop_receive, send)
+    return sent
+
+
+class TestBearerAuthMiddlewareHeaderBytes:
+    """Trac /trac_mcp_server #282: tokens compare as bytes, so a
+    non-ASCII credential is a 401 (not a TypeError 500), and the first
+    duplicate Authorization header is the one checked."""
+
+    _ALICE = Identity(name="alice", username="a", password="a-pw")
+
+    async def test_non_ascii_header_against_static_token_is_401(self):
+        middleware = BearerAuthMiddleware(
+            _RecordingApp(), token="token"
+        )
+        sent = await _call_middleware_raw(
+            middleware, [(b"authorization", b"Bearer t\xc3\xa9st")]
+        )
+        assert sent[0]["status"] == 401
+
+    async def test_non_ascii_header_with_identities_is_401(self):
+        middleware = BearerAuthMiddleware(
+            _RecordingApp(),
+            token="token",
+            identities={"tok-alice": self._ALICE},
+        )
+        sent = await _call_middleware_raw(
+            middleware, [(b"authorization", b"Bearer t\xc3\xa9st")]
+        )
+        assert sent[0]["status"] == 401
+
+    async def test_non_ascii_static_token_admitted_by_utf8_bytes(self):
+        app = _RecordingApp()
+        middleware = BearerAuthMiddleware(app, token="t\u00e9st")
+        sent = await _call_middleware_raw(
+            middleware, [(b"authorization", b"Bearer t\xc3\xa9st")]
+        )
+        assert sent[0]["status"] == 200
+        assert app.received_scope["trac_auth"] == "static"
+
+    async def test_non_ascii_identity_token_admitted_and_marked(self):
+        app = _RecordingApp()
+        middleware = BearerAuthMiddleware(
+            app, token=None, identities={"t\u00e9st": self._ALICE}
+        )
+        sent = await _call_middleware_raw(
+            middleware, [(b"authorization", b"Bearer t\xc3\xa9st")]
+        )
+        assert sent[0]["status"] == 200
+        assert app.received_scope["trac_identity"] is self._ALICE
+        assert app.received_scope["trac_auth"] == "identity"
+
+    async def test_latin1_only_byte_is_401(self):
+        middleware = BearerAuthMiddleware(
+            _RecordingApp(),
+            token="token",
+            identities={"tok-alice": self._ALICE},
+        )
+        sent = await _call_middleware_raw(
+            middleware, [(b"authorization", b"Bearer \xff")]
+        )
+        assert sent[0]["status"] == 401
+
+    async def test_first_of_duplicate_headers_wrong_is_401(self):
+        middleware = BearerAuthMiddleware(_RecordingApp(), token="good")
+        sent = await _call_middleware_raw(
+            middleware,
+            [
+                (b"authorization", b"Bearer wrong"),
+                (b"authorization", b"Bearer good"),
+            ],
+        )
+        assert sent[0]["status"] == 401
+
+    async def test_first_of_duplicate_headers_good_is_admitted(self):
+        middleware = BearerAuthMiddleware(_RecordingApp(), token="good")
+        sent = await _call_middleware_raw(
+            middleware,
+            [
+                (b"authorization", b"Bearer good"),
+                (b"authorization", b"Bearer wrong"),
+            ],
+        )
+        assert sent[0]["status"] == 200
+
+
 class TestBearerAuthMiddlewareIdentities:
     """BearerAuthMiddleware resolving a bearer token to zero, one, or
     many identities (ticket #102)."""

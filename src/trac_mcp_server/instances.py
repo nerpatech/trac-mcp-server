@@ -210,8 +210,9 @@ def load_identities() -> dict[str, Identity]:
         this ticket.
 
     Raises:
-        ValueError: An entry is missing a token/username/password, two
-            entries claim the same token, or an ``instances`` list is
+        ValueError: An entry is missing a token/username/password, has a
+            token that is not a string (YAML ``token: 12345`` is an int;
+            quote it), two entries claim the same token, or an ``instances`` list is
             empty or holds an entry that is neither a ``/path`` nor an
             http(s) URL.
     """
@@ -233,6 +234,12 @@ def load_identities() -> dict[str, Identity]:
         if not token or not str(token).strip():
             raise ValueError(
                 f"Identity '{name}' in TRAC_IDENTITIES has no token."
+            )
+        if not isinstance(token, str):
+            raise ValueError(
+                f"Identity '{name}' in TRAC_IDENTITIES has a token that "
+                "is not a string (YAML reads a bare number as an "
+                "integer); quote the value."
             )
         if not username or not str(username).strip():
             raise ValueError(
