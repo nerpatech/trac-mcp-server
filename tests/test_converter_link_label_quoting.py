@@ -71,6 +71,22 @@ ROWS = {
         "[x[0] `a\"b`](http://h)",
         "[http://h 'x[0] `a\"b`']",
     ),
+    "label with both quote kinds around words": (
+        '["a" or "b"](http://h)',
+        "[http://h '\"a\" or \"b\"']",
+    ),
+    "emphasis label starts and ends with a quote": (
+        "[*x*](http://h)",
+        "[http://h \"''x''\"]",
+    ),
+    "empty quoted label": (
+        '[\\"\\"](http://h)',
+        "[http://h '\"\"']",
+    ),
+    "lone double quote label": (
+        '[\\"](http://h)',
+        "[http://h '\"']",
+    ),
     "internal page": ("[x [0]](Page)", '[wiki:Page "x [0]"]'),
 }
 

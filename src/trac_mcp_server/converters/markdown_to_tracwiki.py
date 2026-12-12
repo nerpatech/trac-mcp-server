@@ -464,21 +464,26 @@ def _link_is_bracket(url: str) -> bool:
     return ":" not in url
 
 
-_QUOTED_LABEL_RE = re.compile(r"\"[^\"]+\"|'[^']+'")
+def _trac_unquotes(label: str) -> bool:
+    """Trac's own unquote condition for a link label: it is non-empty and
+    starts and ends with the same quote character, so a one-character
+    ``"`` counts and the quotes are dropped (ticket #265)."""
+    return bool(label) and label[0] in "'\"" and label[0] == label[-1]
 
 
 def _bracket_link(target: str, label: str) -> str:
     """Write a Trac bracket link `target` with `label` (ticket #265).
 
-    Trac ends an unquoted label at the first ``]``, and a label that is
-    exactly one quoted string shows the quotes' content, so a label holding
-    ``]`` or being one quoted string is written quoted: ``"label"`` if it
+    Trac ends an unquoted label at the first ``]``, and a label that
+    starts and ends with the same quote character (`_trac_unquotes`) shows
+    the quotes' content, so a label holding ``]`` or meeting that
+    condition is written quoted: ``"label"`` if it
     has no ``"``, else ``'label'`` if it has no ``'``, else the
     double-bracket form ``[[target|label]]``. In that last form a label
     ending in ``]`` gets one space appended before the closing brackets
     and any ``]]`` inside is written ``] ]``, so the residue costs one
     visible space. Any other label is written bare."""
-    if "]" not in label and not _QUOTED_LABEL_RE.fullmatch(label):
+    if "]" not in label and not _trac_unquotes(label):
         return f"[{target} {label}]"
     if '"' not in label:
         return f'[{target} "{label}"]'
