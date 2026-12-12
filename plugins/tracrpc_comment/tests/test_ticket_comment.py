@@ -10,6 +10,7 @@ import unittest
 import trac.ticket.web_ui  # noqa: F401
 from trac.core import TracError
 from trac.perm import PermissionError, PermissionSystem
+from trac.resource import Resource, ResourceNotFound
 from trac.test import EnvironmentStub, MockRequest
 from trac.ticket.model import Ticket
 from tracrpc_comment.ticket_comment import (
@@ -470,6 +471,61 @@ class PermissionRefusalTestCase(unittest.TestCase):
             self.rpc.getCommentHistory(
                 self._req("nobody"), ticket.id, 1
             )
+
+    # Existence oracle (#281): TICKET_VIEW is checked before the ticket or
+    # comment is loaded, so a caller who cannot view learns nothing.
+
+    def _calls(self):
+        """Each cnum-taking method as a callable of (req, id, cnum)."""
+        rpc = self.rpc
+        return {
+            "editComment": lambda r, i, c: rpc.editComment(
+                r, i, c, "x"
+            ),
+            "deleteComment": lambda r, i, c: rpc.deleteComment(r, i, c),
+            "getCommentHistory": lambda r, i, c: rpc.getCommentHistory(
+                r, i, c
+            ),
+            "replyToComment": lambda r, i, c: rpc.replyToComment(
+                r, i, c, "x"
+            ),
+        }
+
+    def _assert_permission_error(self, call, *args):
+        # ResourceNotFound and "Comment N not found" are not
+        # PermissionErrors, so this fails on the existence answers.
+        with self.assertRaises(PermissionError):
+            call(*args)
+
+    def test_nonexistent_ticket_is_a_permission_error_for_a_non_viewer(
+        self,
+    ):
+        self._lacks("nobody", Resource("ticket", 9999), "TICKET_VIEW")
+        for name, call in self._calls().items():
+            with self.subTest(method=name):
+                self._assert_permission_error(
+                    call, self._req("nobody"), 9999, 1
+                )
+        with self.subTest(method="getChangeAt"):
+            self._assert_permission_error(
+                self.rpc.getChangeAt, self._req("nobody"), 9999, "12345"
+            )
+
+    def test_nonexistent_comment_is_a_permission_error_for_a_non_viewer(
+        self,
+    ):
+        ticket = self._ticket_with_comment("alice")
+        self._lacks("nobody", ticket.resource, "TICKET_VIEW")
+        for name, call in self._calls().items():
+            with self.subTest(method=name):
+                self._assert_permission_error(
+                    call, self._req("nobody"), ticket.id, 99
+                )
+
+    def test_viewer_still_learns_a_ticket_does_not_exist(self):
+        self._grant("viewer", "TICKET_VIEW")
+        with self.assertRaises(ResourceNotFound):
+            self.rpc.getCommentHistory(self._req("viewer"), 9999, 1)
 
 
 if __name__ == "__main__":
