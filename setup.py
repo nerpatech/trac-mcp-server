@@ -14,9 +14,17 @@ untracked file exists (it may ship in the wheel, e.g. a new module under
 ``trac_mcp_server.version.release_sha()`` reads it back, and ``/healthz``
 reports it, so a deployed daemon can say which commit it runs.
 
-When the commit cannot be determined -- git is missing or fails, the
-directory is not itself a git checkout (an sdist), or the checkout has no
-commit -- no stamp is written and any stamp already in the build
+When ``root`` is not a git checkout -- git is missing, the directory is
+not itself a git checkout (an sdist, a Docker build context with no
+``.git``), or the checkout has no commit -- the stamp may instead come
+from the environment variable ``TRAC_MCP_RELEASE_SHA``
+(``docker build --build-arg RELEASE_SHA=...``): 40 lowercase hex,
+optionally followed by ``-dirty``. A real checkout always wins over the
+variable, and one where git fails midway is not "not a checkout", so it
+never falls back.
+
+When the commit cannot be determined -- git fails in a checkout, or none
+of the above yields a sha -- no stamp is written and any stamp already in the build
 directory is deleted: a stale copy left by an earlier build in the same
 ``build/`` would otherwise ship a wrong sha, and one line on stderr says why. An editable
 install is never stamped. Git runs with every ``GIT_*`` variable
@@ -37,9 +45,18 @@ from setuptools import setup
 from setuptools.command.build_py import build_py
 
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
+_ENV_SHA = re.compile(r"[0-9a-f]{40}(-dirty)?\Z")
 
+#: The variable a build outside a checkout takes its stamp from.
+RELEASE_SHA_ENV = "TRAC_MCP_RELEASE_SHA"
 
 NOT_A_CHECKOUT = "not a git checkout or not this project's toplevel"
+GIT_NOT_FOUND = "git not found"
+NO_COMMIT = "no commit"
+
+#: The reasons that mean ``root`` is not a git checkout (as opposed to
+#: git failing inside one): only these fall back to the environment.
+_NOT_A_CHECKOUT_REASONS = (NOT_A_CHECKOUT, GIT_NOT_FOUND, NO_COMMIT)
 
 
 def _git_env() -> dict[str, str]:
@@ -73,7 +90,7 @@ def _git(root: Path, *args: str) -> tuple[str | None, str]:
             env=_git_env(),
         )
     except FileNotFoundError:
-        return None, "git not found"
+        return None, GIT_NOT_FOUND
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"git failed ({exc})"
     if done.returncode != 0:
@@ -84,12 +101,9 @@ def _git(root: Path, *args: str) -> tuple[str | None, str]:
     return done.stdout, ""
 
 
-def release_sha_or_reason(root: Path) -> tuple[str | None, str]:
-    """``(sha, "")``, or ``(None, reason)`` when ``root`` is not itself
-    a git checkout with a commit. ``sha`` is HEAD, with ``-dirty``
-    appended if a tracked file differs or an untracked, not gitignored
-    file exists (it may ship in the wheel)."""
-    root = Path(root).resolve()
+def _checkout_sha(root: Path) -> tuple[str | None, str]:
+    """``(sha, "")`` from the git checkout at ``root``, or ``(None,
+    reason)``."""
     top, why = _git(root, "rev-parse", "--show-toplevel")
     if top is None:
         return None, why
@@ -101,7 +115,7 @@ def release_sha_or_reason(root: Path) -> tuple[str | None, str]:
     head, why = _git(root, "rev-parse", "-q", "--verify", "HEAD")
     if head is None:
         if why == "git failed (1)":
-            return None, "no commit"
+            return None, NO_COMMIT
         return None, why
     sha = head.strip()
     if not _SHA.match(sha):
@@ -112,9 +126,36 @@ def release_sha_or_reason(root: Path) -> tuple[str | None, str]:
     return (sha + "-dirty" if status.strip() else sha), ""
 
 
+def release_sha_or_reason(root: Path) -> tuple[str | None, str]:
+    """``(sha, "")``, or ``(None, reason)`` when no sha is known.
+
+    ``sha`` is HEAD of the git checkout at ``root``, with ``-dirty``
+    appended if a tracked file differs or an untracked, not gitignored
+    file exists (it may ship in the wheel). When ``root`` is not a git
+    checkout with a commit (see ``_NOT_A_CHECKOUT_REASONS``), the
+    environment variable ``TRAC_MCP_RELEASE_SHA`` supplies it instead if
+    it is 40 lowercase hex, optionally followed by ``-dirty``; a value
+    that is not, gives ``(None, reason)`` naming the variable. Unset or
+    empty, the checkout's own reason stands."""
+    root = Path(root).resolve()
+    sha, reason = _checkout_sha(root)
+    if sha is not None or reason not in _NOT_A_CHECKOUT_REASONS:
+        return sha, reason
+    given = os.environ.get(RELEASE_SHA_ENV, "")
+    if not given:
+        return None, reason
+    if not _ENV_SHA.match(given):
+        return None, (
+            f"{RELEASE_SHA_ENV} is invalid: want 40 lowercase hex,"
+            f" optionally followed by -dirty; {reason}"
+        )
+    return given, ""
+
+
 def release_sha(root: Path) -> str | None:
     """HEAD of the checkout at ``root`` (``-dirty`` if it has changes),
-    or None when ``root`` is not itself a git checkout with a commit."""
+    else ``TRAC_MCP_RELEASE_SHA`` when ``root`` is not a git checkout
+    and it is valid, else None. See ``release_sha_or_reason``."""
     return release_sha_or_reason(root)[0]
 
 
