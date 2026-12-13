@@ -44,18 +44,15 @@ _AUTHOR = "Maz" + "urov"
 _HOME = "/home" + "/"
 
 _DEPLOY_REASON = (
-    "the retired debian deploy names the host it turns away;"
-    " its test asserts that"
+    "the pins' header names the deploy host whose platform the"
+    " Linux-only extras are skipped on"
 )
 _HISTORY_REASON = "release history of that deploy"
 _DOCKER_REASON = "the container's own user, " + _HOME + "trac-mcp"
 
 #: ``(path, token)`` -> why the hit is legitimate.
 ALLOWLIST: dict[tuple[str, str], str] = {
-    ("deploy.sh", _HOST): _DEPLOY_REASON,
     ("constraints/deploy.txt", _HOST): _DEPLOY_REASON,
-    ("tests/test_deploy_pins.py", _HOST): _DEPLOY_REASON,
-    ("tests/test_deploy_pins.py", _HOST + "."): _DEPLOY_REASON,
     ("CHANGELOG.md", _HOST): _HISTORY_REASON,
     ("CHANGELOG.md", _HOST + "-shaped"): _HISTORY_REASON,
     (
