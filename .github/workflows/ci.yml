@@ -72,6 +72,17 @@ jobs:
       - run: python scripts/check_env.py
       - run: bash build.sh
 
+  # The image is built nowhere else, and drifted from the pinned Python
+  # and dropped its release stamp unnoticed (Trac #284). Builds it with the
+  # commit as RELEASE_SHA, starts it, and fails unless /healthz answers
+  # with that exact commit. No Trac is needed (scripts/docker_smoke.sh).
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build --build-arg RELEASE_SHA=${{ github.sha }} -t trac-mcp-server:ci .
+      - run: scripts/docker_smoke.sh trac-mcp-server:ci ${{ github.sha }}
+
   # The tracrpc_comment plugin runs on the Trac host, not in the MCP server,
   # and needs real Trac, so it has its own environment: exact pins in
   # plugins/tracrpc_comment/constraints.txt, not constraints/deploy.txt, and

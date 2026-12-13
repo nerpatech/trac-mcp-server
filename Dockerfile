@@ -1,3 +1,7 @@
+# Build with the commit stamped in, so /healthz can say what it runs:
+#   docker build --build-arg RELEASE_SHA=$(git rev-parse HEAD) -t trac-mcp-server .
+# Without it the build still succeeds and reports release "unknown".
+#
 # Runs trac-mcp-server over the streamable HTTP transport (see
 # docs/reference/http-transport.md). The stdio transport isn't meant for
 # container use -- there's no client on the other end of stdin/stdout -- so
@@ -18,21 +22,27 @@
 #   TRAC_MCP_PORT          listen port, default 8080; the health check
 #                          follows it
 
-FROM python:3.12-slim AS build
+FROM python:3.12.8-slim AS build
 
 WORKDIR /build
 
 # Only the build metadata + source tree are needed to install the package;
 # keeping this separate from the runtime stage keeps the final image free
 # of pip's build cache and any compiler toolchain pulled in transitively.
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml setup.py README.md LICENSE ./
 COPY constraints/ constraints/
 COPY src/ src/
 
-# Installed against the deploy pins, the tested dependency set.
-RUN pip install --no-cache-dir --prefix=/install -c constraints/deploy.txt .
+# The build context carries no .git, so setup.py cannot read the commit
+# itself; it takes it from TRAC_MCP_RELEASE_SHA, which /healthz then
+# reports as "release". Without the build arg the image says "unknown".
+ARG RELEASE_SHA
 
-FROM python:3.12-slim AS runtime
+# Installed against the deploy pins, the tested dependency set.
+RUN TRAC_MCP_RELEASE_SHA="$RELEASE_SHA" \
+    pip install --no-cache-dir --prefix=/install -c constraints/deploy.txt .
+
+FROM python:3.12.8-slim AS runtime
 
 COPY --from=build /install /usr/local
 
