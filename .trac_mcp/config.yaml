@@ -1,0 +1,13 @@
+# trac-mcp-server configuration for the shared daemon's jails.
+#
+# Not an example: core-jails' services/trac-mcp/build-wheelhouse.sh copies
+# this file into every staged release, and install.sh installs it as the
+# jail daemon's .trac_mcp/config.yaml. A stage fails without it (Trac
+# /trac_mcp_server #285). Every value is taken from the jail's environment.
+#
+trac:
+  url: ${TRAC_URL}
+  username: ${TRAC_USERNAME}
+  password: ${TRAC_PASSWORD}
+  insecure: ${TRAC_INSECURE:-false}
+  max_parallel_requests: 5
