@@ -1614,43 +1614,6 @@ class TracClient:
             )
         return result
 
-    def search_wiki_pages_by_title(
-        self, query: str, max_results: int = 10
-    ) -> list[dict[str, Any]]:
-        """
-        Search wiki pages by title using substring matching.
-
-        Args:
-            query: Search string (case-insensitive substring match)
-            max_results: Maximum number of results to return (default: 10)
-
-        Returns:
-            List of dicts with keys: name, snippet (matched portion of title)
-
-        Raises:
-            xmlrpc.client.Fault: If server returns error
-        """
-        all_pages = self.list_wiki_pages()
-        query_lower = query.lower()
-        matches = []
-
-        for page_name in all_pages:
-            if query_lower in page_name.lower():
-                # Find match position for snippet
-                match_pos = page_name.lower().index(query_lower)
-                snippet_start = max(0, match_pos - 20)
-                snippet_end = min(
-                    len(page_name), match_pos + len(query) + 20
-                )
-                snippet = page_name[snippet_start:snippet_end]
-
-                matches.append({"name": page_name, "snippet": snippet})
-
-                if len(matches) >= max_results:
-                    break
-
-        return matches
-
     def search_wiki_pages(
         self, query: str, prefix: str | None = None
     ) -> list[dict[str, Any]]:

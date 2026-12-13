@@ -1,30 +1,25 @@
 """Unified configuration schema for trac_mcp_server.
 
 Defines Pydantic models for the unified config structure with dedicated
-sections for Trac connection and logging. Includes adapter function for
-backward compatibility with existing Config dataclass.
+sections for Trac connection and logging.
 
 Usage:
     from trac_mcp_server.config_schema import (
-        UnifiedConfig, build_config, to_legacy_config,
+        UnifiedConfig, build_config,
     )
 
     raw = load_hierarchical_config()
     unified = build_config(raw)
-    legacy = to_legacy_config(unified, cli_overrides={"url": "https://..."})
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from .link_rewrites import as_entries, validate_link_rewrites
-
-if TYPE_CHECKING:
-    from .config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -391,50 +386,3 @@ def build_config(raw_data: dict) -> UnifiedConfig:
         return UnifiedConfig()
 
     return UnifiedConfig(**raw_data)
-
-
-# ---------------------------------------------------------------------------
-# Adapter: UnifiedConfig -> legacy Config dataclass
-# ---------------------------------------------------------------------------
-
-
-def to_legacy_config(
-    unified: UnifiedConfig,
-    cli_overrides: dict | None = None,
-) -> Config:
-    """Convert a ``UnifiedConfig`` into the existing ``Config`` dataclass,
-    applying CLI overrides on top.
-
-    The precedence applied here is:
-        CLI override > unified config value > None
-
-    CLI overrides dict keys: url, username, password, insecure, debug.
-
-    Args:
-        unified: The unified config produced by ``build_config()``.
-        cli_overrides: Optional dict of CLI argument values.
-
-    Returns:
-        Legacy ``Config`` dataclass instance (NOT validated — caller
-        should run ``validate_config()`` separately if needed).
-    """
-    # Import here to avoid circular imports (config.py imports config_schema)
-    from .config import Config
-
-    overrides = cli_overrides or {}
-
-    return Config(
-        trac_url=overrides.get("url") or unified.trac.url or "",
-        username=overrides.get("username")
-        or unified.trac.username
-        or "",
-        password=overrides.get("password")
-        or unified.trac.password
-        or "",
-        insecure=overrides.get("insecure", False)
-        or unified.trac.insecure,
-        debug=overrides.get("debug", False) or unified.trac.debug,
-        max_parallel_requests=unified.trac.max_parallel_requests,
-        max_batch_size=unified.trac.max_batch_size,
-        rpc_timeout=unified.trac.rpc_timeout,
-    )

@@ -127,8 +127,6 @@ logging:
 EOF
 ```
 
-The `ensure_config()` function in `config_loader.py` can also create a starter template programmatically.
-
 ## Environment Variables
 
 Environment variables override config file values. They are always checked, even when a config file is present (via `${VAR}` interpolation in YAML values).
