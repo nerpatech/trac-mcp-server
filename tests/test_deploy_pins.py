@@ -70,28 +70,37 @@ def test_every_pin_satisfies_its_specifier():
 
 
 def test_every_transitive_dependency_is_pinned():
-    # Walks the installed metadata from trac-mcp-server down, following the
-    # extras each requirement asks for (pyright[nodejs] pulls in
-    # nodejs-wheel-binaries) and skipping requirements whose marker is
+    # The root is pyproject.toml's runtime dependencies (no extras, so the
+    # dev extra stays out), not the installed trac-mcp-server metadata: an
+    # editable install's metadata goes stale after a pyproject edit until the
+    # venv is reinstalled (scripts/check_env.py seeds its walk the same way,
+    # for the same reason). Below the root it walks the installed metadata,
+    # following the extras each requirement asks for (pyright[nodejs] pulls
+    # in nodejs-wheel-binaries) and skipping requirements whose marker is
     # false here.
     pins = _pins()
     seen: set[tuple[str, frozenset[str]]] = set()
-    todo = [("trac-mcp-server", frozenset[str]())]
-    while todo:
-        name, extras = todo.pop()
-        if (_norm(name), extras) in seen:
-            continue
-        seen.add((_norm(name), extras))
-        for spec in (
-            importlib.metadata.distribution(name).requires or []
-        ):
-            req = Requirement(spec)
-            envs = [{"extra": e} for e in extras] or [{"extra": ""}]
+    todo: list[tuple[str, frozenset[str]]] = []
+
+    def push(reqs: list[Requirement], extras: frozenset[str]) -> None:
+        envs = [{"extra": e} for e in extras] or [{"extra": ""}]
+        for req in reqs:
             if req.marker and not any(
                 req.marker.evaluate(e) for e in envs
             ):
                 continue
             todo.append((req.name, frozenset(req.extras)))
+
+    push(_runtime_deps(), frozenset())
+    while todo:
+        name, extras = todo.pop()
+        if (_norm(name), extras) in seen:
+            continue
+        seen.add((_norm(name), extras))
+        dist = importlib.metadata.distribution(name)
+        push(
+            [Requirement(spec) for spec in dist.requires or []], extras
+        )
     names = {name for name, _ in seen} - {"trac-mcp-server"}
     assert len(names) > 20, f"walk found too little to be real: {names}"
     missing = sorted(n for n in names if n not in pins)
