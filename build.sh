@@ -11,8 +11,10 @@ echo ""
 # --- Pre-flight checks --------------------------------------------------------
 
 if ! python -c "import PyInstaller" 2>/dev/null; then
-    echo "PyInstaller not found. Installing dev dependencies..."
-    pip install -e ".[dev]" -c constraints/deploy.txt
+    echo "ERROR: PyInstaller is not installed in this Python ($(command -v python))." >&2
+    echo "Install the dev dependencies, then run build.sh again:" >&2
+    echo "  .venv/bin/pip install -e \".[dev]\" -c constraints/deploy.txt" >&2
+    exit 1
 fi
 
 # --- Clean previous builds ----------------------------------------------------
@@ -22,94 +24,21 @@ rm -rf build/ dist/ *.spec
 
 # --- Hidden imports -----------------------------------------------------------
 
+# PyInstaller follows static imports on its own. Name here only what the
+# code reaches by a string or a try/except import, which its analysis
+# misses (measured in Trac /trac_mcp_server #284: the binaries' module
+# sets are unchanged by dropping every entry the analysis finds anyway).
 HIDDEN_IMPORTS=(
-    # Root package
-    trac_mcp_server
-    trac_mcp_server.config
-    trac_mcp_server.config_loader
-    trac_mcp_server.config_schema
-    trac_mcp_server.file_handler
-    trac_mcp_server.logger
-    trac_mcp_server.validators
-    trac_mcp_server.version
-
-    # core/ subpackage
-    trac_mcp_server.core
-    trac_mcp_server.core.client
-    trac_mcp_server.core.async_utils
-
-    # converters/ subpackage
-    trac_mcp_server.converters
-    trac_mcp_server.converters.common
-    trac_mcp_server.converters.markdown_to_tracwiki
-    trac_mcp_server.converters.html_to_markdown
-
-    # detection/ subpackage
-    trac_mcp_server.detection
-    trac_mcp_server.detection.capabilities
-    trac_mcp_server.detection.processor_utils
-    trac_mcp_server.detection.web_scraper
-
-    # mcp/ subpackage
-    trac_mcp_server.mcp
-    trac_mcp_server.mcp.server
-    trac_mcp_server.mcp.http_app
-    trac_mcp_server.mcp.lifespan
-    trac_mcp_server.mcp.oidc
-    trac_mcp_server.mcp.tools
-    trac_mcp_server.mcp.tools.errors
-    trac_mcp_server.mcp.tools.ticket_read
-    trac_mcp_server.mcp.tools.ticket_write
-    trac_mcp_server.mcp.tools.wiki_read
-    trac_mcp_server.mcp.tools.wiki_write
-    trac_mcp_server.mcp.tools.wiki_file
-    trac_mcp_server.mcp.tools.milestone
-    trac_mcp_server.mcp.tools.system
-    trac_mcp_server.mcp.resources
-    trac_mcp_server.mcp.resources.wiki
-
-    # Third-party libraries
-    xmlrpc.client
-    mistune
-    lxml
-    cssselect
-    # html_to_markdown: markdownify parses through bs4's lxml builder.
-    # bs4 registers its builders in try/except imports; naming them
-    # keeps the bundle from depending on the analysis following those.
-    markdownify
-    bs4
-    bs4.builder._lxml
-    soupsieve
-    six
-    urllib3
-    charset_normalizer
-    mcp
-    mcp.server
-    mcp.server.stdio
-    mcp.server.models
-    mcp.server.streamable_http
-    mcp.server.streamable_http_manager
-    mcp.server.transport_security
-    mcp.types
-    pydantic
-    pydantic_core
-    yaml
-    anyio
-    dotenv
-    merge3
-    starlette
-    sse_starlette
-    uvicorn
+    # uvicorn.config imports its loop, protocol and lifespan implementations
+    # by name (importlib.import_module on "auto"/"on" strings).
     uvicorn.loops.auto
     uvicorn.protocols.http.auto
     uvicorn.protocols.http.h11_impl
     uvicorn.protocols.websockets.auto
     uvicorn.lifespan.on
-)
-
-# Extra hidden imports for trac-convert (clipboard support)
-CONVERT_EXTRA_IMPORTS=(
-    pyperclip
+    # html_to_markdown: markdownify parses through bs4's lxml builder, which
+    # bs4 registers in a try/except import.
+    bs4.builder._lxml
 )
 
 # Build hidden-import flags
@@ -118,13 +47,8 @@ for mod in "${HIDDEN_IMPORTS[@]}"; do
     SERVER_IMPORT_FLAGS="$SERVER_IMPORT_FLAGS --hidden-import $mod"
 done
 
-CONVERT_IMPORT_FLAGS=""
-for mod in "${HIDDEN_IMPORTS[@]}"; do
-    CONVERT_IMPORT_FLAGS="$CONVERT_IMPORT_FLAGS --hidden-import $mod"
-done
-for mod in "${CONVERT_EXTRA_IMPORTS[@]}"; do
-    CONVERT_IMPORT_FLAGS="$CONVERT_IMPORT_FLAGS --hidden-import $mod"
-done
+# trac-convert needs nothing extra: pyperclip is imported statically.
+CONVERT_IMPORT_FLAGS=$SERVER_IMPORT_FLAGS
 
 # --- Release stamp ------------------------------------------------------------
 # A PyInstaller binary never runs setup.py's build step, so it has no
