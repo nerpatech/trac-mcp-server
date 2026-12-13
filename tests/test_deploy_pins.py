@@ -71,8 +71,9 @@ def test_every_pin_satisfies_its_specifier():
 
 def test_every_transitive_dependency_is_pinned():
     # Walks the installed metadata from trac-mcp-server down, following the
-    # extras each requirement asks for (mcp[cli] pulls in typer, rich, ...)
-    # and skipping requirements whose marker is false here.
+    # extras each requirement asks for (pyright[nodejs] pulls in
+    # nodejs-wheel-binaries) and skipping requirements whose marker is
+    # false here.
     pins = _pins()
     seen: set[tuple[str, frozenset[str]]] = set()
     todo = [("trac-mcp-server", frozenset[str]())]
