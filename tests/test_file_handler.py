@@ -6,12 +6,10 @@ import pytest
 
 from trac_mcp_server.file_handler import (
     detect_file_format,
-    read_file_async,
     read_file_with_encoding,
     validate_file_path,
     validate_output_path,
     write_file,
-    write_file_async,
 )
 
 # =============================================================================
@@ -486,64 +484,3 @@ class TestDetectFileFormat:
         # TracWiki content (= heading =, '''bold''')
         tw_content = "= Hello =\n\nSome '''bold''' text"
         assert detect_file_format(f, tw_content) == "tracwiki"
-
-
-# =============================================================================
-# read_file_async
-# =============================================================================
-
-
-class TestReadFileAsync:
-    """Tests for async read_file_async(path_str)."""
-
-    async def test_reads_file(self, tmp_path):
-        """Validates path, reads content, returns tuple."""
-        f = tmp_path / "async_read.txt"
-        f.write_text("async content", encoding="utf-8")
-        content, encoding, resolved = await read_file_async(str(f))
-        assert content == "async content"
-        assert encoding == "utf-8"
-        assert resolved == f.resolve()
-
-    async def test_invalid_path_raises(self):
-        """Invalid path raises ValueError."""
-        with pytest.raises(ValueError, match="must be absolute"):
-            await read_file_async("relative/path.txt")
-
-    async def test_nonexistent_raises(self, tmp_path):
-        """Non-existent file raises ValueError."""
-        missing = tmp_path / "missing.txt"
-        with pytest.raises(ValueError, match="not found"):
-            await read_file_async(str(missing))
-
-
-# =============================================================================
-# write_file_async
-# =============================================================================
-
-
-class TestWriteFileAsync:
-    """Tests for async write_file_async(path_str, content, encoding)."""
-
-    async def test_writes_file(self, tmp_path):
-        """Validates output path, writes content, returns tuple."""
-        f = tmp_path / "async_write.txt"
-        resolved, count = await write_file_async(
-            str(f), "async written"
-        )
-        assert resolved == f.resolve()
-        assert count == len("async written".encode("utf-8"))
-        assert f.read_text(encoding="utf-8") == "async written"
-
-    async def test_invalid_path_raises(self):
-        """Relative path raises ValueError."""
-        with pytest.raises(ValueError, match="must be absolute"):
-            await write_file_async("relative/out.txt", "content")
-
-    async def test_parent_not_exists_raises(self, tmp_path):
-        """Non-existent parent raises ValueError."""
-        bad = tmp_path / "no_dir" / "file.txt"
-        with pytest.raises(
-            ValueError, match="parent directory not found"
-        ):
-            await write_file_async(str(bad), "content")

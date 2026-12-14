@@ -1,8 +1,7 @@
-"""Comprehensive tests for unified config schema and adapter functions.
+"""Comprehensive tests for unified config schema.
 
 Tests all Pydantic models in config_schema.py (UnifiedConfig, TracConfig,
-LoggingConfig), the build_config() factory, and the to_legacy_config()
-adapter function for backward compatibility.
+LoggingConfig) and the build_config() factory.
 """
 
 import pytest
@@ -15,7 +14,6 @@ from trac_mcp_server.config_schema import (
     TracConfig,
     UnifiedConfig,
     build_config,
-    to_legacy_config,
 )
 
 # ---------------------------------------------------------------------------
@@ -204,115 +202,6 @@ class TestLoggingConfig:
         config = LoggingConfig()
         with pytest.raises(ValidationError):
             config.level = "DEBUG"
-
-
-# ---------------------------------------------------------------------------
-# Adapter tests: to_legacy_config
-# ---------------------------------------------------------------------------
-
-
-class TestToLegacyConfig:
-    """Tests for the to_legacy_config() adapter function."""
-
-    def test_full_unified_config_produces_valid_legacy_config(self):
-        """to_legacy_config with full unified config produces valid Config."""
-        from trac_mcp_server.config import Config
-
-        unified = UnifiedConfig(
-            trac=TracConfig(
-                url="https://trac.example.com",
-                username="admin",
-                password="secret",
-                insecure=True,
-                debug=True,
-            ),
-        )
-        legacy = to_legacy_config(unified)
-        assert isinstance(legacy, Config)
-        assert legacy.trac_url == "https://trac.example.com"
-        assert legacy.username == "admin"
-        assert legacy.password == "secret"
-        assert legacy.insecure is True
-        assert legacy.debug is True
-
-    def test_cli_overrides_win_over_config(self):
-        """CLI overrides win over config values."""
-        unified = UnifiedConfig(
-            trac=TracConfig(
-                url="https://config.example.com",
-                username="config-user",
-                password="config-pass",
-            ),
-        )
-        legacy = to_legacy_config(
-            unified,
-            cli_overrides={
-                "url": "https://cli.example.com",
-                "username": "cli-user",
-                "password": "cli-pass",
-            },
-        )
-        assert legacy.trac_url == "https://cli.example.com"
-        assert legacy.username == "cli-user"
-        assert legacy.password == "cli-pass"
-
-    def test_env_var_overrides_win_over_config(self):
-        """Env vars (interpolated into config values) win when present."""
-        # This tests that the adapter uses the values already in the unified
-        # config. Env var interpolation happens at the loader level, not here.
-        # The adapter just passes through whatever is in the unified config.
-        unified = UnifiedConfig(
-            trac=TracConfig(
-                url="https://from-env.example.com",
-                username="env-user",
-                password="env-pass",
-            ),
-        )
-        legacy = to_legacy_config(unified)
-        assert legacy.trac_url == "https://from-env.example.com"
-        assert legacy.username == "env-user"
-        assert legacy.password == "env-pass"
-
-    def test_zero_config_with_no_cli_overrides(self):
-        """Zero-config with no CLI overrides produces Config with empty strings."""
-        from trac_mcp_server.config import Config
-
-        unified = UnifiedConfig()
-        legacy = to_legacy_config(unified)
-        assert isinstance(legacy, Config)
-        assert legacy.trac_url == ""
-        assert legacy.username == ""
-        assert legacy.password == ""
-        assert legacy.insecure is False
-        assert legacy.debug is False
-
-    def test_partial_cli_overrides(self):
-        """Partial CLI overrides: only provided keys override config."""
-        unified = UnifiedConfig(
-            trac=TracConfig(
-                url="https://config.example.com",
-                username="config-user",
-                password="config-pass",
-            ),
-        )
-        legacy = to_legacy_config(
-            unified,
-            cli_overrides={"url": "https://cli.example.com"},
-        )
-        assert legacy.trac_url == "https://cli.example.com"
-        assert legacy.username == "config-user"
-        assert legacy.password == "config-pass"
-
-    def test_insecure_override_from_cli(self):
-        """CLI insecure=True overrides config insecure=False."""
-        unified = UnifiedConfig(
-            trac=TracConfig(insecure=False),
-        )
-        legacy = to_legacy_config(
-            unified,
-            cli_overrides={"insecure": True},
-        )
-        assert legacy.insecure is True
 
 
 # ---------------------------------------------------------------------------

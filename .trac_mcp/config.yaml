@@ -1,8 +1,9 @@
-# trac-mcp-server configuration
-# https://github.com/your-org/trac-mcp-server
+# trac-mcp-server configuration for the shared daemon's jails.
 #
-# Trac connection settings can also be set via environment variables:
-#   TRAC_URL, TRAC_USERNAME, TRAC_PASSWORD, TRAC_INSECURE
+# Not an example: core-jails' services/trac-mcp/build-wheelhouse.sh copies
+# this file into every staged release, and install.sh installs it as the
+# jail daemon's .trac_mcp/config.yaml. A stage fails without it (Trac
+# /trac_mcp_server #285). Every value is taken from the jail's environment.
 #
 trac:
   url: ${TRAC_URL}
@@ -10,19 +11,3 @@ trac:
   password: ${TRAC_PASSWORD}
   insecure: ${TRAC_INSECURE:-false}
   max_parallel_requests: 5
-#
-# Sync profiles for bidirectional document sync:
-#
-# sync:
-#   planning:
-#     source: .planning
-#     destination: wiki
-#     format: auto
-#     direction: bidirectional
-#     mappings:
-#       - pattern: "phases/*/*.md"
-#         namespace: "Planning/Phases/{parent}/"
-#
-# logging:
-#   level: INFO
-#   file: null

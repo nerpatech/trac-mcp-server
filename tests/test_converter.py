@@ -3,7 +3,7 @@ Tests for Markdown to TracWiki converter and TracWiki to Markdown converter.
 """
 
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from trac_mcp_server.converters import (
     ConversionResult,
@@ -971,7 +971,7 @@ print("hello")
 
 
 class TestAutoConvert(unittest.TestCase):
-    """Tests for auto_convert() — automatic format conversion with capability detection."""
+    """Tests for auto_convert() — format conversion to an explicit target."""
 
     def _run(self, coro):
         """Helper to run async coroutine in sync test."""
@@ -979,10 +979,7 @@ class TestAutoConvert(unittest.TestCase):
 
         return asyncio.run(coro)
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_explicit_tracwiki_target(self, mock_caps):
+    def test_explicit_tracwiki_target(self):
         """target_format='tracwiki' with markdown input converts to tracwiki."""
         from trac_mcp_server.converters.common import auto_convert
 
@@ -998,13 +995,8 @@ class TestAutoConvert(unittest.TestCase):
         self.assertTrue(result.converted)
         self.assertEqual(result.target_format, "tracwiki")
         self.assertIn("= Heading =", result.text)
-        # Capabilities should not be queried when target is explicit
-        mock_caps.assert_not_called()
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_same_format_passthrough_markdown(self, _mock_caps):
+    def test_same_format_passthrough_markdown(self):
         """target_format='markdown' with markdown input — no conversion."""
         from trac_mcp_server.converters.common import auto_convert
 
@@ -1017,37 +1009,7 @@ class TestAutoConvert(unittest.TestCase):
         self.assertFalse(result.converted)
         self.assertEqual(result.text, text)
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_auto_detect_with_markdown_processor(self, mock_caps):
-        """target_format=None, server has markdown processor — target becomes 'markdown'."""
-        from trac_mcp_server.converters.common import auto_convert
-
-        mock_config = MagicMock()
-        mock_caps_result = MagicMock()
-        mock_caps_result.markdown_processor = True
-
-        async def fake_caps(_config):
-            return mock_caps_result
-
-        mock_caps.side_effect = fake_caps
-
-        # Markdown input already is the target format: passed through.
-        result = self._run(
-            auto_convert(
-                "# Heading\n\nText", mock_config, target_format=None
-            )
-        )
-
-        self.assertEqual(result.target_format, "markdown")
-        self.assertFalse(result.converted)
-        mock_caps.assert_called_once_with(mock_config)
-
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_tracwiki_to_markdown_is_refused(self, _mock_caps):
+    def test_tracwiki_to_markdown_is_refused(self):
         """There is no offline TracWiki -> Markdown conversion (#214): a
         TracWiki source with a Markdown target is an error naming the
         converter that does the job from Trac's rendered HTML, not a
@@ -1071,60 +1033,7 @@ class TestAutoConvert(unittest.TestCase):
                     "use trac_html_to_markdown",
                 )
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_auto_detect_without_markdown_processor(self, mock_caps):
-        """target_format=None, no markdown processor — target becomes 'tracwiki'."""
-        from trac_mcp_server.converters.common import auto_convert
-
-        mock_config = MagicMock()
-        mock_caps_result = MagicMock()
-        mock_caps_result.markdown_processor = False
-
-        async def fake_caps(_config):
-            return mock_caps_result
-
-        mock_caps.side_effect = fake_caps
-
-        # Markdown input should be converted to tracwiki
-        result = self._run(
-            auto_convert(
-                "# Heading\n\nText", mock_config, target_format=None
-            )
-        )
-
-        self.assertEqual(result.target_format, "tracwiki")
-
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_capability_detection_failure_defaults_tracwiki(
-        self, mock_caps
-    ):
-        """target_format=None, capability detection raises — defaults to 'tracwiki'."""
-        from trac_mcp_server.converters.common import auto_convert
-
-        mock_config = MagicMock()
-
-        async def raise_error(_config):
-            raise ConnectionError("Cannot reach server")
-
-        mock_caps.side_effect = raise_error
-
-        result = self._run(
-            auto_convert(
-                "# Heading\n\nText", mock_config, target_format=None
-            )
-        )
-
-        self.assertEqual(result.target_format, "tracwiki")
-        self.assertTrue(result.converted)
-
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_same_format_passthrough_tracwiki(self, _mock_caps):
+    def test_same_format_passthrough_tracwiki(self):
         """target_format='tracwiki' with tracwiki input — no conversion."""
         from trac_mcp_server.converters.common import auto_convert
 
@@ -1137,12 +1046,7 @@ class TestAutoConvert(unittest.TestCase):
         self.assertFalse(result.converted)
         self.assertEqual(result.text, text)
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_explicit_source_format_overrides_heuristic(
-        self, _mock_caps
-    ):
+    def test_explicit_source_format_overrides_heuristic(self):
         """source_format='markdown' is honored as the canonical answer.
 
         Regression test: a Markdown file describing the converter itself
@@ -1183,10 +1087,7 @@ class TestAutoConvert(unittest.TestCase):
         # The top-level Markdown heading must be converted to TracWiki form.
         self.assertIn("= Format Conversion =", result.text)
 
-    @patch(
-        "trac_mcp_server.detection.capabilities.get_server_capabilities"
-    )
-    def test_returns_conversion_result(self, _mock_caps):
+    def test_returns_conversion_result(self):
         """Return type is ConversionResult with all expected fields."""
         from trac_mcp_server.converters.common import auto_convert
 

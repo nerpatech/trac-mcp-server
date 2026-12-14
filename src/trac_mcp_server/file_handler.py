@@ -2,7 +2,6 @@
 
 Provides the core file I/O infrastructure for file-based wiki tools.
 All sync functions are pure (no side effects besides file I/O).
-Async wrappers compose validation + I/O via run_local().
 """
 
 import codecs
@@ -11,7 +10,6 @@ from pathlib import Path
 from charset_normalizer import from_bytes
 
 from trac_mcp_server.converters.common import detect_format_heuristic
-from trac_mcp_server.core.async_utils import run_local
 
 # =============================================================================
 # Path Validation
@@ -261,48 +259,3 @@ def detect_file_format(path: Path, content: str) -> str:
         return _EXTENSION_FORMAT_MAP[suffix]
     # Fall through to content-based heuristic
     return detect_format_heuristic(content)
-
-
-# =============================================================================
-# Async Wrappers
-# =============================================================================
-
-
-async def read_file_async(path_str: str) -> tuple[str, str, Path]:
-    """Async wrapper: validate path, read file with encoding detection.
-
-    Args:
-        path_str: Absolute path string to an existing file.
-
-    Returns:
-        Tuple of (content_string, detected_encoding, resolved_path).
-
-    Raises:
-        ValueError: If path validation fails.
-    """
-    resolved = await run_local(validate_file_path, path_str)
-    content, encoding = await run_local(
-        read_file_with_encoding, resolved
-    )
-    return (content, encoding, resolved)
-
-
-async def write_file_async(
-    path_str: str, content: str, encoding: str = "utf-8"
-) -> tuple[Path, int]:
-    """Async wrapper: validate output path, write file.
-
-    Args:
-        path_str: Absolute path string for the output file.
-        content: String content to write.
-        encoding: Encoding to use (default: utf-8).
-
-    Returns:
-        Tuple of (resolved_path, bytes_written).
-
-    Raises:
-        ValueError: If output path validation fails.
-    """
-    resolved = await run_local(validate_output_path, path_str)
-    count = await run_local(write_file, resolved, content, encoding)
-    return (resolved, count)

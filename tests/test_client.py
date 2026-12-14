@@ -1875,45 +1875,6 @@ def test_get_wiki_page_info_success(mock_post, mock_config):
     assert "wiki.getPageInfo" in payload
 
 
-@patch("trac_mcp_server.core.client.requests.Session.post")
-def test_search_wiki_pages_by_title(mock_post, mock_config):
-    """Test search_wiki_pages_by_title method."""
-    mock_response = Mock()
-    mock_response.status_code = 200
-    mock_response.content = b"""<?xml version="1.0"?>
-<methodResponse>
-  <params>
-    <param>
-      <value>
-        <array>
-          <data>
-            <value><string>WikiStart</string></value>
-            <value><string>APIGuide</string></value>
-            <value><string>UserAPI</string></value>
-            <value><string>AdminGuide</string></value>
-          </data>
-        </array>
-      </value>
-    </param>
-  </params>
-</methodResponse>"""
-    mock_post.return_value = mock_response
-
-    client = TracClient(mock_config)
-    result = client.search_wiki_pages_by_title("API")
-
-    # Verify results contain matching pages
-    assert len(result) == 2
-    names = [r["name"] for r in result]
-    assert "APIGuide" in names
-    assert "UserAPI" in names
-
-    # Verify snippets present
-    for r in result:
-        assert "snippet" in r
-        assert "name" in r
-
-
 def _rpc_result_response(value) -> Mock:
     """A mocked HTTP response carrying ``value`` as an XML-RPC result."""
     response = Mock()
@@ -1998,42 +1959,6 @@ def test_search_wiki_pages(mock_post, mock_config):
         for c in mock_post.call_args_list
     ]
     assert methods == ["wiki.getRecentChanges", "system.multicall"]
-
-
-@patch("trac_mcp_server.core.client.requests.Session.post")
-def test_search_wiki_pages_max_results(mock_post, mock_config):
-    """Test search_wiki_pages_by_title respects max_results."""
-    # Create response with many matching pages
-    pages = [f"TestPage{i}" for i in range(20)]
-    pages_xml = "".join(
-        [f"<value><string>{p}</string></value>" for p in pages]
-    )
-
-    mock_response = Mock()
-    mock_response.status_code = 200
-    mock_response.content = f"""<?xml version="1.0"?>
-<methodResponse>
-  <params>
-    <param>
-      <value>
-        <array>
-          <data>
-            {pages_xml}
-          </data>
-        </array>
-      </value>
-    </param>
-  </params>
-</methodResponse>""".encode()
-    mock_post.return_value = mock_response
-
-    client = TracClient(mock_config)
-    result = client.search_wiki_pages_by_title(
-        "TestPage", max_results=5
-    )
-
-    # Verify only 5 results returned
-    assert len(result) == 5
 
 
 # TestValidators tests

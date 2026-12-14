@@ -53,5 +53,5 @@ src/trac_mcp_server/
   core/           # Trac XML-RPC client, async utilities
   mcp/            # MCP server, tools, resources
   converters/     # Markdown <-> TracWiki conversion
-  detection/      # Content format detection
+  detection/      # Trac project-index scraping (for list_instances)
 ```

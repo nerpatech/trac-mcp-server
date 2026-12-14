@@ -657,16 +657,11 @@ def detect_format_heuristic(text: str) -> str:
 async def auto_convert(
     text: str,
     config,
-    target_format: str | None = None,
+    target_format: str,
     source_format: str | None = None,
     flavor: str = "commonmark",
 ) -> ConversionResult:
-    """Automatically convert text based on server capabilities and source format.
-
-    If target_format specified, converts to that format.
-    If target_format is None, uses server capabilities to determine target:
-    - If server has markdown processor: prefer Markdown
-    - If server has no markdown processor: use TracWiki
+    """Convert text to ``target_format``, detecting the source format if not given.
 
     If source_format is specified, the heuristic is skipped and the caller's
     declared format is honored. Callers that already know the source format
@@ -676,7 +671,7 @@ async def auto_convert(
     Args:
         text: Text to convert
         config: Config with Trac server URL/credentials
-        target_format: Optional 'markdown' or 'tracwiki' (None = auto-detect from server)
+        target_format: 'markdown' or 'tracwiki'
         source_format: Optional 'markdown' or 'tracwiki'. When provided, the
             content heuristic is skipped — use this when the caller already
             knows the source format (e.g. from a file extension), since the
@@ -700,20 +695,6 @@ async def auto_convert(
         convert_with_warnings as markdown_to_tracwiki,
     )
     from trac_mcp_server.core.async_utils import run_local
-    from trac_mcp_server.detection.capabilities import (
-        get_server_capabilities,
-    )
-
-    # Determine target format if not specified
-    if target_format is None:
-        try:
-            caps = await get_server_capabilities(config)
-            target_format = (
-                "markdown" if caps.markdown_processor else "tracwiki"
-            )
-        except Exception:
-            # Capabilities detection failed, default to TracWiki
-            target_format = "tracwiki"
 
     # Honor caller-supplied source_format; only re-detect when caller doesn't know.
     if source_format is None:

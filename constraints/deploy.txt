@@ -25,7 +25,6 @@
 # tests/test_deploy_pins.py fails if a runtime dependency, direct or
 # transitive, has no pin here or a pin its specifier rejects.
 altgraph==0.17.5
-annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.12.1
 attrs==25.4.0
@@ -48,7 +47,6 @@ markdown-it-py==4.0.0
 markdownify==1.2.3
 mcp==1.26.0
 mdurl==0.1.2
-merge3==0.0.16
 mistune==3.4.0
 nodeenv==1.12.0
 nodejs-wheel-binaries==24.19.0
@@ -71,16 +69,13 @@ python-multipart==0.0.22
 PyYAML==6.0.3
 referencing==0.37.0
 requests==2.32.5
-rich==14.3.2
 rpds-py==0.30.0
 ruff==0.17.4
 setuptools==82.0.0
-shellingham==1.5.4
 six==1.17.0
 soupsieve==4.0.1
 sse-starlette==3.2.0
 starlette==0.52.1
-typer==0.24.0
 typing_extensions==4.15.0
 typing-inspection==0.4.2
 urllib3==2.6.3
