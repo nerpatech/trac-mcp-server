@@ -6,12 +6,8 @@ the stdio path -- the default, most heavily used transport -- stays free of
 HTTP-specific imports and complexity.
 """
 
-import base64
-import binascii
 import contextlib
-import json
 import logging
-import re
 import secrets
 import time
 from collections.abc import AsyncIterator
@@ -34,7 +30,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .. import version as _version
 from ..config_schema import ServerConfig
 from ..instances import IDENTITIES_CONFIGURED_STATE, Identity
-from .oidc import extract_bearer_token
+from .oidc import (
+    _OIDC_EXPIRY_LEEWAY_SECONDS,  # noqa: F401  (re-exported; tests import it from here)
+    _bearer_token_exp,
+    _exp_has_passed,
+    extract_bearer_token,
+)
 
 # sse-starlette's shutdown flag. If a future release moves or drops
 # ``AppStatus`` the shutdown check below is treated as False, so the
@@ -209,46 +210,6 @@ class BearerAuthMiddleware:
             scope["trac_auth"] = "static"
 
         await self._app(scope, receive, send)
-
-
-# A token this close to its expiry is treated as expired: the request it
-# authorizes may still be running when it lapses.
-_OIDC_EXPIRY_LEEWAY_SECONDS = 30
-
-_BASE64URL_SEGMENT = re.compile(r"[A-Za-z0-9_-]*=*")
-
-
-def _bearer_token_exp(token: str) -> float | None:
-    """The numeric ``exp`` claim of ``token`` if it is a JWT, else None.
-
-    The signature is not checked: Trac's web server validates the token.
-    A token that is not a JWT, or has no numeric ``exp``, yields None.
-    """
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    segment = parts[1]
-    # urlsafe_b64decode silently drops characters outside the alphabet, so
-    # a segment that is not base64url is rejected before decoding.
-    if not _BASE64URL_SEGMENT.fullmatch(segment):
-        return None
-    try:
-        payload = segment.rstrip("=")
-        payload += "=" * (-len(payload) % 4)
-        claims = json.loads(base64.urlsafe_b64decode(payload))
-    except (binascii.Error, ValueError, RecursionError):
-        # RecursionError: json.loads on a deeply nested payload. This runs
-        # before any validation, so it must not turn into a 500.
-        return None
-    exp = claims.get("exp") if isinstance(claims, dict) else None
-    if isinstance(exp, bool) or not isinstance(exp, (int, float)):
-        return None
-    return exp
-
-
-def _exp_has_passed(exp: float, now: float | None = None) -> bool:
-    current = time.time() if now is None else now
-    return exp <= current + _OIDC_EXPIRY_LEEWAY_SECONDS
 
 
 def _bearer_token_expired(token: str, now: float | None = None) -> bool:
