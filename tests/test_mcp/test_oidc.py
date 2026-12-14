@@ -8,9 +8,11 @@ test_http_app.py::TestOidcTokenRequired.
 """
 
 import asyncio
+import base64
 import calendar
 import hashlib
 import http.server
+import json
 import logging
 import threading
 from unittest.mock import MagicMock, patch
@@ -556,3 +558,95 @@ class TestUnauthorizedCallback:
             client.get_ticket(1)
         assert cache.is_rejected("tokA")
         assert not cache.is_rejected("tokB")
+
+
+def _jwt(claims: dict) -> str:
+    def part(obj: dict) -> str:
+        raw = json.dumps(obj).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'RS256', 'typ': 'JWT'})}.{part(claims)}.c2ln"
+
+
+class TestExpiredTokenPrune:
+    """Clients of expired JWTs are dropped (Trac /trac_mcp_server #327)."""
+
+    URL = "https://example.com/rpc"
+    NOW = 1_800_000_000.0
+
+    def _cache(self, base_config, now):
+        return OidcClientCache(
+            base_config, self.URL, wall_clock=lambda: now[0]
+        )
+
+    def test_an_expired_entry_is_dropped_and_its_client_closed(
+        self, base_config
+    ):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        old = _jwt({"exp": self.NOW + 300})
+        client = cache.get_client(old)
+        now[0] = self.NOW + 400
+        with patch.object(client, "close") as close:
+            cache.get_client(_jwt({"exp": self.NOW + 700}))
+        assert old not in cache._clients
+        close.assert_called_once_with()
+
+    def test_leeway_boundary(self, base_config):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        inside = _jwt({"exp": self.NOW + 30})
+        outside = _jwt({"exp": self.NOW + 31})
+        cache.get_client(inside)
+        cache.get_client(outside)
+        cache.get_client("other-token")
+        assert inside not in cache._clients
+        assert outside in cache._clients
+
+    def test_tokens_without_a_readable_exp_are_never_pruned(
+        self, base_config
+    ):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        opaque = "opaque-token"
+        no_exp = _jwt({"sub": "someone"})
+        cache.get_client(opaque)
+        cache.get_client(no_exp)
+        now[0] = self.NOW + 10**9
+        cache.get_client("another-opaque-token")
+        assert opaque in cache._clients
+        assert no_exp in cache._clients
+
+    def test_refreshing_tokens_do_not_fill_the_cache(self, base_config):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        for i in range(300):
+            cache.get_client(_jwt({"exp": now[0] + 300, "n": i}))
+            now[0] += 400
+        assert len(cache._clients) == 1
+
+    def test_a_live_client_is_returned_and_not_closed(
+        self, base_config
+    ):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        live = _jwt({"exp": self.NOW + 3600})
+        dying = _jwt({"exp": self.NOW + 100})
+        client = cache.get_client(live)
+        cache.get_client(dying)
+        now[0] = self.NOW + 200
+        with patch.object(client, "close") as close:
+            again = cache.get_client(live)
+            cache.get_client("a-third-token")
+        assert again is client
+        close.assert_not_called()
+        assert dying not in cache._clients
+
+    def test_mark_rejected_drops_the_entry(self, base_config):
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        token = _jwt({"exp": self.NOW + 3600})
+        cache.get_client(token)
+        assert token in cache._clients
+        cache.mark_rejected(token)
+        assert token not in cache._clients
