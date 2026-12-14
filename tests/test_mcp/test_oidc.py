@@ -603,6 +603,22 @@ class TestExpiredTokenPrune:
         assert inside not in cache._clients
         assert outside in cache._clients
 
+    def test_the_requested_token_is_not_pruned_in_its_own_call(
+        self, base_config
+    ):
+        # The gate let the token through a moment ago; crossing into the
+        # leeway between the gate's check and this one must not cost it its
+        # warm client.
+        now = [self.NOW]
+        cache = self._cache(base_config, now)
+        token = _jwt({"exp": self.NOW + 31})
+        client = cache.get_client(token)
+        now[0] = self.NOW + 1
+        with patch.object(client, "close") as close:
+            assert cache.get_client(token) is client
+        close.assert_not_called()
+        assert token in cache._clients
+
     def test_tokens_without_a_readable_exp_are_never_pruned(
         self, base_config
     ):

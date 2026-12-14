@@ -215,11 +215,16 @@ class OidcClientCache:
             # Drop clients of expired tokens first (Trac /trac_mcp_server
             # #327): the HTTP gate refuses an expired JWT before this runs,
             # so nothing else would ever evict them. Same leeway as the gate.
+            # The requested token is skipped: the gate has just let it
+            # through, and pruning it here would throw away its warm client
+            # in the second between the gate's check and this one.
             now = self._wall_clock()
             dead = [
                 key
                 for key, (_, exp) in self._clients.items()
-                if exp is not None and _exp_has_passed(exp, now=now)
+                if key != token
+                and exp is not None
+                and _exp_has_passed(exp, now=now)
             ]
             to_close = [self._clients.pop(key)[0] for key in dead]
 
