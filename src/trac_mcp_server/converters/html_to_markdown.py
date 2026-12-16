@@ -67,6 +67,13 @@ _CLOSE_RE = re.compile(r"^\s*\}\}\}\s*$")
 _WIKI_PROCESSORS = frozenset({"div", "span", "table", "tr", "td", "th"})
 
 
+def _valid_hl_lines(raw: object) -> str:
+    """``raw`` if it is space-separated plain digits, else ``""``."""
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]+( [0-9]+)*", raw):
+        return raw
+    return ""
+
+
 def _line_numbering(block: Tag) -> tuple[int | None, list[int], int]:
     """The ``lineno`` start and ``marks`` rows of a ``div.wiki-code``.
 
@@ -84,7 +91,7 @@ def _line_numbering(block: Tag) -> tuple[int | None, list[int], int]:
         return None, [], 0
     th = rows[0].find("th")
     digits = th.get_text().strip() if th is not None else ""
-    if not digits.isdigit():
+    if not re.fullmatch(r"[0-9]+", digits):
         return None, [], 0
     marks = [
         i for i, row in enumerate(rows, 1) if "hilite" in _classes(row)
@@ -1074,7 +1081,11 @@ class _TracConverter(MarkdownifyBase):
         run = max((len(m) for m in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, run + 1)
         linenums = el.get("data-trac-linenums")
-        if linenums:
+        # Input HTML may carry these attributes too; only the converter's
+        # own values (plain digits) number a fence.
+        if isinstance(linenums, str) and re.fullmatch(
+            r"[0-9]+", linenums
+        ):
             attrs = [f".{lang}"] if lang else []
             attrs.append('linenums="true"')
             # Trac numbers blank lines; the fence loses the ones around
@@ -1088,8 +1099,8 @@ class _TracConverter(MarkdownifyBase):
                 n - lead
                 for n in (
                     int(m)
-                    for m in (
-                        el.get("data-trac-hl-lines") or ""
+                    for m in _valid_hl_lines(
+                        el.get("data-trac-hl-lines")
                     ).split()
                 )
                 if 1 <= n - lead <= last
