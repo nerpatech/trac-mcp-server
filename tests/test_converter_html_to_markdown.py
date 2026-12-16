@@ -1600,3 +1600,18 @@ def test_one_leading_blank_line_with_start_one_gives_linenostart_two():
     html = numbered(["", "a"], start=1)
     out = md(html, "{{{#!python lineno\n\na\n}}}")
     assert out == '```{.python linenums="true" linenostart="2"}\na\n```'
+
+
+def test_numbering_is_dropped_when_the_paired_body_has_other_lines():
+    html = (
+        numbered(["a", "b"], hilite=(2,))
+        + code("ab\n")
+        + code("macro\n")
+    )
+    src = "{{{#!sh\nab\n}}}\n\n{{{#!python lineno marks=2\na\nb\n}}}"
+    r = conv(html, src)
+    assert "linenums" not in r.text
+    assert "hl_lines" not in r.text
+    assert sum(
+        "do not match Trac's numbered rows" in w for w in r.warnings
+    ) == (1)

@@ -67,28 +67,29 @@ _CLOSE_RE = re.compile(r"^\s*\}\}\}\s*$")
 _WIKI_PROCESSORS = frozenset({"div", "span", "table", "tr", "td", "th"})
 
 
-def _line_numbering(block: Tag) -> tuple[int | None, list[int]]:
+def _line_numbering(block: Tag) -> tuple[int | None, list[int], int]:
     """The ``lineno`` start and ``marks`` rows of a ``div.wiki-code``.
 
     Read from the rendered ``table.code`` (a ``div.diff`` table is not
     one): the start is the first body row's ``th`` number, and the marks
     are the 1-based positions of the ``hilite`` rows, relative to the
-    block. ``(None, [])`` for a block that is not numbered.
+    block, then the number of rows. ``(None, [], 0)`` for a block that is
+    not numbered.
     """
     table = block.select_one("table.code")
     if table is None:
-        return None, []
+        return None, [], 0
     rows = table.select("tbody > tr")
     if not rows:
-        return None, []
+        return None, [], 0
     th = rows[0].find("th")
     digits = th.get_text().strip() if th is not None else ""
     if not digits.isdigit():
-        return None, []
+        return None, [], 0
     marks = [
         i for i, row in enumerate(rows, 1) if "hilite" in _classes(row)
     ]
-    return int(digits), marks
+    return int(digits), marks, len(rows)
 
 
 #: Processors that never produce ``div.wiki-code``.
@@ -729,6 +730,7 @@ class _TracConverter(MarkdownifyBase):
                         "matching source block: exported without a "
                         "language, from the rendered text"
                     )
+        mismatched = 0
         for el, pair in zip(blocks, pairs, strict=True):
             if pair is None:
                 lang, body = "", _code_text(el)
@@ -736,7 +738,13 @@ class _TracConverter(MarkdownifyBase):
                 lang, body = tracwiki_to_markdown_lang(pair[0]), pair[1]
             pre = soup.new_tag("pre")
             pre["data-trac-lang"] = lang
-            start, hl_lines = _line_numbering(el)
+            start, hl_lines, rows = _line_numbering(el)
+            if start is not None and pair is not None:
+                # Paired by text, the source body may be laid out in
+                # other lines than the rows Trac numbered.
+                if len(body.split("\n")) != rows:
+                    start = None
+                    mismatched += 1
             if start is not None:
                 pre["data-trac-linenums"] = str(start)
                 if hl_lines:
@@ -745,6 +753,13 @@ class _TracConverter(MarkdownifyBase):
                     )
             pre.append(NavigableString(body))
             el.replace_with(pre)
+        if mismatched:
+            self._warn(
+                f"{mismatched} code block"
+                f"{'s' if mismatched != 1 else ''} exported without "
+                "line numbers: the source body's lines do not match "
+                "Trac's numbered rows"
+            )
 
     @staticmethod
     def _pair_by_text(blocks, found):
