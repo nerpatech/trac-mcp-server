@@ -1618,7 +1618,13 @@ def test_numbering_is_dropped_when_the_paired_body_has_other_lines():
 
 
 @pytest.mark.parametrize(
-    "attr", ['data-trac-linenums="x"', 'data-trac-hl-lines="a"']
+    "attr",
+    [
+        'data-trac-linenums="x"',
+        'data-trac-hl-lines="a"',
+        f'data-trac-linenums="{"9" * 5000}"',
+        f'data-trac-linenums="1" data-trac-hl-lines="{"9" * 5000}"',
+    ],
 )
 def test_numbering_attributes_on_input_html_do_not_raise(attr):
     conv(f"<pre {attr}>a</pre>")
@@ -1626,5 +1632,11 @@ def test_numbering_attributes_on_input_html_do_not_raise(attr):
 
 def test_non_ascii_digit_row_number_is_not_numbered():
     html = numbered(["a"]).replace(">1</a>", ">\u00b2</a>")
+    out = md(html, "{{{#!python lineno\na\n}}}")
+    assert out == "```python\na\n```"
+
+
+def test_huge_row_number_is_not_numbered():
+    html = numbered(["a"]).replace(">1</a>", ">" + "9" * 5000 + "</a>")
     out = md(html, "{{{#!python lineno\na\n}}}")
     assert out == "```python\na\n```"
