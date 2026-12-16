@@ -1053,18 +1053,34 @@ class _TracConverter(MarkdownifyBase):
         if not text:
             return ""
         lang = self.options["code_language_callback"](el)
-        text = text.strip("\n")
+        stripped = text.lstrip("\n")
+        lead = len(text) - len(stripped)
+        text = stripped.rstrip("\n")
         run = max((len(m) for m in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, run + 1)
         linenums = el.get("data-trac-linenums")
         if linenums:
             attrs = [f".{lang}"] if lang else []
             attrs.append('linenums="true"')
-            if linenums != "1":
-                attrs.append(f'linenostart="{linenums}"')
-            hl_lines = el.get("data-trac-hl-lines")
-            if hl_lines:
-                attrs.append(f'hl_lines="{hl_lines}"')
+            # Trac numbers blank lines; the fence loses the ones around
+            # the body, so the start moves past the leading ones and the
+            # marks move with it (a mark on a stripped row is dropped).
+            start = int(linenums) + lead
+            if start != 1:
+                attrs.append(f'linenostart="{start}"')
+            last = text.count("\n") + 1
+            marks = [
+                n - lead
+                for n in (
+                    int(m)
+                    for m in (
+                        el.get("data-trac-hl-lines") or ""
+                    ).split()
+                )
+                if 1 <= n - lead <= last
+            ]
+            if marks:
+                attrs.append(f'hl_lines="{" ".join(map(str, marks))}"')
             lang = "{" + " ".join(attrs) + "}"
         return f"\n\n{fence}{lang}\n{text}\n{fence}\n\n"
 

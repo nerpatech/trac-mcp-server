@@ -1574,3 +1574,29 @@ def test_numbered_block_in_passthrough_warns_and_leaks_nothing():
     assert "linenums" not in r.text
     assert 'class="language-python"' in r.text
     assert sum("line numbers dropped" in w for w in r.warnings) == 1
+
+
+def test_leading_blank_row_moves_the_start_and_the_marks():
+    html = numbered(["", "a", "b"], start=3, hilite=(2,))
+    out = md(html, "{{{#!python lineno=3 marks=4\n\na\nb\n}}}")
+    assert out == (
+        '```{.python linenums="true" linenostart="4" hl_lines="1"}\na\nb\n```'
+    )
+
+
+def test_mark_on_a_leading_blank_row_is_dropped():
+    html = numbered(["", "a"], start=1, hilite=(1,))
+    out = md(html, "{{{#!python lineno marks=1\n\na\n}}}")
+    assert out == '```{.python linenums="true" linenostart="2"}\na\n```'
+
+
+def test_mark_on_a_trailing_blank_row_is_dropped():
+    html = numbered(["a", ""], start=1, hilite=(2,))
+    out = md(html, "{{{#!python lineno marks=2\na\n\n}}}")
+    assert out == '```{.python linenums="true"}\na\n```'
+
+
+def test_one_leading_blank_line_with_start_one_gives_linenostart_two():
+    html = numbered(["", "a"], start=1)
+    out = md(html, "{{{#!python lineno\n\na\n}}}")
+    assert out == '```{.python linenums="true" linenostart="2"}\na\n```'
