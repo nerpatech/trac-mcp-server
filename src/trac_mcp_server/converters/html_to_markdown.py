@@ -18,7 +18,7 @@ The rules come from #208's measurements of 2,542 real documents:
   interleaves line numbers with the code and ``div.diff`` has lost its
   ``+``/``-`` columns. The ``lineno`` start and the ``marks`` rows are
   read from the rendered ``table.code`` and fenced as
-  ``{.LANG linenums="N" hl_lines="..."}`` (#331).
+  ``{.LANG linenums="true" linenostart="N" hl_lines="..."}`` (#331).
 * Anything the converter does not cover passes through as HTML with a
   warning that names it (an allowlist of tags, classes and attributes),
   so no content is lost silently.
@@ -1059,7 +1059,9 @@ class _TracConverter(MarkdownifyBase):
         linenums = el.get("data-trac-linenums")
         if linenums:
             attrs = [f".{lang}"] if lang else []
-            attrs.append(f'linenums="{linenums}"')
+            attrs.append('linenums="true"')
+            if linenums != "1":
+                attrs.append(f'linenostart="{linenums}"')
             hl_lines = el.get("data-trac-hl-lines")
             if hl_lines:
                 attrs.append(f'hl_lines="{hl_lines}"')

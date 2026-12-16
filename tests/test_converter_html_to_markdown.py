@@ -174,7 +174,7 @@ def test_source_body_is_emitted_not_the_html_text():
         "</tr></tbody></table></div>"
     )
     out = md(html, "{{{#!python lineno=1\na\nb\n}}}")
-    assert out == '```{.python linenums="1"}\na\nb\n```'
+    assert out == '```{.python linenums="true"}\na\nb\n```'
 
 
 def test_unpaired_table_code_falls_back_to_td_cells_only():
@@ -185,7 +185,7 @@ def test_unpaired_table_code_falls_back_to_td_cells_only():
         "</div>"
     )
     r = conv(html, "plain text only")
-    assert r.text == '```{linenums="1"}\na\nb\n```'
+    assert r.text == '```{linenums="true"}\na\nb\n```'
     assert len(r.warnings) == 1
     assert "code block" in r.warnings[0]
 
@@ -958,7 +958,7 @@ def test_table_code_is_compared_on_its_td_cells_only():
         "<th>1</th><td>zzz\n</td></tr></tbody></table></div>"
     )
     r = conv(html, "{{{#!python lineno=1\n1\nzzz\n}}}")
-    assert r.text == '```{linenums="1"}\nzzz\n```'
+    assert r.text == '```{linenums="true"}\nzzz\n```'
     assert any("no matching source block" in w for w in r.warnings)
 
 
@@ -1510,9 +1510,9 @@ def numbered(rows, start=1, hilite=(), prefix="L"):
     )
 
 
-def test_bare_lineno_gives_linenums_one():
+def test_bare_lineno_gives_linenums_true_without_a_start():
     out = md(numbered(["a", "b"]), "{{{#!python lineno\na\nb\n}}}")
-    assert out == '```{.python linenums="1"}\na\nb\n```'
+    assert out == '```{.python linenums="true"}\na\nb\n```'
 
 
 def test_lineno_value_is_the_start_line():
@@ -1520,7 +1520,9 @@ def test_lineno_value_is_the_start_line():
         numbered(["a", "b"], start=5, prefix="x-L"),
         "{{{#!python lineno=5\na\nb\n}}}",
     )
-    assert out == '```{.python linenums="5"}\na\nb\n```'
+    assert (
+        out == '```{.python linenums="true" linenostart="5"}\na\nb\n```'
+    )
 
 
 def test_marks_become_block_relative_hl_lines():
@@ -1532,18 +1534,18 @@ def test_marks_become_block_relative_hl_lines():
     )
     out = md(numbered(rows, start=3, hilite=(1, 7, 8, 14)), src)
     assert out.startswith(
-        '```{.python linenums="3" hl_lines="1 7 8 14"}\n'
+        '```{.python linenums="true" linenostart="3" hl_lines="1 7 8 14"}\n'
     )
 
 
 def test_text_lang_with_lineno_keeps_the_language():
     out = md(numbered(["x"]), "{{{#!text lang=pf lineno\nx\n}}}")
-    assert out == '```{.pf linenums="1"}\nx\n```'
+    assert out == '```{.pf linenums="true"}\nx\n```'
 
 
 def test_numbered_text_block():
     out = md(numbered(["x"]), "{{{#!text lineno\nx\n}}}")
-    assert out == '```{.text linenums="1"}\nx\n```'
+    assert out == '```{.text linenums="true"}\nx\n```'
 
 
 def test_unnumbered_block_keeps_the_bare_fence():

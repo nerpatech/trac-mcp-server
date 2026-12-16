@@ -209,7 +209,7 @@ def expand_markup(stream, ctxt=None):
 }}}
 ```
 
-```{.python linenums="3" hl_lines="1 7 8 14"}
+```{.python linenums="true" linenostart="3" hl_lines="1 7 8 14"}
 def expand_markup(stream, ctxt=None):
     """A Genshi stream filter for expanding `genshi.Markup` events.
 
