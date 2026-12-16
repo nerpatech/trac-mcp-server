@@ -174,7 +174,7 @@ def test_source_body_is_emitted_not_the_html_text():
         "</tr></tbody></table></div>"
     )
     out = md(html, "{{{#!python lineno=1\na\nb\n}}}")
-    assert out == "```python\na\nb\n```"
+    assert out == '```{.python linenums="true"}\na\nb\n```'
 
 
 def test_unpaired_table_code_falls_back_to_td_cells_only():
@@ -185,7 +185,7 @@ def test_unpaired_table_code_falls_back_to_td_cells_only():
         "</div>"
     )
     r = conv(html, "plain text only")
-    assert r.text == "```\na\nb\n```"
+    assert r.text == '```{linenums="true"}\na\nb\n```'
     assert len(r.warnings) == 1
     assert "code block" in r.warnings[0]
 
@@ -958,7 +958,7 @@ def test_table_code_is_compared_on_its_td_cells_only():
         "<th>1</th><td>zzz\n</td></tr></tbody></table></div>"
     )
     r = conv(html, "{{{#!python lineno=1\n1\nzzz\n}}}")
-    assert r.text == "```\nzzz\n```"
+    assert r.text == '```{linenums="true"}\nzzz\n```'
     assert any("no matching source block" in w for w in r.warnings)
 
 
@@ -1488,3 +1488,155 @@ def test_deflist_with_an_uncovered_item_passes_through_whole():
     assert r.warnings == [
         "dd[style] is not covered; passed through as HTML"
     ]
+
+
+# --- line numbers and marks of a code block (Trac #331) ------------------
+
+
+def numbered(rows, start=1, hilite=(), prefix="L"):
+    """A ``div.wiki-code > table.code`` as Trac renders ``lineno``."""
+    trs = ""
+    for i, text in enumerate(rows):
+        n = start + i
+        cls = ' class="hilite"' if (i + 1) in hilite else ""
+        trs += (
+            f'<tr{cls}><th id="{prefix}{n}"><a href="#{prefix}{n}">{n}'
+            f"</a></th><td>{text}\n</td></tr>"
+        )
+    return (
+        '<div class="wiki-code"><table class="code"><thead><tr>'
+        '<th class="lineno">Line</th><th class="content"> </th></tr>'
+        f"</thead><tbody>{trs}</tbody></table></div>"
+    )
+
+
+def test_bare_lineno_gives_linenums_true_without_a_start():
+    out = md(numbered(["a", "b"]), "{{{#!python lineno\na\nb\n}}}")
+    assert out == '```{.python linenums="true"}\na\nb\n```'
+
+
+def test_lineno_value_is_the_start_line():
+    out = md(
+        numbered(["a", "b"], start=5, prefix="x-L"),
+        "{{{#!python lineno=5\na\nb\n}}}",
+    )
+    assert (
+        out == '```{.python linenums="true" linenostart="5"}\na\nb\n```'
+    )
+
+
+def test_marks_become_block_relative_hl_lines():
+    rows = [str(i) for i in range(3, 17)]
+    src = (
+        "{{{#!python lineno=3 marks=3,9-10,16\n"
+        + "\n".join(rows)
+        + "\n}}}"
+    )
+    out = md(numbered(rows, start=3, hilite=(1, 7, 8, 14)), src)
+    assert out.startswith(
+        '```{.python linenums="true" linenostart="3" hl_lines="1 7 8 14"}\n'
+    )
+
+
+def test_text_lang_with_lineno_keeps_the_language():
+    out = md(numbered(["x"]), "{{{#!text lang=pf lineno\nx\n}}}")
+    assert out == '```{.pf linenums="true"}\nx\n```'
+
+
+def test_numbered_text_block():
+    out = md(numbered(["x"]), "{{{#!text lineno\nx\n}}}")
+    assert out == '```{.text linenums="true"}\nx\n```'
+
+
+def test_unnumbered_block_keeps_the_bare_fence():
+    out = md(code("x\n"), "{{{#!python\nx\n}}}")
+    assert out == "```python\nx\n```"
+
+
+def test_diff_block_is_not_numbered():
+    html = (
+        '<div class="wiki-code"><div class="diff"><ul class="entries">'
+        '<li class="entry"><table class="trac-diff inline"><tbody>'
+        '<tr><th>1</th><td class="l"><span>old</span></td></tr>'
+        "</tbody></table></li></ul></div></div>"
+    )
+    assert "linenums" not in md(html)
+
+
+def test_numbered_block_in_passthrough_warns_and_leaks_nothing():
+    html = (
+        '<table><tr><td colspan="2">'
+        + numbered(["a"])
+        + "</td></tr></table>"
+    )
+    r = conv(html, "{{{#!python lineno\na\n}}}")
+    assert "data-trac" not in r.text
+    assert "linenums" not in r.text
+    assert 'class="language-python"' in r.text
+    assert sum("line numbers dropped" in w for w in r.warnings) == 1
+
+
+def test_leading_blank_row_moves_the_start_and_the_marks():
+    html = numbered(["", "a", "b"], start=3, hilite=(2,))
+    out = md(html, "{{{#!python lineno=3 marks=4\n\na\nb\n}}}")
+    assert out == (
+        '```{.python linenums="true" linenostart="4" hl_lines="1"}\na\nb\n```'
+    )
+
+
+def test_mark_on_a_leading_blank_row_is_dropped():
+    html = numbered(["", "a"], start=1, hilite=(1,))
+    out = md(html, "{{{#!python lineno marks=1\n\na\n}}}")
+    assert out == '```{.python linenums="true" linenostart="2"}\na\n```'
+
+
+def test_mark_on_a_trailing_blank_row_is_dropped():
+    html = numbered(["a", ""], start=1, hilite=(2,))
+    out = md(html, "{{{#!python lineno marks=2\na\n\n}}}")
+    assert out == '```{.python linenums="true"}\na\n```'
+
+
+def test_one_leading_blank_line_with_start_one_gives_linenostart_two():
+    html = numbered(["", "a"], start=1)
+    out = md(html, "{{{#!python lineno\n\na\n}}}")
+    assert out == '```{.python linenums="true" linenostart="2"}\na\n```'
+
+
+def test_numbering_is_dropped_when_the_paired_body_has_other_lines():
+    html = (
+        numbered(["a", "b"], hilite=(2,))
+        + code("ab\n")
+        + code("macro\n")
+    )
+    src = "{{{#!sh\nab\n}}}\n\n{{{#!python lineno marks=2\na\nb\n}}}"
+    r = conv(html, src)
+    assert "linenums" not in r.text
+    assert "hl_lines" not in r.text
+    assert sum(
+        "do not match Trac's numbered rows" in w for w in r.warnings
+    ) == (1)
+
+
+@pytest.mark.parametrize(
+    "attr",
+    [
+        'data-trac-linenums="x"',
+        'data-trac-hl-lines="a"',
+        f'data-trac-linenums="{"9" * 5000}"',
+        f'data-trac-linenums="1" data-trac-hl-lines="{"9" * 5000}"',
+    ],
+)
+def test_numbering_attributes_on_input_html_do_not_raise(attr):
+    conv(f"<pre {attr}>a</pre>")
+
+
+def test_non_ascii_digit_row_number_is_not_numbered():
+    html = numbered(["a"]).replace(">1</a>", ">\u00b2</a>")
+    out = md(html, "{{{#!python lineno\na\n}}}")
+    assert out == "```python\na\n```"
+
+
+def test_huge_row_number_is_not_numbered():
+    html = numbered(["a"]).replace(">1</a>", ">" + "9" * 5000 + "</a>")
+    out = md(html, "{{{#!python lineno\na\n}}}")
+    assert out == "```python\na\n```"
