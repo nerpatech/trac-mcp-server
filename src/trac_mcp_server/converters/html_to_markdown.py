@@ -16,7 +16,9 @@ The rules come from #208's measurements of 2,542 real documents:
   ``{{{#!lang`` opener of the TracWiki *source* (``source=``). A paired
   block emits the source body, not the HTML text: ``table.code``
   interleaves line numbers with the code and ``div.diff`` has lost its
-  ``+``/``-`` columns.
+  ``+``/``-`` columns. The ``lineno`` start and the ``marks`` rows are
+  read from the rendered ``table.code`` and fenced as
+  ``{.LANG linenums="N" hl_lines="..."}`` (#331).
 * Anything the converter does not cover passes through as HTML with a
   warning that names it (an allowlist of tags, classes and attributes),
   so no content is lost silently.
@@ -63,6 +65,32 @@ _CLOSE_RE = re.compile(r"^\s*\}\}\}\s*$")
 #: Processors whose body is parsed as wiki markup: a block nested in one
 #: is a block of its own.
 _WIKI_PROCESSORS = frozenset({"div", "span", "table", "tr", "td", "th"})
+
+
+def _line_numbering(block: Tag) -> tuple[int | None, list[int]]:
+    """The ``lineno`` start and ``marks`` rows of a ``div.wiki-code``.
+
+    Read from the rendered ``table.code`` (a ``div.diff`` table is not
+    one): the start is the first body row's ``th`` number, and the marks
+    are the 1-based positions of the ``hilite`` rows, relative to the
+    block. ``(None, [])`` for a block that is not numbered.
+    """
+    table = block.select_one("table.code")
+    if table is None:
+        return None, []
+    rows = table.select("tbody > tr")
+    if not rows:
+        return None, []
+    th = rows[0].find("th")
+    digits = th.get_text().strip() if th is not None else ""
+    if not digits.isdigit():
+        return None, []
+    marks = [
+        i for i, row in enumerate(rows, 1) if "hilite" in _classes(row)
+    ]
+    return int(digits), marks
+
+
 #: Processors that never produce ``div.wiki-code``.
 _NO_CODE_PROCESSORS = _WIKI_PROCESSORS | {
     "comment",
@@ -412,7 +440,9 @@ _ALLOWED_ATTRS: dict[str, frozenset[str]] = {
         {"src", "alt", "title", "crossorigin", "width", "height"}
     ),
     "ol": frozenset({"start"}),
-    "pre": frozenset({"data-trac-lang"}),
+    "pre": frozenset(
+        {"data-trac-lang", "data-trac-linenums", "data-trac-hl-lines"}
+    ),
     "td": frozenset({"colspan", "rowspan", "style", "align"}),
     "th": frozenset({"colspan", "rowspan", "style", "align"}),
 }
@@ -706,6 +736,13 @@ class _TracConverter(MarkdownifyBase):
                 lang, body = tracwiki_to_markdown_lang(pair[0]), pair[1]
             pre = soup.new_tag("pre")
             pre["data-trac-lang"] = lang
+            start, hl_lines = _line_numbering(el)
+            if start is not None:
+                pre["data-trac-linenums"] = str(start)
+                if hl_lines:
+                    pre["data-trac-hl-lines"] = " ".join(
+                        str(n) for n in hl_lines
+                    )
             pre.append(NavigableString(body))
             el.replace_with(pre)
 
@@ -911,6 +948,12 @@ class _TracConverter(MarkdownifyBase):
             if "data-trac-lang" not in pre.attrs:
                 continue  # Trac's own pre: as it is
             lang = pre.attrs.pop("data-trac-lang")
+            if pre.attrs.pop("data-trac-linenums", None) is not None:
+                self._warn(
+                    "line numbers dropped from a code block inside "
+                    "HTML passed through"
+                )
+            pre.attrs.pop("data-trac-hl-lines", None)
             text = pre.get_text()
             pre.clear()
             code = Tag(name="code")
@@ -1013,6 +1056,14 @@ class _TracConverter(MarkdownifyBase):
         text = text.strip("\n")
         run = max((len(m) for m in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, run + 1)
+        linenums = el.get("data-trac-linenums")
+        if linenums:
+            attrs = [f".{lang}"] if lang else []
+            attrs.append(f'linenums="{linenums}"')
+            hl_lines = el.get("data-trac-hl-lines")
+            if hl_lines:
+                attrs.append(f'hl_lines="{hl_lines}"')
+            lang = "{" + " ".join(attrs) + "}"
         return f"\n\n{fence}{lang}\n{text}\n{fence}\n\n"
 
     # --- lists and line breaks ---------------------------------------------

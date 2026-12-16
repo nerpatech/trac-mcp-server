@@ -122,6 +122,12 @@ macros, nested lists, tables and links come out as Trac itself reads them.
 - Trac's HTML does not say which language a code block was, so each block is
   paired with the `{{{#!lang` opener of the TracWiki source and fenced with
   that language.
+  A block with line numbers (`lineno`, `lineno=N`) is fenced in
+  Python-Markdown attribute syntax, `{.LANG linenums="N"}`, with Trac's `marks`
+  as `hl_lines`, renumbered from the block's first line (`{.python linenums="3"
+  hl_lines="1 7 8 14"}`). That is not CommonMark: a CommonMark renderer such as
+  GitHub's reads `{.LANG` as the language and loses the highlighting for those
+  blocks. Blocks without line numbers keep the plain ` ```LANG ` fence.
 - The result is a one-way export for reading. It is not meant to be pushed
   back: a Markdown file pulled this way is Trac's rendering, not the source,
   and its front matter makes the guarded push paths refuse it (see below). Pull
