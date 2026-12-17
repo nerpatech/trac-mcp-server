@@ -1527,8 +1527,11 @@ _DEFAULT_SENTINELS = "\ue000\ue001\ue002\ue003"
 
 def _choose_sentinels(*texts: str) -> str:
     """Four private-use characters (emphasis open and close, strong open
-    and close) that occur in none of `texts`."""
-    used = set("".join(texts))
+    and close) that occur in none of `texts`, nor in what `text()` makes
+    of them: it decodes character references, so `&#xE000;` is the
+    character itself by then (ticket #300, review round 1)."""
+    joined = "".join(texts)
+    used = set(joined) | set(_CHAR_REF_RE.sub(_decode_char_ref, joined))
     chosen: list[str] = []
     code = 0xE000
     while len(chosen) < 4:
