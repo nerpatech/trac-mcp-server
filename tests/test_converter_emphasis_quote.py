@@ -32,6 +32,9 @@ _CREOLE = [
     ("''*x*", "!''//x//"),
     ("***'x'***", "''**'x'**''"),
     ("a/**'b'**/c", "a/**'b'**/c"),
+    ("*'x:y z'*", "//'x:y z'//"),
+    ("*'see: done'*", "//'see: done'//"),
+    ("**'Note:done'**", "**'Note:done'**"),
     ("- *'a'* item", " * //'a'// item"),
     (
         "| h | k |\n|---|---|\n| *'a'* | **b** |",
@@ -64,6 +67,9 @@ _HAZARDS = [
     ("*'a'*/y", "'''a'''/y"),
     ("**'a\\***", "''''a*'''"),
     ("*'a/*", "'''a/''"),
+    ("*'Note:done'* more", "'''Note:done''' more"),
+    ("*'see ticket:12'*", "'''see ticket:12'''"),
+    ("*'see wiki:Page/'*", "'''see wiki:Page/'''"),
 ]
 
 
@@ -140,6 +146,9 @@ _LIVE = [
     ("''*x*", "''<em>x</em>"),
     ("***'x'***", "<em><strong>'x'</strong></em>"),
     ("a/**'b'**/c", "a/<strong>'b'</strong>/c"),
+    ("*'x:y z'* more", "<em>'x:y z'</em> more"),
+    ("*'see: done'* more", "<em>'see: done'</em> more"),
+    ("**'Note:done'** more", "<strong>'Note:done'</strong> more"),
 ]
 
 
@@ -157,3 +166,32 @@ def test_live_emphasis_next_to_a_quote(markdown, fragment):
     html = client.wiki_to_html(markdown_to_tracwiki(markdown))
     html = html.replace("&#39;", "'")
     assert fragment in re.sub(r"\s+", " ", html), (markdown, html)
+
+
+# The quote form is kept for a TracLink-shaped last word: the span must
+# still close before " more" (the creole form lost the closing `//` to the
+# short link's target).
+_LIVE_LINK_SHAPED = [
+    "*'Note:done'* more",
+    "*'see ticket:12'* more",
+    "*'see wiki:Page/'* more",
+]
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("markdown", _LIVE_LINK_SHAPED)
+def test_live_link_shaped_last_word_closes(markdown):
+    from tests.live_helpers import TEST_INSTANCE, trac_test_registry
+    from trac_mcp_server.config_bootstrap import bootstrap_config
+    from trac_mcp_server.core.client import TracClient
+
+    config, _ = bootstrap_config()
+    client = TracClient(
+        trac_test_registry(config).resolve(TEST_INSTANCE)
+    )
+    html = client.wiki_to_html(markdown_to_tracwiki(markdown))
+    html = re.sub(r"\s+", " ", html.replace("&#39;", "'"))
+    assert re.search(r"</(strong|em)> more </p>", html), (
+        markdown,
+        html,
+    )

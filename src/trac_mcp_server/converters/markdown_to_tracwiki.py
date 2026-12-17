@@ -1545,6 +1545,15 @@ def _choose_sentinels(*texts: str) -> str:
 _EXCERPT_CHARS = 40
 
 
+def _ends_in_link_shape(content: str) -> bool:
+    """True when the last whitespace-delimited word of `content` holds a
+    `:` followed by a non-space character (`ticket:12`, `Note:done'`).
+    Trac reads that word as a short link whose target takes the closing
+    `//` (measured on Trac 1.6, ticket #300)."""
+    words = content.split()
+    return bool(words) and re.search(r":\S", words[-1]) is not None
+
+
 def _resolve_emphasis(
     text: str, sentinels: str
 ) -> tuple[str, list[str]]:
@@ -1557,8 +1566,9 @@ def _resolve_emphasis(
     a quote. Then it is written `//` / `**` if that is safe. Measured on
     Trac 1.6, the creole form is wrong for italic when the content holds
     `://` (the URL takes the closing `//`), when `:` or `/` is right before
-    the opener, or when `/` is the first or last content character or right
-    after the closer; and for bold when `*` touches either token or is the
+    the opener, when `/` is the first or last content character or right
+    after the closer, or when the last word holds `:` and a character after
+    it (`ticket:12`: Trac's short link takes the closing `//`); and for bold when `*` touches either token or is the
     first or last content character. Such a pair keeps its quotes, and the
     second item returned says so: one excerpt of the span's content per
     pair. A sentinel with no partner is written as its quotes."""
@@ -1604,6 +1614,7 @@ def _resolve_emphasis(
                 bang
                 or "://" in content
                 or content[-1:] == ":"
+                or _ends_in_link_shape(content)
                 or before in (":", "/")
                 or first == "/"
                 or last == "/"
@@ -3511,7 +3522,7 @@ def convert_with_warnings(
             f'Emphasis around "{excerpt}" touches a literal quote and '
             "Trac may read a different toggle: the creole form (// or **) "
             "is not safe here (a URL, a slash, a star, a ':' or a '!' "
-            "next to it), so the quote form is kept. Check how it "
+            "next to it, or a link-shaped last word like 'ticket:12'), so the quote form is kept. Check how it "
             "renders (#335 tracks the '!' case)."
         )
 
