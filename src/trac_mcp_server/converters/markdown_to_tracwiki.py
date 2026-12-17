@@ -1456,6 +1456,115 @@ def _heading_slug(rendered_text: str) -> str:
     return cleaned
 
 
+# -- Ticket #300: emphasis next to a literal quote.
+#
+# `emphasis` and `strong` write private-use sentinels, not quotes, because
+# whether a span can be written as ''x'' is decided by what stands next to
+# it, and the right-hand neighbour is not known when `strong()` runs. A
+# literal `'` that touches a span's own token makes Trac read a different
+# toggle (`*'a'*` as `'''a'''`, `*x*'s` as `''x'''s`), so that span is
+# written with Trac's WikiCreole tokens, `//` and `**`, instead.
+# `_resolve_emphasis` is the final pass; `_choose_sentinels` picks characters
+# the input does not hold, so nothing typed can be mistaken for one.
+_DEFAULT_SENTINELS = "\ue000\ue001\ue002\ue003"
+
+
+def _choose_sentinels(*texts: str) -> str:
+    """Four private-use characters (emphasis open and close, strong open
+    and close) that occur in none of `texts`."""
+    used = set("".join(texts))
+    chosen: list[str] = []
+    code = 0xE000
+    while len(chosen) < 4:
+        char = chr(code)
+        if char not in used:
+            chosen.append(char)
+        code += 1
+    return "".join(chosen)
+
+
+_EXCERPT_CHARS = 40
+
+
+def _resolve_emphasis(
+    text: str, sentinels: str
+) -> tuple[str, list[str]]:
+    """Replace the emphasis sentinels in `text` by their tokens.
+
+    A pair is written with quotes (two for italic, three for bold) unless
+    a literal `'` touches one of its tokens: the first or last character
+    of its content, the character before the opener or the one after the
+    closer. A neighbouring sentinel is another converter-written token, not
+    a quote. Then it is written `//` / `**` if that is safe. Measured on
+    Trac 1.6, the creole form is wrong for italic when the content holds
+    `://` (the URL takes the closing `//`), when `:` or `/` is right before
+    the opener, or when `/` is the first or last content character or right
+    after the closer; and for bold when `*` touches either token or is the
+    first or last content character. Such a pair keeps its quotes, and the
+    second item returned says so: one excerpt of the span's content per
+    pair. A sentinel with no partner is written as its quotes."""
+    if not any(ch in text for ch in sentinels):
+        return text, []
+    opens = {sentinels[0]: 0, sentinels[2]: 1}
+    closes = {sentinels[1]: 0, sentinels[3]: 1}
+    stack: list[tuple[int, int]] = []  # (kind, index of the opener)
+    pairs: list[tuple[int, int, int]] = []
+    for i, ch in enumerate(text):
+        if ch in opens:
+            stack.append((opens[ch], i))
+        elif ch in closes:
+            kind = closes[ch]
+            for depth in range(len(stack) - 1, -1, -1):
+                if stack[depth][0] == kind:
+                    pairs.append((stack[depth][1], i, kind))
+                    del stack[depth:]
+                    break
+    quotes = ("''", "'''")
+    creole = ("//", "**")
+    replacement: dict[int, str] = {}
+    for i, ch in enumerate(text):
+        if ch in opens:
+            replacement[i] = quotes[opens[ch]]
+        elif ch in closes:
+            replacement[i] = quotes[closes[ch]]
+    hazards: list[str] = []
+    for o, c, kind in pairs:
+        before = text[o - 1] if o > 0 else ""
+        after = text[c + 1] if c + 1 < len(text) else ""
+        first, last = text[o + 1], text[c - 1]
+        if "'" not in (before, after, first, last):
+            continue
+        content = "".join(
+            ch for ch in text[o + 1 : c] if ch not in sentinels
+        )
+        if kind == 0:
+            unsafe = (
+                "://" in content
+                or before in (":", "/")
+                or first == "/"
+                or last == "/"
+                or after == "/"
+            )
+        else:
+            unsafe = "*" in (before, after, first, last)
+        if unsafe:
+            hazards.append(
+                content
+                if len(content) <= _EXCERPT_CHARS
+                else content[:_EXCERPT_CHARS] + "..."
+            )
+            continue
+        replacement[o] = replacement[c] = creole[kind]
+    out = "".join(replacement.get(i, ch) for i, ch in enumerate(text))
+    if any(ch in out for ch in sentinels):
+        raise ValueError(
+            "markdown_to_tracwiki: an emphasis sentinel survived to "
+            "converter output -- the resolve pass has a bug; failing "
+            "loudly instead of emitting corrupted content (ticket #300)"
+        )
+    return out, hazards
+
+
 class TracWikiRenderer(mistune.BaseRenderer):
     """Renderer that converts Markdown AST to TracWiki syntax."""
 
@@ -1465,6 +1574,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         self,
         heading_anchors: bool = False,
         placeholders: list[str] | None = None,
+        sentinels: str = _DEFAULT_SENTINELS,
     ):
         """Initialize renderer with state tracking for table rendering.
 
@@ -1485,6 +1595,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 mid-render (ticket #45 regression guard).
         """
         super().__init__()
+        # Emphasis open/close and strong open/close (ticket #300).
+        self._sentinels = sentinels
         self._heading_anchors = heading_anchors
         self._placeholders = (
             placeholders if placeholders is not None else []
@@ -1744,12 +1856,29 @@ class TracWikiRenderer(mistune.BaseRenderer):
         return f"~~{text}~~"
 
     def emphasis(self, text: str) -> str:
-        """Render italic text (single emphasis)."""
-        return f"''{text}''"
+        """Render italic text (single emphasis).
+
+        The tokens are sentinels, resolved by `_resolve_emphasis` once the
+        whole document is written and a literal quote next to one is
+        visible (ticket #300)."""
+        return f"{self._sentinels[0]}{text}{self._sentinels[1]}"
 
     def strong(self, text: str) -> str:
-        """Render bold text (double emphasis)."""
-        return f"'''{text}'''"
+        """Render bold text (double emphasis); see `emphasis`."""
+        return f"{self._sentinels[2]}{text}{self._sentinels[3]}"
+
+    def _quote_forms(self, text: str) -> str:
+        """`text` with every emphasis sentinel as its quote token (``''``,
+        ``'''``): for the places that read the output for quotes (a link
+        label, a heading's slug), which saw those tokens before #300."""
+        return text.translate(
+            {
+                ord(self._sentinels[0]): "''",
+                ord(self._sentinels[1]): "''",
+                ord(self._sentinels[2]): "'''",
+                ord(self._sentinels[3]): "'''",
+            }
+        )
 
     def _bracket_escape(self, kind: str) -> str:
         """The escape written before a bracket shape: `[[span()]]!` for a
@@ -1901,7 +2030,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # sentinel by now) keeps its word in the slug.
         slug = _heading_slug(
             _restore_bracket_syntax(
-                text.replace(_SPAN_MARKER, ""), self._placeholders
+                self._quote_forms(text.replace(_SPAN_MARKER, "")),
+                self._placeholders,
             )
         )
         if slug:
@@ -2279,6 +2409,10 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # CamelCase "!"-escaping text() applied before it knew this text
         # was headed into a link rather than plain prose (ticket #27).
         text = _unescape_camelcase(text)
+
+        # Trac formats nothing in a label: its emphasis stays quote tokens
+        # (`_trac_unquotes` and `_bracket_link` read them, ticket #300).
+        text = self._quote_forms(text)
 
         # The label is final only with its stashed code spans, macros and
         # links put back: a `]` or `"` inside one decides the quoting
@@ -2927,6 +3061,7 @@ def _render_markdown(
     flavor: str,
     downgraded_fences: list[tuple[str, str]] | None = None,
     html_comment_events: list[str] | None = None,
+    emphasis_hazards: list[str] | None = None,
 ) -> str:
     """Convert Markdown that has already been through the flavour's
     pre-normalisers (`apply_flavor`).
@@ -2936,7 +3071,10 @@ def _render_markdown(
     block, with placeholders resolved (ticket #240).
     ``html_comment_events``, when given, is extended with what became of
     each HTML comment, in order: ``"written"``, ``"inline"``, ``"dropped"``
-    or ``"unterminated"`` (ticket #294)."""
+    or ``"unterminated"`` (ticket #294).
+    ``emphasis_hazards``, when given, is extended with an excerpt of each
+    emphasis span that touches a literal quote and could not be written in
+    Trac's creole form either (`_resolve_emphasis`, ticket #300)."""
     # Stash code spans / [[...]] / single-bracket link
     # spans before mistune ever sees a "`" or a "[" (see
     # _stash_bracket_syntax for why this can't happen inside text()).
@@ -2949,8 +3087,11 @@ def _render_markdown(
     )
 
     # Create renderer and parser with table plugin enabled
+    sentinels = _choose_sentinels(markdown_text, *placeholders)
     renderer = TracWikiRenderer(
-        heading_anchors=heading_anchors, placeholders=placeholders
+        heading_anchors=heading_anchors,
+        placeholders=placeholders,
+        sentinels=sentinels,
     )
     markdown = mistune.create_markdown(
         renderer=renderer,
@@ -2972,6 +3113,9 @@ def _render_markdown(
         html_comment_events.extend(renderer.html_comment_events)
 
     result = _restore_bracket_syntax(result, placeholders)
+    result, hazards = _resolve_emphasis(result, sentinels)
+    if emphasis_hazards is not None:
+        emphasis_hazards.extend(hazards)
 
     # Clean up extra newlines (but preserve double newlines for paragraph separation)
     result = re.sub(r"\n{3,}", "\n\n", result)
@@ -3112,12 +3256,14 @@ def convert_with_warnings(
     # Convert the markdown
     downgraded_fences: list[tuple[str, str]] = []
     html_comment_events: list[str] = []
+    emphasis_hazards: list[str] = []
     tracwiki = _render_markdown(
         markdown_text,
         heading_anchors=heading_anchors,
         flavor=flavor,
         downgraded_fences=downgraded_fences,
         html_comment_events=html_comment_events,
+        emphasis_hazards=emphasis_hazards,
     )
 
     # Ticket #240: one warning per distinct name, in order of appearance,
@@ -3140,6 +3286,15 @@ def convert_with_warnings(
             _HTML_COMMENT_WARNINGS[kind].replace(
                 "{n}", str(html_comment_events.count(kind))
             )
+        )
+
+    # Ticket #300: a span the creole form cannot save either.
+    for excerpt in dict.fromkeys(emphasis_hazards):
+        warnings.append(
+            f'Emphasis around "{excerpt}" touches a literal quote and '
+            "Trac may read a different toggle: the creole form (// or **) "
+            "is not safe here (a URL, a slash or a star next to it), so "
+            "the quote form is kept. Check how it renders."
         )
 
     return ConversionResult(
