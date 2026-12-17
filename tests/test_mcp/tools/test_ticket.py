@@ -269,6 +269,29 @@ class TestHandleTicketCreate(unittest.TestCase):
     def setUp(self):
         self.mock_client = MagicMock()
 
+    def test_create_gate_notes_reach_structured_content(self):
+        """A write-gate advisory is in structuredContent["message"]."""
+        with (
+            patch(
+                "trac_mcp_server.mcp.tools.ticket_write.run_sync"
+            ) as mock_run_sync,
+            patch(
+                "trac_mcp_server.mcp.tools.ticket_write.gate_or_refuse",
+                return_value=(None, ["gate note: links unchecked"]),
+            ),
+        ):
+            mock_run_sync.return_value = 42
+            result = asyncio.run(
+                _handle_create(
+                    self.mock_client,
+                    {"summary": "Test ticket", "description": "body"},
+                )
+            )
+        text = result.content[0].text
+        self.assertIn("gate note: links unchecked", text)
+        self.assertEqual(result.structuredContent["message"], text)
+        self.assertEqual(result.structuredContent["ticket_id"], 42)
+
     def test_create_success(self):
         """Create ticket with a summary and a TracWiki description."""
         with patch(
@@ -290,6 +313,15 @@ class TestHandleTicketCreate(unittest.TestCase):
             self.assertEqual(len(result.content), 1)
             self.assertIn("Created ticket #42", result.content[0].text)
             self.assertIn("Test ticket", result.content[0].text)
+            # Claude Code shows structuredContent, not the text, so
+            # it carries the message too.
+            self.assertEqual(
+                result.structuredContent,
+                {
+                    "ticket_id": 42,
+                    "message": result.content[0].text,
+                },
+            )
 
             # Verify run_sync called with correct args
             mock_run_sync.assert_called_once()

@@ -1096,6 +1096,14 @@ def convert_text(
     return replace(result, source_format=source)
 
 
+def _not_utf8(e: UnicodeDecodeError) -> str:
+    """The reason for input that is not UTF-8: the byte and where."""
+    return (
+        f"not valid UTF-8 (byte 0x{e.object[e.start]:02x} "
+        f"at offset {e.start})"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and run the CLI.
 
@@ -1313,6 +1321,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.from_file is not None:
         try:
             text = Path(args.from_file).read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            sys.stderr.write(
+                f"trac-convert: cannot read input file:"
+                f" {args.from_file}: {_not_utf8(e)}\n"
+            )
+            return EXIT_RUNTIME_ERROR
         except OSError as e:
             sys.stderr.write(
                 f"trac-convert: cannot read input file:"
@@ -1333,6 +1347,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.input_file is not None:
         try:
             text = Path(args.input_file).read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            sys.stderr.write(
+                f"trac-convert: cannot read input file:"
+                f" {args.input_file}: {_not_utf8(e)}\n"
+            )
+            return EXIT_RUNTIME_ERROR
         except OSError as e:
             sys.stderr.write(
                 f"trac-convert: cannot read input file:"
@@ -1340,7 +1360,24 @@ def main(argv: list[str] | None = None) -> int:
             )
             return EXIT_RUNTIME_ERROR
     else:
-        text = sys.stdin.read()
+        try:
+            stdin_buffer = getattr(sys.stdin, "buffer", None)
+            if stdin_buffer is not None:
+                # Decode the bytes ourselves: sys.stdin.read() uses the
+                # locale's codec and error handler (surrogateescape
+                # under LANG=C, silently Latin-1 elsewhere).
+                # Line endings are kept as they are: on POSIX, text-mode
+                # stdin opens with newline="\n" and never folded CR or
+                # CRLF, so neither does this.
+                text = stdin_buffer.read().decode("utf-8")
+            else:
+                text = sys.stdin.read()
+        except UnicodeDecodeError as e:
+            sys.stderr.write(
+                f"trac-convert: cannot read standard input:"
+                f" {_not_utf8(e)}\n"
+            )
+            return EXIT_RUNTIME_ERROR
 
     # The input as read; --force below replaces ``text`` with the part
     # after the front matter, but "read N bytes" counts what was read.
