@@ -290,6 +290,9 @@ class TestHandleTicketCreate(unittest.TestCase):
             self.assertEqual(len(result.content), 1)
             self.assertIn("Created ticket #42", result.content[0].text)
             self.assertIn("Test ticket", result.content[0].text)
+            self.assertEqual(
+                result.structuredContent, {"ticket_id": 42}
+            )
 
             # Verify run_sync called with correct args
             mock_run_sync.assert_called_once()

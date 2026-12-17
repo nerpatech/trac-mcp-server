@@ -800,6 +800,16 @@ def _instance_line(text: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _read_path_bytes(p: Path, path: str) -> bytes:
+    """``p.read_bytes()``, a local file problem being a usage error (2)."""
+    try:
+        return p.read_bytes()
+    except OSError as e:
+        raise CliError(
+            f"cannot read {path}: {e.strerror or e}", EXIT_USAGE_ERROR
+        ) from None
+
+
 def _read_text(
     path: str, encoding: str | None = None, *, keep_bom: bool = False
 ) -> tuple[str, str, str | None]:
@@ -820,7 +830,7 @@ def _read_text(
         p = Path(path)
         if not p.is_file():
             raise CliError(f"not a file: {path}", EXIT_USAGE_ERROR)
-        raw, filename = p.read_bytes(), p.name
+        raw, filename = _read_path_bytes(p, path), p.name
     try:
         text, decoded_as = decode_bytes(
             raw, encoding, keep_bom=keep_bom
@@ -836,7 +846,7 @@ def _read_bytes(path: str) -> bytes:
     p = Path(path)
     if not p.is_file():
         raise CliError(f"not a file: {path}", EXIT_USAGE_ERROR)
-    return p.read_bytes()
+    return _read_path_bytes(p, path)
 
 
 def _write_bytes(path: str, data: bytes) -> None:
@@ -850,11 +860,21 @@ def _write_bytes(path: str, data: bytes) -> None:
             f"output directory does not exist: {p.parent}",
             EXIT_USAGE_ERROR,
         )
-    p.write_bytes(data)
+    try:
+        p.write_bytes(data)
+    except OSError as e:
+        raise CliError(
+            f"cannot write {path}: {e.strerror or e}", EXIT_USAGE_ERROR
+        ) from None
 
 
 def _check_output_dir(path: str) -> None:
-    """Fail on a missing output directory BEFORE downloading anything."""
+    """Fail on a missing output directory, or an output path that is a
+    directory, BEFORE downloading anything."""
+    if path != "-" and Path(path).is_dir():
+        raise CliError(
+            f"output path is a directory: {path}", EXIT_USAGE_ERROR
+        )
     if path != "-" and not Path(path).parent.is_dir():
         raise CliError(
             f"output directory does not exist: {Path(path).parent}",
@@ -1254,13 +1274,22 @@ async def _ticket_create(
     rc = _report(result)
     if rc != EXIT_OK:
         return rc
-    if not _CREATED_RE.search(_result_text(result)):
+    ticket_id = (result.structuredContent or {}).get("ticket_id")
+    if not isinstance(ticket_id, int) or isinstance(ticket_id, bool):
+        # An older daemon sends no structuredContent: read the text.
+        ticket_id = None
+        m = _CREATED_RE.search(_result_text(result))
+        if m:
+            ticket_id = int(m.group(1))
+    if ticket_id is None:
+        # The server said success, so the ticket exists: a retry would
+        # file a duplicate, hence 4 (stored, incomplete), not 1.
         print(
-            "trac-mcp: could not read the new ticket number from the "
-            "result above",
+            "trac-mcp: the ticket WAS created, but its number could not "
+            "be read from the result above; do not retry (exit 4)",
             file=sys.stderr,
         )
-        return EXIT_TOOL_ERROR
+        return EXIT_STORED_INCOMPLETE
     return EXIT_OK
 
 

@@ -377,7 +377,8 @@ async def _handle_create(
                     + gate_lines
                 ),
             )
-        ]
+        ],
+        structuredContent={"ticket_id": ticket_id},
     )
 
 

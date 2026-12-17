@@ -112,7 +112,7 @@ trac-convert --version
 | Code | Meaning |
 |------|---------|
 | `0` | Success |
-| `1` | Runtime error (I/O failure, clipboard unavailable, mutually-exclusive flag conflict) |
+| `1` | Runtime error (I/O failure, clipboard unavailable, mutually-exclusive flag conflict, input that is not valid UTF-8) |
 | `2` | Usage error (argparse-emitted: missing required flag, bad choice) |
 | `3` | Conversion error (exception raised inside the converter), or `--to-wiki` refusing a Markdown -> TracWiki conversion that would strip code-block indentation (Trac /trac_mcp_server #295); see [Indentation loss](#indentation-loss-in-code-blocks) |
 | `4` | Trac error (auth failure, network/timeout, permission denied, page not found, XML-RPC fault, SSL error) — emitted by `--check-trac`, `--from-wiki`, `--to-wiki`, and the rendering step of TracWiki -> Markdown. TracWiki -> Markdown with no Trac configured also exits `4`: the message says to set `TRAC_URL`, `TRAC_USERNAME`, `TRAC_PASSWORD` (or `.trac_mcp/config.yaml`) or pass `--trac-url`, and nothing is written to stdout. When the configuration exists but is invalid (a bad `TRAC_URL`), the message ends with a `  config error: <reason>` line, here and on `--from-wiki`'s "no Trac credentials found" message; when `--from auto` resolved the input to TracWiki, a last line says so and to pass `--from md` if it is Markdown. With `--to-wiki`, nothing was stored. |
@@ -310,7 +310,7 @@ Create it once with `mkdir -p ~/.config/trac-mcp && chmod 700 ~/.config/trac-mcp
 | 1 | The server answered with an error (the message is printed to stderr) |
 | 2 | Usage error, or a local file problem |
 | 3 | No endpoint, a missing token variable, an `.mcp.json` or trust file that fails the file check, a `headersHelper` that is not trusted, an `.mcp.json` whose `url` or `Authorization` header uses `${...}` but is not trusted, or a transport/HTTP failure (e.g. 401) when no write had been sent in the run (every read command), or when the write's own request was refused with HTTP 401, 403 or 404 (not processed, so nothing was stored) |
-| 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, a `ticket-comment-edit` whose stored text could not be read back, or a `wiki-push` whose new page version could not be read. Do not retry the write |
+| 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, a `ticket-comment-edit` whose stored text could not be read back, a `wiki-push` whose new page version could not be read, or a `ticket-create` whose new ticket number could not be read from the result. Do not retry the write |
 | 5 | A write was sent and the run then failed with something other than one of the exits above: no answer came back (a dropped connection, a timeout, an HTTP 5xx from a proxy) or the answer could not be reported (a closed pipe). The server may have stored it. Check the ticket or page before retrying. Once a write has been sent, every such failure in the run is exit 5, whatever call it was in |
 
 | 6 | `--dry-run` only: the link check did not say it passed. The daemon's gate is off or could not run on the text (`link_check` is `unchecked`: not verified clean), or the daemon predates `dry_run` and refused it as an unknown argument (the message is `trac-mcp: server does not support --dry-run: ...`). Nothing was stored |
