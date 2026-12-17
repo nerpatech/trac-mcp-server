@@ -1678,3 +1678,25 @@ def test_br_in_a_cell_renders_as_a_break_in_markdown_it():
 
 def test_br_outside_a_cell_is_unchanged():
     assert md("<p>a<br />b</p>") == "a\\\nb"
+
+
+# --- a table with no header cells (Trac #300) -------------------------------
+
+
+def test_table_without_th_gets_an_empty_header_row_and_a_warning():
+    r = conv("<table><tr><td>a</td><td>b</td></tr></table>")
+    assert r.text == "|  |  |\n| --- | --- |\n| a | b |"
+    assert len(r.warnings) == 1
+    assert "no header row" in r.warnings[0]
+    assert "empty one was added" in r.warnings[0]
+
+
+def test_two_headerless_tables_warn_once():
+    t = "<table><tr><td>a</td></tr></table>"
+    r = conv(t + t)
+    assert sum("no header row" in w for w in r.warnings) == 1
+
+
+def test_table_with_header_cells_has_no_header_warning():
+    html = "<table><tr><th>a</th></tr><tr><td>b</td></tr></table>"
+    assert conv(html).warnings == []

@@ -804,6 +804,7 @@ class _TracConverter(MarkdownifyBase):
             if reason:
                 self._warn(f"{reason}; passed through as HTML")
                 return "\n\n" + self._html_of(node) + "\n\n"
+            self._warn_if_headerless(node)
         elif (
             name in _ITEM_TAGS
             and not self._uncovered(node)
@@ -834,6 +835,23 @@ class _TracConverter(MarkdownifyBase):
                 # (nothing is lost).
                 return self._passthrough(node, parent_tags)
         return super().process_tag(node, parent_tags)
+
+    def _warn_if_headerless(self, table: Tag) -> None:
+        """Say so when a pipe table is written with an empty header row.
+
+        A pipe table needs a header row. When the first row has a cell
+        that is not a ``th`` (and is not a ``thead`` row), the converter
+        writes an empty one above it rather than promote the first row.
+        """
+        first = table.find("tr")
+        if first is None or first.parent.name == "thead":
+            return
+        cells = first.find_all(["td", "th"])
+        if cells and any(c.name != "th" for c in cells):
+            self._warn(
+                "table has no header row; an empty one was added "
+                "(a pipe table needs one)"
+            )
 
     def _uncovered(self, el: Tag) -> str | None:
         """A description of ``el`` if the converter does not cover it."""
