@@ -1596,16 +1596,21 @@ def _resolve_emphasis(
         content = "".join(
             ch for ch in text[o + 1 : c] if ch not in sentinels
         )
+        # A `!` beside either token is Trac's escape: a trailing one
+        # escapes the closer, a leading one the opener (measured).
+        bang = content[-1:] == "!" or before == "!"
         if kind == 0:
             unsafe = (
-                "://" in content
+                bang
+                or "://" in content
+                or content[-1:] == ":"
                 or before in (":", "/")
                 or first == "/"
                 or last == "/"
                 or after == "/"
             )
         else:
-            unsafe = "*" in (before, after, first, last)
+            unsafe = bang or "*" in (before, after, first, last)
         if unsafe:
             hazards.append(
                 content
@@ -2550,6 +2555,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         if link:
             parts.append(f"link={link}")
         for name, value in (("alt", text), ("title", title)):
+            # A line break in the value shows the macro as literal text
+            # (measured); a space renders the same title.
+            value = " ".join(value.split()) if value else value
             if not value:
                 continue
             written = _macro_value(value)
