@@ -617,10 +617,21 @@ def _escape_closing_hashes(text: str) -> str:
     ``## C\\#\\#`` renders "C##". Every ``#`` of the run is written
     ``\\#``, which both parsers read as a literal ``#``.
     """
-    stripped = text.rstrip("#")
-    if stripped == text:
+    # The run may already hold `\\#` (``_escape_line_start`` escapes a `#`
+    # that starts a line, and a heading's soft break can put one last):
+    # it is a token of its own, and a `#` after an even number of
+    # backslashes is a bare one.
+    end = len(text)
+    count = 0
+    while end > 0 and text[end - 1] == "#":
+        slashes = 0
+        while end - 1 - slashes > 0 and text[end - 2 - slashes] == "\\":
+            slashes += 1
+        end -= 2 if slashes % 2 else 1
+        count += 1
+    if not count:
         return text
-    return stripped + "\\#" * (len(text) - len(stripped))
+    return text[:end] + "\\#" * count
 
 
 def _writes_empty_header(tr: Tag) -> bool:
@@ -1202,9 +1213,11 @@ class _TracConverter(MarkdownifyBase):
         ]
         if not rest and not text:
             return ""  # a break at the end of a block breaks nothing
-        if "td" in parent_tags or "th" in parent_tags:
+        in_code = "code" in parent_tags or "_noformat" in parent_tags
+        if ("td" in parent_tags or "th" in parent_tags) and not in_code:
             # A pipe-table cell is one line; ``<br>`` is the break both
             # Python-Markdown (tables) and markdown-it render in a cell.
+            # Inside code Markdown does not read HTML: it shows `<br>`.
             return "<br>" + text
         return super().convert_br(el, text, parent_tags)
 
