@@ -1640,3 +1640,41 @@ def test_huge_row_number_is_not_numbered():
     html = numbered(["a"]).replace(">1</a>", ">" + "9" * 5000 + "</a>")
     out = md(html, "{{{#!python lineno\na\n}}}")
     assert out == "```python\na\n```"
+
+
+# --- line breaks in table cells (Trac #300) -----------------------------
+
+
+def test_br_inside_a_cell_is_kept_as_a_html_break():
+    html = (
+        '<table class="wiki"><tr><th>H</th><th>K</th></tr>'
+        "<tr><td>a<br />b</td><td>c</td></tr></table>"
+    )
+    r = conv(html)
+    assert r.text == "| H | K |\n| --- | --- |\n| a<br>b | c |"
+    assert r.warnings == []
+
+
+def test_br_in_a_header_cell_is_kept():
+    html = "<table><tr><th>a<br>b</th></tr><tr><td>c</td></tr></table>"
+    assert md(html) == "| a<br>b |\n| --- |\n| c |"
+
+
+def test_two_breaks_in_a_cell():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br>b<br>c</td></tr></table>"
+    assert md(html).splitlines()[-1] == "| a<br>b<br>c |"
+
+
+def test_trailing_br_in_a_cell_is_dropped():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br></td></tr></table>"
+    assert md(html).splitlines()[-1] == "| a |"
+
+
+def test_br_in_a_cell_renders_as_a_break_in_markdown_it():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br>b</td></tr></table>"
+    rendered = MarkdownIt("commonmark").enable("table").render(md(html))
+    assert "<td>a<br>b</td>" in rendered
+
+
+def test_br_outside_a_cell_is_unchanged():
+    assert md("<p>a<br />b</p>") == "a\\\nb"

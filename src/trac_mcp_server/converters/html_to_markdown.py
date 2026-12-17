@@ -1136,6 +1136,10 @@ class _TracConverter(MarkdownifyBase):
         ]
         if not rest and not text:
             return ""  # a break at the end of a block breaks nothing
+        if "td" in parent_tags or "th" in parent_tags:
+            # A pipe-table cell is one line; ``<br>`` is the break both
+            # Python-Markdown (tables) and markdown-it render in a cell.
+            return "<br>" + text
         return super().convert_br(el, text, parent_tags)
 
     # --- inline markup --------------------------------------------------------
