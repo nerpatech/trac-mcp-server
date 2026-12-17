@@ -376,12 +376,52 @@ def _unrepresentable(formula: str) -> bool:
     return "`" in formula and "}}}" in formula
 
 
-def inline_math_markup(text: str) -> str:
-    """TracWiki for inline math: a code span, or `{{{ }}}` when the
-    formula holds a backtick (a code span cannot)."""
-    if "`" in text:
+_BRACE_RUN_RE = re.compile(r"\}{3,}|\}+\Z")
+
+
+def code_span_markup(text: str) -> str:
+    """TracWiki for inline code, however the text is made (ticket #300).
+
+    A backtick span cannot hold a backtick, and `{{{ }}}` ends at the first
+    `}}}` (and reads a `}` right before its closer as part of the closer:
+    `{{{a`}}}}}` is code "a`" then a literal "}}"). So: no backtick, a
+    backtick span; a backtick but no `}}}` and no trailing `}`, `{{{ }}}`;
+    otherwise adjacent spans, cut at each run of three or more `}` and at a
+    trailing `}` run. A piece with a backtick is a `{{{ }}}` span, one
+    without a backtick span, and pieces that are backtick spans are merged
+    so that two backtick spans never touch (they would read as one span
+    and a quote of the `}}}`)."""
+    if "`" not in text:
+        return f"`{text}`"
+    if "}}}" not in text and not text.endswith("}"):
         return f"{{{{{{{text}}}}}}}"
-    return f"`{text}`"
+    pieces: list[str] = []
+    last = 0
+    for run in _BRACE_RUN_RE.finditer(text):
+        pieces.append(text[last : run.start()])
+        pieces.append(run.group(0))
+        last = run.end()
+    pieces.append(text[last:])
+    out: list[str] = []
+    plain = ""
+    for piece in pieces:
+        if not piece:
+            continue
+        if "`" in piece:
+            if plain:
+                out.append(f"`{plain}`")
+                plain = ""
+            out.append(f"{{{{{{{piece}}}}}}}")
+        else:
+            plain += piece
+    if plain:
+        out.append(f"`{plain}`")
+    return "".join(out)
+
+
+def inline_math_markup(text: str) -> str:
+    """TracWiki for inline math: a code span (`code_span_markup`)."""
+    return code_span_markup(text)
 
 
 def _inline_math_of(m: re.Match[str]) -> str:

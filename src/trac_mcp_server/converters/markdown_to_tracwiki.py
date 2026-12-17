@@ -21,6 +21,7 @@ from .common import (
 from .flavors import (
     DEFAULT_FLAVOR,
     apply_flavor,
+    code_span_markup,
     flavor_plugins,
     has_gemini_code_marker,
     inline_math_markup,
@@ -137,9 +138,12 @@ _PLACEHOLDER_RE = re.compile(r"\x00WK(\d+)\x00")
 # pipe characters simply aren't there yet when mistune's block-level
 # table matcher runs; the original body -- pipes and all -- is restored
 # verbatim afterwards, once the table's cell structure has already been
-# fixed using the correct (higher) column count. Only single-backtick
-# spans are handled.
-_CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+# fixed using the correct (higher) column count. A span is a run of N
+# backticks, a body on one line, and a run of exactly N (CommonMark): a
+# multi-backtick span (``a`b``, ticket #300) is stashed whole too, because
+# matching only its inner `a` cut it in two. The body of an N > 1 span has
+# CommonMark's one space of padding on each side removed (`stash_code_span`).
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)")
 
 # Trac's own WikiCamelCase auto-link pattern: a word with two or more
 # "humps" (uppercase letter, then a lowercase run), e.g. WiFi, LoRa,
@@ -548,7 +552,15 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
         return f"\x00WK{len(placeholders) - 1}\x00"
 
     def stash_code_span(m: re.Match[str]) -> str:
-        placeholders.append(m.group(1))
+        body = m.group(2)
+        if (
+            len(m.group(1)) > 1
+            and len(body) > 2
+            and body[0] == body[-1] == " "
+            and body.strip(" ")
+        ):
+            body = body[1:-1]
+        placeholders.append(body)
         return f"`\x00WK{len(placeholders) - 1}\x00`"
 
     text = _CODE_SPAN_RE.sub(stash_code_span, markdown_text)
@@ -1805,8 +1817,14 @@ class TracWikiRenderer(mistune.BaseRenderer):
         return f"{self._bracket_escape(kind)}{text}"
 
     def codespan(self, text: str) -> str:
-        """Render inline code."""
-        return f"`{text}`"
+        """Render inline code (`code_span_markup`, ticket #300).
+
+        The text may still hold stashed placeholders: a ``a}}}`b`` span
+        is cut by the single-backtick stash, and what the writer needs to
+        see is the restored text."""
+        return code_span_markup(
+            _restore_bracket_syntax(text, self._placeholders)
+        )
 
     def inline_math(self, text: str) -> str:
         """Render inline math from a flavour's math rule (#216).
