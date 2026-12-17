@@ -2008,12 +2008,16 @@ class TracWikiRenderer(mistune.BaseRenderer):
     def codespan(self, text: str) -> str:
         """Render inline code (`code_span_markup`, ticket #300).
 
-        The text may still hold stashed placeholders: a ``a}}}`b`` span
-        is cut by the single-backtick stash, and what the writer needs to
-        see is the restored text."""
-        return code_span_markup(
+        The text may still hold stashed placeholders: the stash hides a
+        span's body, and what the writer needs to see is the restored
+        text. The finished markup goes back out as a placeholder of its
+        own, so a later text pass (CamelCase unescape in `link`, bracket
+        quoting) never reads inside it, as in the base."""
+        markup = code_span_markup(
             _restore_bracket_syntax(text, self._placeholders)
         )
+        self._placeholders.append(markup)
+        return f"\x00WK{len(self._placeholders) - 1}\x00"
 
     def inline_math(self, text: str) -> str:
         """Render inline math from a flavour's math rule (#216).
