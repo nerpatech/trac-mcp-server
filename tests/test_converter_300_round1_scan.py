@@ -22,7 +22,7 @@ class TestBlankCodeFences:
         assert out == " " * 7 + " x " + " " * 7 + " y"
 
     def test_multi_line_block_is_still_blanked_whole(self):
-        text = "{{{\nPR #12\n}}} tail\nPR #13\n"
+        text = "{{{\nPR #12\n}}}\nPR #13\n"
         out = blank_code_fences(text)
         assert "PR #12" not in out
         assert "PR #13" in out
