@@ -2,7 +2,10 @@
 and ``trac-convert``'s non-UTF-8 input (Trac /trac_mcp_server #299)."""
 
 import base64
+import io
 import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,3 +188,59 @@ def test_convert_stdin_not_utf8(monkeypatch, capsys):
     assert rc == EXIT_RUNTIME_ERROR
     assert "cannot read standard input" in err
     assert "not valid UTF-8" in err
+
+
+def test_convert_stdin_not_utf8_real_stream_c_locale(
+    monkeypatch, capsys
+):
+    # What the C locale gives: ascii with surrogateescape, so read()
+    # succeeds and only a later encode would raise.
+    monkeypatch.setattr(
+        "sys.stdin",
+        io.TextIOWrapper(
+            io.BytesIO(b"caf\xe9\n"),
+            encoding="ascii",
+            errors="surrogateescape",
+        ),
+    )
+    rc = main(["--to", "tracwiki"])
+    err = capsys.readouterr().err
+    assert rc == EXIT_RUNTIME_ERROR
+    assert "cannot read standard input" in err
+    assert "not valid UTF-8" in err and "offset 3" in err
+
+
+def test_convert_stdin_not_utf8_subprocess_c_locale():
+    env = {**os.environ, "LANG": "C", "LC_ALL": "C"}
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "trac_mcp_server.cli",
+            "--to",
+            "tracwiki",
+        ],
+        input=b"caf\xe9\n",
+        capture_output=True,
+        env=env,
+        timeout=30,
+    )
+    err = proc.stderr.decode("utf-8", "replace")
+    assert proc.returncode == EXIT_RUNTIME_ERROR
+    assert "not valid UTF-8" in err
+    assert "Traceback" not in err
+
+
+def test_convert_stdin_crlf_matches_lf(monkeypatch, capsys):
+    outs = []
+    for raw in (b"a\r\nb\r\n", b"a\nb\n"):
+        monkeypatch.setattr(
+            "sys.stdin",
+            io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"),
+        )
+        assert main(["--to", "tracwiki"]) == 0
+        outs.append(capsys.readouterr().out)
+    assert "\r" not in outs[0]
+    assert outs[0] == outs[1]

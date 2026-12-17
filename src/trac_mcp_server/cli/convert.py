@@ -1361,7 +1361,16 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_RUNTIME_ERROR
     else:
         try:
-            text = sys.stdin.read()
+            stdin_buffer = getattr(sys.stdin, "buffer", None)
+            if stdin_buffer is not None:
+                # Decode the bytes ourselves: sys.stdin.read() uses the
+                # locale's codec and error handler (surrogateescape
+                # under LANG=C, silently Latin-1 elsewhere).
+                text = stdin_buffer.read().decode("utf-8")
+                # What text-mode stdin did to line endings.
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            else:
+                text = sys.stdin.read()
         except UnicodeDecodeError as e:
             sys.stderr.write(
                 f"trac-convert: cannot read standard input:"

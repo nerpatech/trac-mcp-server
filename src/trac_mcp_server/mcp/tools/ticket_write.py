@@ -368,17 +368,15 @@ async def _handle_create(
             "summary already exists.",
         )
 
+    message = "\n".join(
+        [f"Created ticket #{ticket_id}: {summary}"] + gate_lines
+    )
+    # Claude Code shows structuredContent in preference to the text
+    # (see instance_echo.py), so the dict carries the message too:
+    # the write-gate notes would otherwise never reach the model.
     return types.CallToolResult(
-        content=[
-            types.TextContent(
-                type="text",
-                text="\n".join(
-                    [f"Created ticket #{ticket_id}: {summary}"]
-                    + gate_lines
-                ),
-            )
-        ],
-        structuredContent={"ticket_id": ticket_id},
+        content=[types.TextContent(type="text", text=message)],
+        structuredContent={"ticket_id": ticket_id, "message": message},
     )
 
 
