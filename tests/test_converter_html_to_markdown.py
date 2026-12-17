@@ -1731,3 +1731,67 @@ def test_heading_ending_in_hash_keeps_its_text_in_markdown_it(text):
     out = md(f"<h2>{text}</h2>")
     html = MarkdownIt("commonmark").render(out)
     assert html.strip() == f"<h2>{text}</h2>"
+
+
+# --- the header warning matches markdownify's empty header row (Trac #300) ---
+
+
+def _writes_empty_header(text):
+    """True when a table's output has an all-empty row."""
+    return any(
+        line.startswith("|") and not line.replace("|", "").strip()
+        for line in text.splitlines()
+    )
+
+
+@pytest.mark.parametrize(
+    "html, empty_row",
+    [
+        # no header cells
+        ("<table><tr><td>a</td></tr></table>", True),
+        # a mixed th/td first row
+        ("<table><tr><th>a</th><td>b</td></tr></table>", True),
+        # a first row inside a tbody, no thead
+        ("<table><tbody><tr><td>a</td></tr></tbody></table>", True),
+        # a tbody after a thead: the thead is the header
+        (
+            "<table><thead><tr><th>h</th></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            False,
+        ),
+        # a thead with one row of td cells is still the header row
+        (
+            "<table><thead><tr><td>h</td></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            False,
+        ),
+        # a thead of two rows whose first row is not all th: markdownify
+        # writes an empty header row above it
+        (
+            "<table><thead><tr><td>h</td></tr><tr><td>i</td></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            True,
+        ),
+        (
+            "<table><tr><th>a</th></tr><tr><td>b</td></tr></table>",
+            False,
+        ),
+        # a later tbody with no thead in the table gets one written too
+        (
+            "<table><tr><th>h</th></tr>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            True,
+        ),
+    ],
+)
+def test_header_warning_fires_exactly_when_the_empty_row_is_written(
+    html, empty_row
+):
+    r = conv(html)
+    assert _writes_empty_header(r.text) is empty_row, r.text
+    assert any("no header row" in w for w in r.warnings) is empty_row
+
+
+def test_a_thead_row_of_td_cells_does_not_crash_the_warning():
+    html = "<table><thead><tr><td>h</td></tr></thead></table>"
+    assert not any("no header row" in w for w in conv(html).warnings)

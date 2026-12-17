@@ -623,6 +623,39 @@ def _escape_closing_hashes(text: str) -> str:
     return stripped + "\\#" * (len(text) - len(stripped))
 
 
+def _writes_empty_header(tr: Tag) -> bool:
+    """True when markdownify 1.2.3's ``convert_tr`` writes an empty header
+    row above ``tr`` (``table_infer_header`` is off here): the same
+    conditions, read off its source. A header row (all ``th`` cells, or the
+    only row of a ``thead``) takes the underline instead; a row first in
+    its parent that is not one gets the empty row when it is not in a
+    ``tbody`` (or in a ``tbody`` of a table with no ``thead``), or when its
+    parent is the table, or the first thing in the table."""
+    parent = tr.parent
+    if parent is None:
+        return False
+    cells = tr.find_all(["td", "th"])
+    is_first_row = tr.find_previous_sibling() is None
+    is_headrow = all(c.name == "th" for c in cells) or (
+        parent.name == "thead" and len(parent.find_all("tr")) == 1
+    )
+    if is_headrow and is_first_row:
+        return False
+    in_tbody = parent.name == "tbody"
+    grand = parent.parent
+    is_head_row_missing = is_first_row and (
+        not in_tbody
+        or (grand is not None and len(grand.find_all(["thead"])) < 1)
+    )
+    return is_head_row_missing or (
+        is_first_row
+        and (
+            parent.name == "table"
+            or (in_tbody and parent.find_previous_sibling() is None)
+        )
+    )
+
+
 # =============================================================================
 # The converter
 # =============================================================================
@@ -855,19 +888,18 @@ class _TracConverter(MarkdownifyBase):
     def _warn_if_headerless(self, table: Tag) -> None:
         """Say so when a pipe table is written with an empty header row.
 
-        A pipe table needs a header row. When the first row has a cell
-        that is not a ``th`` (and is not a ``thead`` row), the converter
-        writes an empty one above it rather than promote the first row.
+        markdownify writes the empty row (``_writes_empty_header``); the
+        warning fires for exactly the rows it does it for.
         """
-        first = table.find("tr")
-        if first is None or first.parent.name == "thead":
-            return
-        cells = first.find_all(["td", "th"])
-        if cells and any(c.name != "th" for c in cells):
-            self._warn(
-                "table has no header row; an empty one was added "
-                "(a pipe table needs one)"
-            )
+        for tr in table.find_all("tr"):
+            if tr.find_parent(
+                "table"
+            ) is table and _writes_empty_header(tr):
+                self._warn(
+                    "table has no header row; an empty one was added "
+                    "(a pipe table needs one)"
+                )
+                return
 
     def _uncovered(self, el: Tag) -> str | None:
         """A description of ``el`` if the converter does not cover it."""
