@@ -1700,3 +1700,31 @@ def test_two_headerless_tables_warn_once():
 def test_table_with_header_cells_has_no_header_warning():
     html = "<table><tr><th>a</th></tr><tr><td>b</td></tr></table>"
     assert conv(html).warnings == []
+
+
+# --- a trailing # in a heading (Trac #300) ------------------------------------
+
+
+@pytest.mark.parametrize("n", range(1, 7))
+@pytest.mark.parametrize(
+    "text, written",
+    [
+        ("A #", "A \\#"),
+        ("C#", "C\\#"),
+        ("#", "\\#"),
+        ("A ##", "A \\##"),
+        ("C ###", "C \\###"),
+        ("a # b", "a # b"),
+        ("plain", "plain"),
+    ],
+)
+def test_heading_ending_in_hash(n, text, written):
+    out = md(f'<h{n} id="Ax">{text}</h{n}>')
+    assert out == f"{'#' * n} {written}"
+
+
+@pytest.mark.parametrize("text", ["A #", "C#", "#", "A ##"])
+def test_heading_ending_in_hash_keeps_its_text_in_markdown_it(text):
+    out = md(f"<h2>{text}</h2>")
+    html = MarkdownIt("commonmark").render(out)
+    assert html.strip() == f"<h2>{text}</h2>"

@@ -607,6 +607,20 @@ def _escape_text(text: str, serialised: bool = False) -> str:
     return "".join(out)
 
 
+def _escape_closing_hashes(text: str) -> str:
+    """Keep a heading's trailing ``#`` from being read as a closing sequence.
+
+    CommonMark drops `` #`` at the end of an ATX heading, and
+    Python-Markdown drops a final ``#`` even without the space (``C#``).
+    The first ``#`` of the final run is written ``\\#``, which both read
+    as a literal ``#``.
+    """
+    stripped = text.rstrip("#")
+    if stripped == text:
+        return text
+    return f"{stripped}\\{text[len(stripped) :]}"
+
+
 # =============================================================================
 # The converter
 # =============================================================================
@@ -1183,6 +1197,13 @@ class _TracConverter(MarkdownifyBase):
         return super().convert_th(
             el, text.replace("|", "\\|"), parent_tags
         )
+
+    # --- headings ---------------------------------------------------------------
+
+    def convert_hN(self, n, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = _escape_closing_hashes(text.strip())
+        return super().convert_hN(n, el, text, parent_tags)
 
     # --- definition lists ----------------------------------------------------------
 
