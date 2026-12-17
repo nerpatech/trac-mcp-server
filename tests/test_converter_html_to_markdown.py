@@ -1712,8 +1712,9 @@ def test_table_with_header_cells_has_no_header_warning():
         ("A #", "A \\#"),
         ("C#", "C\\#"),
         ("#", "\\#"),
-        ("A ##", "A \\##"),
-        ("C ###", "C \\###"),
+        ("A ##", "A \\#\\#"),
+        ("C##", "C\\#\\#"),
+        ("C ###", "C \\#\\#\\#"),
         ("a # b", "a # b"),
         ("plain", "plain"),
     ],
@@ -1723,7 +1724,9 @@ def test_heading_ending_in_hash(n, text, written):
     assert out == f"{'#' * n} {written}"
 
 
-@pytest.mark.parametrize("text", ["A #", "C#", "#", "A ##"])
+@pytest.mark.parametrize(
+    "text", ["A #", "C#", "#", "A ##", "C##", "C ###"]
+)
 def test_heading_ending_in_hash_keeps_its_text_in_markdown_it(text):
     out = md(f"<h2>{text}</h2>")
     html = MarkdownIt("commonmark").render(out)

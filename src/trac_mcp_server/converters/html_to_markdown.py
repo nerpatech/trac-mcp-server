@@ -611,14 +611,16 @@ def _escape_closing_hashes(text: str) -> str:
     """Keep a heading's trailing ``#`` from being read as a closing sequence.
 
     CommonMark drops `` #`` at the end of an ATX heading, and
-    Python-Markdown drops a final ``#`` even without the space (``C#``).
-    The first ``#`` of the final run is written ``\\#``, which both read
-    as a literal ``#``.
+    Python-Markdown drops trailing ``#`` even without the space (``C#``).
+    Escaping only the first ``#`` of a final run is not enough for it:
+    measured on Python-Markdown 3.x, ``## C\\##`` renders "C#" while
+    ``## C\\#\\#`` renders "C##". Every ``#`` of the run is written
+    ``\\#``, which both parsers read as a literal ``#``.
     """
     stripped = text.rstrip("#")
     if stripped == text:
         return text
-    return f"{stripped}\\{text[len(stripped) :]}"
+    return stripped + "\\#" * (len(text) - len(stripped))
 
 
 # =============================================================================
