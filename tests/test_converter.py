@@ -748,7 +748,7 @@ class TestTableConversion(unittest.TestCase):
         self.assertIn("= Right=", result)
         # Body cells should have alignment too
         self.assertIn("||L ||", result)  # left
-        self.assertIn("|| C ||", result)  # center
+        self.assertIn("||  C  ||", result)  # center
         self.assertIn("|| R||", result)  # right
 
     def test_md_to_tw_empty_cells(self):

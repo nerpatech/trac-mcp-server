@@ -2673,7 +2673,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         TracWiki alignment is determined by whitespace:
         - Left aligned: ||text || (text flush left, space right)
         - Right aligned: || text|| (space left, text flush right)
-        - Centered: || text || (space both sides)
+        - Centered: ||  text  || (two spaces both sides; one is none)
 
         TracWiki header cells use ||= Header =|| syntax.
 
@@ -2702,21 +2702,37 @@ class TracWikiRenderer(mistune.BaseRenderer):
                         cell_content = f"={text}="
         else:
             # Apply TracWiki alignment via whitespace for body cells
+            # (measured on Trac 1.6, ticket #300): `||x ||` left, `|| x||`
+            # right, `||  x  ||` centre, `|| x ||` none, and `||=` opens a
+            # header cell, so a body cell starting with `=` is never written
+            # flush against its `||`. There is no left-aligned form that
+            # does not start with `=`; Trac's td renders left anyway.
+            starts_with_equals = text.startswith("=")
             match align:
                 case "left":
                     # Left aligned: text flush left, space on right
-                    cell_content = f"{text} "
+                    cell_content = (
+                        f" {text} "
+                        if starts_with_equals
+                        else f"{text} "
+                    )
                 case "right":
                     # Right aligned: space on left, text flush right
                     cell_content = f" {text}"
                 case "center":
-                    # Centered: space on both sides
-                    cell_content = f" {text} "
+                    # Centred: two spaces on each side (one on each side
+                    # is no alignment). An empty cell keeps the single
+                    # space it had (ticket #20).
+                    cell_content = f"  {text}  " if text else "  "
                 case _:
                     # No alignment: just the text. Same "||||" colspan
                     # hazard as the header branch above applies to an
                     # empty body cell too, so fall back to a single space.
-                    cell_content = text or " "
+                    cell_content = (
+                        f" {text} "
+                        if starts_with_equals
+                        else text or " "
+                    )
 
         # Add || separator after cell (will be concatenated with next cell)
         return cell_content + "||"
