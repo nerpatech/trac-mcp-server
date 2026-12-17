@@ -677,7 +677,9 @@ def _bare_autolink_counts(tracwiki: str) -> dict[str, int]:
     and still matches the auto-link shape is a word Trac linkified on
     its own.
     """
-    scan = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
     scan = _blank_delimited(scan, "[[", "]]")
     scan = _blank_bracket_links(scan)
     scan = _REALM_REF_RE.sub(_blank_preserving_layout, scan)
@@ -754,7 +756,9 @@ def _bare_attachment_counts(
     Trac drops sentence punctuation from the end of a bare link
     (`attachment:x.jpg.` links `x.jpg`), so the captured name is
     stripped of a trailing `.`, `!` or `?` before the comparison."""
-    scan = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
     return sum(
         1
         for match in _BARE_ATTACHMENT_RE.finditer(scan)
@@ -1044,7 +1048,9 @@ def _check_pr_number_as_ticket(
     match cannot tell a live `PR #100` from one somebody had already
     escaped, and a false positive here refuses a write for no reason.
     """
-    scan_text = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan_text = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
     warnings = []
     for match in _PR_NUMBER_AS_TICKET_RE.finditer(scan_text):
         raw = match.group(0)
@@ -1186,7 +1192,9 @@ def _check_dangling_comment_ref(
     """
     if known_comment_numbers is None:
         return []
-    scan_text = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan_text = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
     scan_text = _blank_union(
         scan_text, (_TICKET_COMMENT_SCOPED_RE, _URL_RUN_RE)
     )
@@ -1883,7 +1891,9 @@ def _escape_scan_text(tracwiki: str) -> str:
     """``tracwiki`` with the spans a `!` in is not an escape of prose
     blanked, same length: fences, inline code spans, inline ``{{{...}}}``
     and ``[[...]]`` macro calls (see `_escaped_bracket_spans`)."""
-    scan = blank_inline_code_spans(blank_code_fences(tracwiki))
+    scan = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
     scan = _blank_delimited(scan, "{{{", "}}}")
     return _blank_delimited(scan, "[[", "]]")
 
