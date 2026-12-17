@@ -196,16 +196,17 @@ class TestOtherBlocks:
         assert markdown_to_tracwiki("- a^b") == " * a!^b"
         assert markdown_to_tracwiki("> a^b") == "  a!^b"
 
-    def test_image_alt_and_title_are_not_emitted(self):
+    def test_image_alt_and_title_are_emitted_unescaped(self):
+        # The macro's arguments are not wiki-formatted (#300): no `!`.
         assert (
             markdown_to_tracwiki('![a^b__c](http://x/i.png "t^1")')
-            == "[[Image(http://x/i.png)]]"
+            == "[[Image(http://x/i.png, alt=a^b__c, title=t^1)]]"
         )
 
-    def test_a_linked_image_is_untouched(self):
+    def test_a_linked_image_is_an_image_with_link(self):
         assert (
             markdown_to_tracwiki("[![a^b](http://x/i.png)](http://x/p)")
-            == '[http://x/p "[[Image(http://x/i.png)]]"]'
+            == "[[Image(http://x/i.png, link=http://x/p, alt=a^b)]]"
         )
 
 

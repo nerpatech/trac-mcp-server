@@ -1456,6 +1456,57 @@ def _heading_slug(rendered_text: str) -> str:
     return cleaned
 
 
+# -- Ticket #300: the Image macro's values.
+
+
+def _macro_value(value: str) -> str | None:
+    """`value` as an Image macro argument value, or None if it cannot be
+    written. Measured on Trac 1.6: the macro splits its arguments on commas
+    and reads a quote character as a quote (an unquoted `it's` is read as
+    `it`), so a value holding either is wrapped in `"`, or in `'` when it
+    holds a `"`. There is no escape. A value with `]]` ends the macro, and
+    one holding both quote characters has no quoted form."""
+    if "]]" in value:
+        return None
+    if "," not in value and "'" not in value and '"' not in value:
+        return value
+    if '"' not in value:
+        return f'"{value}"'
+    if "'" not in value:
+        return f"'{value}'"
+    return None
+
+
+def _image_link_target(url: str) -> str | None:
+    """A link's url as an Image macro `link=` value, mapped as `link()`
+    maps it, or None if it cannot be written. A quoted `link=` value drops
+    the link (measured), so the value is never quoted: a comma in an
+    http, https or ftp target is written `%2C`, and a target that is
+    anything else with a comma, holds whitespace, a quote or `]]`, or is a
+    `#fragment` or `//` target has no form."""
+    if url.startswith(("http://", "https://", "ftp://")):
+        target = url.replace(",", "%2C")
+    elif url.startswith("mailto:"):
+        target = url
+    elif url.startswith(("#", "//")):
+        return None
+    else:
+        traclink = SCHEME_RE.match(url)
+        if traclink:
+            if traclink.group("scheme").lower() not in TRACLINK_SCHEMES:
+                return None
+            target = url
+        elif ":" in url:
+            return None
+        else:
+            target = f"wiki:{url}"
+    if "," in target or "]]" in target:
+        return None
+    if re.search(r"""\s|['"]""", target):
+        return None
+    return target
+
+
 # -- Ticket #300: emphasis next to a literal quote.
 #
 # `emphasis` and `strong` write private-use sentinels, not quotes, because
@@ -1597,6 +1648,10 @@ class TracWikiRenderer(mistune.BaseRenderer):
         super().__init__()
         # Emphasis open/close and strong open/close (ticket #300).
         self._sentinels = sentinels
+        # Warnings the renderer raises while writing (a dropped link title,
+        # an image value that cannot be written), in order of appearance
+        # (ticket #300).
+        self.notes: "list[str]" = []
         self._heading_anchors = heading_anchors
         self._placeholders = (
             placeholders if placeholders is not None else []
@@ -2400,6 +2455,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         is kept as typed instead of getting mangled into a broken
         TracWiki link.
         """
+        if title:
+            self._note_dropped_link_title(title)
+
         # The fallback form is prose: its label keeps every prose escape
         # (`render_tokens` did not raise `_link_depth` for it).
         if not _link_is_bracket(url):
@@ -2444,13 +2502,112 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # Internal wiki links - add wiki: prefix
         return _bracket_link(f"wiki:{url}", text)
 
-    def image(self, text: str, url: str, title=None) -> str:
+    def _note_dropped_link_title(self, title: str) -> None:
+        self.notes.append(
+            f'Link title "{title}" dropped: a Trac bracket link has no '
+            "title."
+        )
+
+    def image(
+        self,
+        text: str,
+        url: str,
+        title: str | None = None,
+        link: str | None = None,
+    ) -> str:
         """Render image.
 
-        Markdown: ![alt](url)
-        TracWiki: [[Image(url)]]
+        Markdown: ![alt](url "title")
+        TracWiki: [[Image(url, link=target, alt=alt, title=title)]]
+
+        `text` is the image's alt as plain text (`render_token` passes
+        `_plain_text` of its children, not their TracWiki), `link` an
+        already mapped `link=` value (`_image_link_target`). A value the
+        macro cannot take (`_macro_value`) is left out with a note; a
+        src it cannot take keeps the old `[[Image(url)]]` (ticket #300).
         """
-        return f"[[Image({url})]]"
+        src = _macro_value(url)
+        if src is None:
+            self.notes.append(
+                f'Image "{url}" cannot be written as an Image macro '
+                "argument; written as it was before, which Trac may not "
+                "read."
+            )
+            return f"[[Image({url})]]"
+        parts = [src]
+        if link:
+            parts.append(f"link={link}")
+        for name, value in (("alt", text), ("title", title)):
+            if not value:
+                continue
+            written = _macro_value(value)
+            if written is None:
+                self.notes.append(
+                    f'Image {name} "{value}" dropped: the Image macro '
+                    "cannot hold it (it has `]]`, or both quote "
+                    "characters)."
+                )
+                continue
+            parts.append(f"{name}={written}")
+        return f"[[Image({', '.join(parts)})]]"
+
+    def _plain_text(self, tokens: "list[dict[str, Any]]") -> str:
+        """The plain text of inline tokens, as CommonMark takes an image's
+        alt: no markup, character references decoded, a line break a
+        space."""
+        out: list[str] = []
+        for token in tokens:
+            kind = token.get("type")
+            if kind in ("softbreak", "linebreak"):
+                out.append(" ")
+            elif kind == "text":
+                out.append(_decode_char_refs(str(token.get("raw", ""))))
+            elif kind == "inline_html":
+                continue
+            elif "children" in token:
+                out.append(self._plain_text(token["children"]))
+            else:
+                out.append(str(token.get("raw", "")))
+        return " ".join(
+            _restore_bracket_syntax(
+                "".join(out), self._placeholders
+            ).split()
+        )
+
+    def _linked_image(self, token: dict[str, Any]) -> str | None:
+        """A link whose only child is an image, as the Image macro's own
+        `link=`; None for any other link, and for one `link()` would not
+        write as a bracket link or whose image src has no form (those
+        render as before). A target `_image_link_target` cannot write
+        leaves the image with no link, with a note (ticket #300)."""
+        children = token.get("children") or []
+        if len(children) != 1 or children[0].get("type") != "image":
+            return None
+        attrs = token.get("attrs") or {}
+        url = attrs.get("url", "")
+        image = children[0]
+        image_attrs = image.get("attrs") or {}
+        if (
+            not _link_is_bracket(url)
+            or _macro_value(image_attrs.get("url", "")) is None
+        ):
+            return None
+        if attrs.get("title"):
+            self._note_dropped_link_title(attrs["title"])
+        target = _image_link_target(url)
+        if target is None:
+            self.notes.append(
+                f'Image link target "{url}" dropped: it cannot be written '
+                "as an Image link= value (a comma, a quote, whitespace, "
+                "or a #fragment or // target); the image is written "
+                "without its link."
+            )
+        return self.image(
+            self._plain_text(image.get("children") or []),
+            image_attrs.get("url", ""),
+            image_attrs.get("title"),
+            target,
+        )
 
     def newline(self) -> str:
         """Render newline."""
@@ -2580,6 +2737,12 @@ class TracWikiRenderer(mistune.BaseRenderer):
         token_type: str = token.get("type") or ""
         func = self._get_method(token_type)
         attrs = token.get("attrs")
+
+        if token_type == "link":
+            linked = self._linked_image(token)
+            if linked is not None:
+                self._last_char = linked[-1]
+                return linked
 
         match token_type:
             # For lists, track ordered state and reset item counter
@@ -2906,6 +3069,14 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 result = "\n".join(parts) + "\n"
                 self._citation = outer_citation
 
+            # An image's alt is plain text, not its rendered children
+            # (ticket #300).
+            case "image":
+                result = self.image(
+                    self._plain_text(token.get("children") or []),
+                    **(attrs or {}),
+                )
+
             # Default rendering: extract text from raw, text, or children, pass attrs
             case _:
                 if "raw" in token:
@@ -3062,6 +3233,7 @@ def _render_markdown(
     downgraded_fences: list[tuple[str, str]] | None = None,
     html_comment_events: list[str] | None = None,
     emphasis_hazards: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     """Convert Markdown that has already been through the flavour's
     pre-normalisers (`apply_flavor`).
@@ -3074,7 +3246,9 @@ def _render_markdown(
     or ``"unterminated"`` (ticket #294).
     ``emphasis_hazards``, when given, is extended with an excerpt of each
     emphasis span that touches a literal quote and could not be written in
-    Trac's creole form either (`_resolve_emphasis`, ticket #300)."""
+    Trac's creole form either (`_resolve_emphasis`, ticket #300).
+    ``notes``, when given, is extended with the renderer's own warnings
+    (`TracWikiRenderer.notes`, ticket #300)."""
     # Stash code spans / [[...]] / single-bracket link
     # spans before mistune ever sees a "`" or a "[" (see
     # _stash_bracket_syntax for why this can't happen inside text()).
@@ -3111,6 +3285,8 @@ def _render_markdown(
 
     if html_comment_events is not None:
         html_comment_events.extend(renderer.html_comment_events)
+    if notes is not None:
+        notes.extend(renderer.notes)
 
     result = _restore_bracket_syntax(result, placeholders)
     result, hazards = _resolve_emphasis(result, sentinels)
@@ -3257,6 +3433,7 @@ def convert_with_warnings(
     downgraded_fences: list[tuple[str, str]] = []
     html_comment_events: list[str] = []
     emphasis_hazards: list[str] = []
+    notes: list[str] = []
     tracwiki = _render_markdown(
         markdown_text,
         heading_anchors=heading_anchors,
@@ -3264,6 +3441,7 @@ def convert_with_warnings(
         downgraded_fences=downgraded_fences,
         html_comment_events=html_comment_events,
         emphasis_hazards=emphasis_hazards,
+        notes=notes,
     )
 
     # Ticket #240: one warning per distinct name, in order of appearance,
@@ -3287,6 +3465,9 @@ def convert_with_warnings(
                 "{n}", str(html_comment_events.count(kind))
             )
         )
+
+    # Ticket #300: what the renderer dropped (a link title, an image value).
+    warnings.extend(dict.fromkeys(notes))
 
     # Ticket #300: a span the creole form cannot save either.
     for excerpt in dict.fromkeys(emphasis_hazards):

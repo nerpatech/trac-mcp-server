@@ -284,7 +284,7 @@ plain code
     def test_image_conversion(self):
         """Test image conversion."""
         result = markdown_to_tracwiki("![alt text](image.png)")
-        self.assertEqual(result, "[[Image(image.png)]]")
+        self.assertEqual(result, "[[Image(image.png, alt=alt text)]]")
 
     def test_unordered_list(self):
         """Test unordered list conversion."""

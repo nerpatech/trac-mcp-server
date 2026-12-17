@@ -121,7 +121,7 @@ REAL_LINKS = {
         "see [1].\n\n[1]: http://x",
         "see [http://x 1].",
     ),
-    "image": ("![1](x.png)", "[[Image(x.png)]]"),
+    "image": ("![1](x.png)", "[[Image(x.png, alt=1)]]"),
     # A real link directly after a `word:` is not a scheme-run escape: the
     # rule tries mistune's link parser before the scheme-run check.
     "inline link after a colon": (
@@ -173,7 +173,7 @@ DEFERRED_CLOSE = {
     # the image marker.
     "a real image after a bang": (
         "![0](http://e.com/i.png)",
-        "[[Image(http://e.com/i.png)]]",
+        "[[Image(http://e.com/i.png, alt=0)]]",
     ),
     "a typed bang before a shape": ("Wow![0]", "Wow!![0]"),
     # `(` follows the shape but starts no destination.
