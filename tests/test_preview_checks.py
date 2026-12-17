@@ -1997,7 +1997,9 @@ def test_converter_escaped_shapes_pass_the_gate(
 ):
     """End to end: the converter's output is the expected stored form,
     and with Trac's render of it the gate has nothing to block."""
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     assert markdown_to_tracwiki(markdown) == tracwiki
@@ -2036,7 +2038,9 @@ def test_converter_escaped_shapes_pass_the_gate(
 def test_failed_image_after_a_link_still_blocks_end_to_end(
     markdown, tracwiki, rendered
 ):
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     assert markdown_to_tracwiki(markdown) == tracwiki
@@ -2056,7 +2060,9 @@ def test_markdown_image_that_did_not_convert_still_blocks():
     """End to end: the converter stores `![alt](my image.png)` as typed,
     Trac eats the `!` and shows `[alt](my image.png)` (recorded render),
     and the gate refuses it."""
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     markdown = "![alt](my image.png) and"
@@ -2077,7 +2083,9 @@ def test_markdown_image_that_did_not_convert_still_blocks():
 def test_inner_escape_prose_converts_and_passes_the_gate():
     """`handlers['get'](req[0], resp)` converts with an escape inside the
     span too (`req![0]`), and Trac shows both as text."""
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     markdown = "handlers['get'](req[0], resp)"
@@ -2110,7 +2118,9 @@ def test_first_literal_link_match_takes_prose_and_source():
 def test_escaped_code_like_prose_converts_and_passes_the_gate():
     """End to end: the converter escapes the shape (#241), Trac renders
     it as plain text (recorded render below), and the gate lets it by."""
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     tracwiki = markdown_to_tracwiki("handlers['get'](req, resp) ok.")
@@ -3177,7 +3187,9 @@ def test_an_escape_inside_code_does_not_whitelist_a_bold():
 
 
 def test_converted_escaped_stars_pass_the_gate_end_to_end():
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     markdown = r"Literal \*\*stars\*\* and \_\_under\_\_"
@@ -3253,7 +3265,9 @@ def test_a_run_length_the_source_did_not_escape_still_warns():
 
 
 def test_converted_quote_runs_pass_the_gate_end_to_end():
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
 
     markdown = "it''s and x'''''''y and z''''w"
     tracwiki = markdown_to_tracwiki(markdown)
@@ -3293,7 +3307,9 @@ def test_an_escaped_bold_pair_around_markup_is_not_refused(
 
 
 def test_converted_bold_pair_around_markup_is_not_refused():
-    from trac_mcp_server.converters import markdown_to_tracwiki
+    from trac_mcp_server.converters.markdown_to_tracwiki import (
+        markdown_to_tracwiki,
+    )
     from trac_mcp_server.preview.gate import classify
 
     for markdown, html in [

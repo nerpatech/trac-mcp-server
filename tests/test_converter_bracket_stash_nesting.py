@@ -40,7 +40,9 @@ so this always terminates.
 
 import unittest
 
-from trac_mcp_server.converters import markdown_to_tracwiki
+from trac_mcp_server.converters.markdown_to_tracwiki import (
+    markdown_to_tracwiki,
+)
 
 
 class TestNestedPlaceholderRestore(unittest.TestCase):

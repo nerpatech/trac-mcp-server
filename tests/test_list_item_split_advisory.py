@@ -24,6 +24,8 @@ import pytest
 from trac_mcp_server.converters import (
     describe_list_item_split,
     find_list_item_splits,
+)
+from trac_mcp_server.converters.markdown_to_tracwiki import (
     markdown_to_tracwiki,
 )
 from trac_mcp_server.mcp.tools.registry import ToolRegistry
