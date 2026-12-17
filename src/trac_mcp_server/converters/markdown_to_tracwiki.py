@@ -552,16 +552,21 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
         return f"\x00WK{len(placeholders) - 1}\x00"
 
     def stash_code_span(m: re.Match[str]) -> str:
-        body = m.group(2)
+        # Only the body is hidden; the backtick runs (and, for N > 1, the
+        # padding space mistune strips itself) stay in the text, so a span
+        # restored where mistune did not parse a code span (a fenced block,
+        # `[[...]]`, a link URL) reads exactly as written (#300 round 1).
+        ticks, body = m.group(1), m.group(2)
+        lead = trail = ""
         if (
-            len(m.group(1)) > 1
+            len(ticks) > 1
             and len(body) > 2
             and body[0] == body[-1] == " "
             and body.strip(" ")
         ):
-            body = body[1:-1]
+            lead, trail, body = " ", " ", body[1:-1]
         placeholders.append(body)
-        return f"`\x00WK{len(placeholders) - 1}\x00`"
+        return f"{ticks}{lead}\x00WK{len(placeholders) - 1}\x00{trail}{ticks}"
 
     text = _CODE_SPAN_RE.sub(stash_code_span, markdown_text)
     text = _sub_bracket_syntax(stash_literal, text)
