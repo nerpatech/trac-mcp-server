@@ -19,9 +19,43 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from html import escape, unescape
+from html import parser as _html_parser
 from html.entities import html5
-from html.parser import HTMLParser, attrfind_tolerant, tagfind_tolerant  # pyright: ignore[reportAttributeAccessIssue]  # stdlib private regexes, no stub
+from html.parser import HTMLParser
 from urllib.parse import unquote, urlsplit
+
+# `_attributes` must read a start tag the way the running Python's
+# html.parser does, so it uses html.parser's own private regexes. A
+# CPython patch release has rewritten both (3.13.15, keeping the names),
+# which is why they are imported rather than copied. Should a future
+# release rename them, these are the 3.13.15 patterns.
+_FALLBACK_TAGFIND = re.compile(
+    r"([a-zA-Z][^\t\n\r\f />]*)(?:[\t\n\r\f ]|/(?!>))*"
+)
+_FALLBACK_ATTRFIND = re.compile(
+    r"""
+  (
+    (?<=['"\t\n\r\f /])[^\t\n\r\f />][^\t\n\r\f /=>]*  # attribute name
+   )
+  ([\t\n\r\f ]*=[\t\n\r\f ]*        # value indicator
+    ('[^']*'                        # LITA-enclosed value
+    |"[^"]*"                        # LIT-enclosed value
+    |(?!['"])[^>\t\n\r\f ]*         # bare value
+    )
+   )?
+  (?:[\t\n\r\f ]|/(?!>))*           # possibly followed by a space
+""",
+    re.VERBOSE,
+)
+try:
+    attrfind_tolerant = _html_parser.attrfind_tolerant  # pyright: ignore[reportAttributeAccessIssue]  # stdlib private regex, no stub
+    tagfind_tolerant = _html_parser.tagfind_tolerant  # pyright: ignore[reportAttributeAccessIssue]  # stdlib private regex, no stub
+except (
+    ImportError,
+    AttributeError,
+):  # pragma: no cover - only after a rename
+    attrfind_tolerant = _FALLBACK_ATTRFIND
+    tagfind_tolerant = _FALLBACK_TAGFIND
 
 
 def _absolute_path(url: str) -> str | None:
@@ -162,8 +196,11 @@ class _Attribute:
 def _attributes(raw: str) -> list[_Attribute]:
     """The attributes of a start tag's raw text, read the way
     ``HTMLParser.parse_starttag`` reads them: its own regexes, its own
-    loop (a name may start with ``=``, ``href==x`` is one attribute, and
-    the first text that is not an attribute ends the list)."""
+    loop (a name may start with ``=``, and the first text that is not
+    an attribute ends the list). ``href==x`` is one attribute, but its
+    value depends on the CPython patch level (``x`` on 3.12.11 and
+    older, ``=x`` on releases whose regexes were rewritten in a patch
+    release, such as 3.13.15); this reads what the running Python's do."""
     found: list[_Attribute] = []
     name = tagfind_tolerant.match(raw, 1)
     pos = name.end() if name else 1
