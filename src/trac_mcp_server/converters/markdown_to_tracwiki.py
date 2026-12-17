@@ -3510,8 +3510,9 @@ def convert_with_warnings(
         warnings.append(
             f'Emphasis around "{excerpt}" touches a literal quote and '
             "Trac may read a different toggle: the creole form (// or **) "
-            "is not safe here (a URL, a slash or a star next to it), so "
-            "the quote form is kept. Check how it renders."
+            "is not safe here (a URL, a slash, a star, a ':' or a '!' "
+            "next to it), so the quote form is kept. Check how it "
+            "renders (#335 tracks the '!' case)."
         )
 
     return ConversionResult(
