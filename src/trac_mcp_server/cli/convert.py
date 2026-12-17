@@ -1366,9 +1366,10 @@ def main(argv: list[str] | None = None) -> int:
                 # Decode the bytes ourselves: sys.stdin.read() uses the
                 # locale's codec and error handler (surrogateescape
                 # under LANG=C, silently Latin-1 elsewhere).
+                # Line endings are kept as they are: on POSIX, text-mode
+                # stdin opens with newline="\n" and never folded CR or
+                # CRLF, so neither does this.
                 text = stdin_buffer.read().decode("utf-8")
-                # What text-mode stdin did to line endings.
-                text = text.replace("\r\n", "\n").replace("\r", "\n")
             else:
                 text = sys.stdin.read()
         except UnicodeDecodeError as e:

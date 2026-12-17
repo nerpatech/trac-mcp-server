@@ -233,14 +233,25 @@ def test_convert_stdin_not_utf8_subprocess_c_locale():
     assert "Traceback" not in err
 
 
-def test_convert_stdin_crlf_matches_lf(monkeypatch, capsys):
+def test_convert_stdin_keeps_line_endings(monkeypatch, capsys):
+    # POSIX text-mode stdin (newline="\n") passes CR and CRLF through, so
+    # the bytes path must too: same output as a stdin with no .buffer
+    # that hands over the text unchanged (review round 2, #299).
+    raw = "{{{\na\r\nb\rc\n}}}\n"
     outs = []
-    for raw in (b"a\r\nb\r\n", b"a\nb\n"):
-        monkeypatch.setattr(
-            "sys.stdin",
-            io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8"),
+    for stdin in (
+        io.TextIOWrapper(
+            io.BytesIO(raw.encode("utf-8")),
+            encoding="utf-8",
+            newline="\n",
+        ),
+        io.StringIO(raw, newline=""),
+    ):
+        assert hasattr(stdin, "buffer") is isinstance(
+            stdin, io.TextIOWrapper
         )
-        assert main(["--to", "tracwiki"]) == 0
+        monkeypatch.setattr("sys.stdin", stdin)
+        assert main(["--from", "tracwiki", "--to", "tracwiki"]) == 0
         outs.append(capsys.readouterr().out)
-    assert "\r" not in outs[0]
     assert outs[0] == outs[1]
+    assert "\r" in outs[0]
