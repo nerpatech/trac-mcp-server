@@ -3,7 +3,7 @@
 import bisect
 import html.entities
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Literal, cast
 
 import mistune
@@ -27,6 +27,28 @@ from .flavors import (
     inline_math_markup,
     protect_syntax,
     restore_syntax,
+)
+
+
+def _require_mistune_34(
+    specification: Mapping[str, str] | dict, version: str
+) -> None:
+    # mistune 3.4 resolves a link at its closing `]` (the `link_close`
+    # rule, #263); `_bracket_rule` pushes its `[` opener on that
+    # assumption. On 3.2/3.3 (installed with --no-deps, or a distro
+    # package) it would fail mid-conversion, or corrupt output under -O.
+    if "link_close" not in specification:
+        raise ImportError(
+            "trac_mcp_server's Markdown converter needs mistune 3.4 "
+            f"(found {version}): its bracket rules use the `link_close` "
+            "rule mistune 3.4 added; pyproject.toml declares "
+            "mistune>=3.4.0,<3.5 (Trac #310)"
+        )
+
+
+_require_mistune_34(
+    mistune.inline_parser.InlineParser.SPECIFICATION,
+    getattr(mistune, "__version__", "unknown"),
 )
 
 # GitHub-style heading slug, mirrored from auto-pm's docs_linkcheck rule

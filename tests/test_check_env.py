@@ -637,8 +637,13 @@ def test_marker_split_lines_are_each_checked(tmp_path, capsys):
     )
     assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
     err = capsys.readouterr().err
-    assert "line 'mistune>=3.2.0; python_version < '3.12'' has floor 3.2.0" in err
-    assert "3.4.0; python_version >=" not in err.replace("tests 3.4.0", "")
+    assert (
+        "line 'mistune>=3.2.0; python_version < '3.12'' has floor 3.2.0"
+        in err
+    )
+    assert "3.4.0; python_version >=" not in err.replace(
+        "tests 3.4.0", ""
+    )
 
 
 def test_a_dev_extra_line_is_checked_apart_from_dependencies(
