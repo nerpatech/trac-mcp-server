@@ -355,7 +355,7 @@ def _sub_single_bracket_link(repl, text: str) -> str:
 # The character references CommonMark decodes in text (spec section
 # "Entity and numeric character references"): a name ending in ";", or
 # "&#" with 1-7 decimal / "&#x" with 1-6 hex digits, ending in ";".
-# mistune 3.2 leaves them raw in text tokens, and Trac would show them
+# mistune leaves them raw in text tokens, and Trac would show them
 # literally (ticket #239). `html.unescape` is not used: it also decodes
 # semicolon-less legacy names (`&copy 2020`) that CommonMark keeps literal,
 # and the legacy prefix of an unknown name (`&notanentity;` ->
@@ -644,13 +644,8 @@ _LINK_OPEN_RE = re.compile(
 )
 
 # mistune 3.4 resolves a link at its closing `]` (a delimiter stack, with a
-# `link_close` rule), where 3.2 and 3.3 answered at the `[`:
-# `InlineParser.parse_link` returned None when no link formed. `_bracket_rule`
-# keeps the 3.2/3.3 code on those versions and takes the 3.4 path when this is
-# true (ticket #263).
-_DEFERRED_LINK_CLOSE = (
-    "link_close" in mistune.inline_parser.InlineParser.SPECIFICATION
-)
+# `link_close` rule), which is why the bracket rules decide at the `[` with
+# `_link_forms_at` (ticket #263).
 
 # Trac's shref (`scheme:target`), as the bracket rules need it. Measured on
 # `/trac_test` (ticket #258): the scheme is `LINK_SCHEME`
@@ -732,16 +727,11 @@ def _bracket_prefix_kind(
     and so does a `_` unless the character before it is alphanumeric
     (`str.isalnum()`, so Unicode letters and digits count): as in
     CommonMark, an intraword `_` cannot open or close emphasis, while an
-    intraword `*` can (`a*x:['a']*`). mistune 3.2 and 3.3 parse the content
-    of an emphasis span as an inline source of its own, so a real delimiter
-    is a boundary there and the token starts after it (`*x:['a']*` reads
-    `x:`; `x:*['a']*` reads nothing). mistune 3.4 parses emphasis over the
-    whole source and leaves the delimiters in `src`, so the 3.4 path asks
-    for the same boundary. So does `~` (the `~~` of a strikethrough, #294:
+    intraword `*` can (`a*x:['a']*`). mistune parses emphasis over the
+    whole source and leaves the delimiters in `src`, so the bracket rules
+    ask for this boundary. So does `~` (the `~~` of a strikethrough, #294:
     Trac reads `~~x:[0]~~` as a strike-out around the scheme run `x:`,
-    measured on Trac 1.6). Known residual: an unclosed `*` or `_`
-    directly before a bare `word:` (`_x:[0]`) is a boundary here, where 3.2
-    reads the whole token. `text()` classifies the same way on a merged
+    measured on Trac 1.6). `text()` classifies the same way on a merged
     run, where the run's start is the boundary (`delimiters_end_token`
     off)."""
     i = end
@@ -777,9 +767,9 @@ def _bracket_prefix_kind(
     return "plain"
 
 
-# mistune's own bracket token (`helpers._INLINE_SQUARE_BRACKET_RE`, the same
-# pattern in 3.2 and 3.4): a `[` or `]` that an even run of backslashes (none
-# included) precedes, so `\[` is not one and `\\[` is.
+# mistune's own bracket token (`helpers._INLINE_SQUARE_BRACKET_RE`): a `[` or
+# `]` that an even run of backslashes (none included) precedes, so `\[` is not
+# one and `\\[` is.
 _SQUARE_BRACKET_RE = re.compile(r"(?<!\\)(?:\\\\)*[\[\]]")
 
 
@@ -1002,13 +992,7 @@ def _bracket_rule(
     (a backslash-escaped `\\[`, which mistune's escape rule takes first)
     is escaped by `text()` with the same classifier.
 
-    mistune 3.2 and 3.3 (`not _DEFERRED_LINK_CLOSE`): the position is
-    handed to `inline.parse_link`, which returns None, leaving `state`
-    untouched, when no link forms. Declining is returning None. It is not
-    asked inside a link label (`state.in_link`), where it would only emit
-    the bracket as text.
-
-    mistune 3.4+ (#263) decides a link at its `]`: `parse_link` always
+    mistune 3.4 (#263) decides a link at its `]`: `parse_link` always
     pushes an opener and returns, so it cannot tell. The rule decides at
     the `[` with `_link_forms_at`, and declining means letting mistune push
     its own opener (`parse_link`), because returning None would leave a
@@ -1045,75 +1029,47 @@ def _bracket_rule(
             return None
         return full_re.match(src, m.start())
 
-    if _DEFERRED_LINK_CLOSE:
-
-        def deferred_rule(
-            inline: Any, gate: re.Match[str], state: Any
-        ) -> int | None:
-            m = match_shape(inline, gate, state)
-            if m is None:
-                return _other_rules(inline, gate, state)
-            src = state.src
-            br = m.start()
-            raw = m.group(0)
-            if raw.startswith("!"):
-                br += 1
-                raw = raw[1:]
-                if _link_forms_at(state, br):
-                    # A real image: its opener takes the bang too.
-                    link_m = _LINK_OPEN_RE.match(src, m.start())
-                    assert link_m is not None
-                    return inline.parse_link(link_m, state)
-                inline.process_text("!", state)
-            link_m = _LINK_OPEN_RE.match(src, br)
-            assert link_m is not None
-            if _link_forms_at(state, br):
-                index = len(state.tokens)
-                pos = inline.parse_link(link_m, state)
-                opener = state.tokens[index]
-                assert opener["type"] == "text" and opener["raw"] == "["
-                opener["type"] = f"{token_type}_open"
-                kind = _bracket_prefix_kind(
-                    src, br, delimiters_end_token=True, unescape=True
-                )
-                if kind == "bare_colon":
-                    opener["attrs"] = {"kind": kind}
-                return pos
-            kind = _bracket_prefix_kind(
-                src, br, delimiters_end_token=True, unescape=True
-            )
-            if kind == "taken":
-                return inline.parse_link(link_m, state)
-            state.append_token(
-                {
-                    "type": token_type,
-                    "raw": raw,
-                    "attrs": {"kind": kind},
-                }
-            )
-            return m.end()
-
-        return deferred_rule
-
     def rule(
         inline: Any, gate: re.Match[str], state: Any
     ) -> int | None:
         m = match_shape(inline, gate, state)
         if m is None:
             return _other_rules(inline, gate, state)
-        if not state.in_link:
-            link_m = _LINK_OPEN_RE.match(state.src, m.start())
-            assert link_m is not None
+        src = state.src
+        br = m.start()
+        raw = m.group(0)
+        if raw.startswith("!"):
+            br += 1
+            raw = raw[1:]
+            if _link_forms_at(state, br):
+                # A real image: its opener takes the bang too.
+                link_m = _LINK_OPEN_RE.match(src, m.start())
+                assert link_m is not None
+                return inline.parse_link(link_m, state)
+            inline.process_text("!", state)
+        link_m = _LINK_OPEN_RE.match(src, br)
+        assert link_m is not None
+        if _link_forms_at(state, br):
+            index = len(state.tokens)
             pos = inline.parse_link(link_m, state)
-            if pos is not None:
-                return pos
-        kind = _bracket_prefix_kind(state.src, m.start(), unescape=True)
+            opener = state.tokens[index]
+            assert opener["type"] == "text" and opener["raw"] == "["
+            opener["type"] = f"{token_type}_open"
+            kind = _bracket_prefix_kind(
+                src, br, delimiters_end_token=True, unescape=True
+            )
+            if kind == "bare_colon":
+                opener["attrs"] = {"kind": kind}
+            return pos
+        kind = _bracket_prefix_kind(
+            src, br, delimiters_end_token=True, unescape=True
+        )
         if kind == "taken":
-            return None
+            return inline.parse_link(link_m, state)
         state.append_token(
             {
                 "type": token_type,
-                "raw": m.group(0),
+                "raw": raw,
                 "attrs": {"kind": kind},
             }
         )
@@ -1122,8 +1078,9 @@ def _bracket_rule(
     return rule
 
 
-# Under mistune 3.4+ the rules also match a leading `!` (see `_bracket_rule`).
-_REGISTER_PREFIX = "!?" if _DEFERRED_LINK_CLOSE else ""
+# The rules match a leading `!` so an image opener `![` does not take the `[`
+# first (see `_bracket_rule`).
+_REGISTER_PREFIX = "!?"
 
 # What mistune's scanner is given for each rule (`_bracket_rule`): the
 # opener and the one character after it that tells the two shapes apart (a

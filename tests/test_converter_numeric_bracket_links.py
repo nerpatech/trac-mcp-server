@@ -31,7 +31,6 @@ import time
 import pytest
 
 from trac_mcp_server.converters.markdown_to_tracwiki import (
-    _DEFERRED_LINK_CLOSE,
     markdown_to_tracwiki,
 )
 
@@ -154,10 +153,8 @@ def test_a_link_label_holding_a_numeric_bracket_gets_no_escape():
 
 # -- mistune 3.4 resolves a link at its `]` (ticket #263) ----------------------
 #
-# Under mistune 3.2/3.3 `parse_link` answered at the `[`; 3.4 pushes an
-# opener and decides at the `]`. These rows pin the shapes where the two
-# differ, and every expected value below is what the 3.2 code gave (both
-# versions must produce it).
+# mistune 3.4 pushes an opener at the `[` and decides at the `]`. These rows
+# pin the shapes where that differs from deciding at the `[`.
 DEFERRED_CLOSE = {
     # A shape inside a real link label is plain text there, and must not
     # close the link's own opener early.
@@ -208,31 +205,28 @@ def test_a_numeric_bracket_where_mistune_decides_at_the_close(
 #
 # On 3.4 an inner link inside an outer label deactivates the outer opener
 # (CommonMark), so no outer link forms and the shape is prose: it needs the
-# escape. On 3.2/3.3 the outer link wins and the label is raw text.
+# escape.
 INNER_LINK_IN_LABEL = {
     "inline destination": (
         "[x[0] [b](http://u)](http://v)",
         "[x![0] [http://u b]](http://v)",
-        '[http://v "x[0] [b](http://u)"]',
     ),
     "reference label": (
         "[[0] [b](http://u)][r]\n\n[r]: http://r",
         "[![0] [http://u b]][http://r r]",
-        '[http://r "[0] [b](http://u)"]',
     ),
 }
 
 
 @pytest.mark.parametrize(
-    ("markdown", "wiki_34", "wiki_32"),
+    ("markdown", "wiki"),
     list(INNER_LINK_IN_LABEL.values()),
     ids=list(INNER_LINK_IN_LABEL),
 )
 def test_a_shape_beside_an_inner_link_follows_the_outer_one(
-    markdown, wiki_34, wiki_32
+    markdown, wiki
 ):
-    expected = wiki_34 if _DEFERRED_LINK_CLOSE else wiki_32
-    assert markdown_to_tracwiki(markdown) == expected
+    assert markdown_to_tracwiki(markdown) == wiki
 
 
 EMPHASIS_AND_HTML = {
@@ -276,21 +270,13 @@ def test_a_numeric_bracket_beside_emphasis_or_inline_html(
 
 def test_an_unclosed_delimiter_before_a_bare_colon():
     """An unclosed `_` or `*` directly before a bare `word:` is plain text.
-    On 3.4 it ends the prefix token and on 3.2 it does not, but either
-    way the token ends in `x:`, so both versions agree (#258; this was the
-    residual of #264)."""
+    It ends the prefix token, which ends in `x:` (#258)."""
     for md in ("_x:[0]", "*x:[0]"):
         assert markdown_to_tracwiki(md) == md[:-3] + "[[span()]]![0]"
 
 
 # Unclosed openers make `[`-matching quadratic if every shape rescans to the
 # end of the source (1.3 s at n=100 on mistune 3.4, 8x per doubling).
-@pytest.mark.skipif(
-    not _DEFERRED_LINK_CLOSE,
-    reason="mistune 3.2/3.3 rescan to the end of the source per `[` in "
-    "their own link parser (5 s here at n=2000, unchanged from before "
-    "#263); the bound is for the 3.4 path's bracket map",
-)
 @pytest.mark.parametrize(
     "markdown",
     [

@@ -21,7 +21,6 @@ import time
 import pytest
 
 from trac_mcp_server.converters.markdown_to_tracwiki import (
-    _DEFERRED_LINK_CLOSE,
     markdown_to_tracwiki,
 )
 
@@ -277,10 +276,8 @@ def test_a_scheme_run_before_the_shape_skips_the_escape(markdown, wiki):
 
 # -- mistune 3.4 resolves a link at its `]` (ticket #263) ----------------------
 #
-# Under mistune 3.2/3.3 `parse_link` answered at the `[`; 3.4 pushes an
-# opener and decides at the `]`. These rows pin the shapes where the two
-# differ. Each expected value is what the 3.2 code gave, and both versions
-# must produce it.
+# mistune 3.4 pushes an opener at the `[` and decides at the `]`. These rows
+# pin the shapes where that differs from deciding at the `[`.
 DEFERRED_CLOSE = {
     "inside a real link label": (
         "[x['a'] z](http://e.com)",
@@ -332,30 +329,21 @@ def test_an_outer_opener_that_an_inner_link_deactivates_keeps_its_escape():
     link `[b](http://u)` first and, per CommonMark, deactivates the outer
     opener, so the outer `[` survives as text and Trac would read
     `['a' ...]` as a wiki link: the surviving opener must carry the
-    escape. mistune 3.2/3.3 give the outer link the label as raw text, so
-    there is no surviving opener and nothing to escape."""
+    escape."""
     md = "['a' [b](http://u)](http://v)"
-    if _DEFERRED_LINK_CLOSE:
-        assert markdown_to_tracwiki(md) == (
-            "!['a' [http://u b]](http://v)"
-        )
-    else:
-        assert markdown_to_tracwiki(md) == (
-            "[http://v \"'a' [b](http://u)\"]"
-        )
+    assert markdown_to_tracwiki(md) == ("!['a' [http://u b]](http://v)")
 
 
 # mistune 3.4 leaves the emphasis delimiter in the source that the scheme-run
-# scan reads; `x:` is a scheme run all the same (3.2 parses the emphasis
-# content as its own source).
+# scan reads; `x:` is a scheme run all the same.
 def test_a_bare_colon_inside_emphasis_gets_the_span_escape():
     assert markdown_to_tracwiki("*x:['a']*") == "''x:[[span()]]!['a']''"
     assert markdown_to_tracwiki("_x:['a']_") == "''x:[[span()]]!['a']''"
 
 
-# An emphasis delimiter ends the token the scheme-run check reads, as 3.2's
-# separate emphasis source does: the token before the shape is the text
-# after the delimiter, and empty when the shape follows it directly.
+# An emphasis delimiter ends the token the scheme-run check reads: the token
+# before the shape is the text after the delimiter, and empty when the shape
+# follows it directly.
 EMPHASIS_BOUNDARY = {
     "shape right after the opening delimiter": (
         "x:*['a']*",
@@ -401,27 +389,15 @@ def test_an_emphasis_delimiter_ends_the_scheme_run_token(
 def test_a_quoted_bracket_beside_an_inner_link_keeps_its_escape():
     """On 3.4 the inner link deactivates the outer opener, which carries
     no escape of its own here (it is not a shape), so the shape is prose
-    and escaped. On 3.2/3.3 the outer link wins: the shape is bare in its
-    label, which is quoted because it holds a `]` (#265)."""
+    and escaped."""
     md = "[x['a'] [b](http://u)](http://v)"
-    if _DEFERRED_LINK_CLOSE:
-        assert markdown_to_tracwiki(md) == (
-            "[x!['a'] [http://u b]](http://v)"
-        )
-    else:
-        assert markdown_to_tracwiki(md) == (
-            "[http://v \"x['a'] [b](http://u)\"]"
-        )
+    assert markdown_to_tracwiki(md) == (
+        "[x!['a'] [http://u b]](http://v)"
+    )
 
 
 # Unclosed openers make `[`-matching quadratic if every shape rescans to the
 # end of the source (1.3 s at n=100 on mistune 3.4, 8x per doubling).
-@pytest.mark.skipif(
-    not _DEFERRED_LINK_CLOSE,
-    reason="mistune 3.2/3.3 rescan to the end of the source per `[` in "
-    "their own link parser (5 s here at n=2000, unchanged from before "
-    "#263); the bound is for the 3.4 path's bracket map",
-)
 @pytest.mark.parametrize(
     "markdown",
     [

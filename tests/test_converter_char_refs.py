@@ -1,7 +1,7 @@
 """Entity and numeric character references in Markdown text (ticket #239).
 
 **The defect.** CommonMark decodes ``&amp;``, ``&copy;``, ``&#35;`` and
-``&#x20;`` in text, but mistune 3.2 keeps them as raw text and the writer
+``&#x20;`` in text, but mistune keeps them as raw text and the writer
 emitted them unchanged. Trac escapes the ``&``, so the page showed
 ``&#x20;`` literally (``13 MΩ.&#x20;`` in a pasted ChatGPT sample, #216
 comment 9).

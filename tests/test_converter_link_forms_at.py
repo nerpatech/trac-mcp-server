@@ -3,8 +3,7 @@
 mistune 3.4 decides a link at its closing `]`; the converter's bracket
 rules must decide at the `[`, so `_link_forms_at` mirrors 3.4's
 `_close_bracket` and `_parse_reference` over the source. It reads only
-`state.src` and `state.env`, so a stand-in state is enough, and the table
-holds on mistune 3.2 as well (the helpers it calls exist in both).
+`state.src` and `state.env`, so a stand-in state is enough.
 """
 
 from types import SimpleNamespace
