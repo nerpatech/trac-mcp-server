@@ -20,6 +20,8 @@ further requirement comes from installed metadata. It fails for:
   - a member installed at a version other than its pin,
   - a member with no pin,
   - a member that is required but not installed,
+  - a FLOOR_PINNED package whose lower bound in ``pyproject.toml`` is
+    not its pin (the declared range would admit untested versions),
   - a running Python other than ``.python-version``.
 
 The root package is exempt from pinning, and a package installed outside
@@ -49,6 +51,7 @@ import tomllib
 
 if TYPE_CHECKING:
     from packaging.requirements import Requirement
+    from packaging.version import Version
 
 # ``packaging`` is imported inside the functions that use it, so a venv
 # without it exits 2 with a message (see ``require_packaging``) instead
@@ -57,6 +60,10 @@ if TYPE_CHECKING:
 REPO = Path(__file__).resolve().parent.parent
 ROOT = "trac-mcp-server"
 ROOT_EXTRAS = frozenset({"dev"})
+# Packages whose code paths depend on their internals, so pyproject's
+# lower bound must be the tested pin; a wider floor admits untested
+# versions (Trac #310: mistune 3.2 and 3.3 broke the converter).
+FLOOR_PINNED = frozenset({"mistune"})
 
 
 class Dist(Protocol):
@@ -294,6 +301,58 @@ def problems(
     return found
 
 
+def _lower_bound(req: "Requirement") -> "Version | None":
+    """The highest version named by a ``>=``, ``==`` or ``~=`` clause."""
+    from packaging.version import Version
+
+    bounds = [
+        Version(spec.version.rstrip(".*"))
+        for spec in req.specifier
+        if spec.operator in (">=", "==", "~=")
+    ]
+    return max(bounds, default=None)
+
+
+def floor_problems(
+    pins: dict[str, str],
+    root_reqs: Sequence[tuple[str, str]],
+) -> list[str]:
+    """One line per FLOOR_PINNED package whose declared lower bound is
+    not its pin. A package with no pin is left to ``problems``."""
+    from packaging.version import Version
+
+    found: list[str] = []
+    for name in sorted(FLOOR_PINNED):
+        if name not in pins:
+            continue
+        reqs = [
+            r
+            for r in (_parse(raw) for raw, _ in root_reqs)
+            if norm(r.name) == name
+        ]
+        if not reqs:
+            found.append(
+                f"{name}: in FLOOR_PINNED but not a direct requirement "
+                "in pyproject.toml"
+            )
+            continue
+        bounds = [b for b in map(_lower_bound, reqs) if b is not None]
+        if not bounds:
+            found.append(
+                f"{name}: pyproject.toml declares no lower bound; "
+                f"FLOOR_PINNED needs it to equal the pin {pins[name]}"
+            )
+            continue
+        floor = max(bounds)
+        if floor != Version(pins[name]):
+            found.append(
+                f"{name}: pyproject.toml floor {floor}, but "
+                f"constraints/deploy.txt tests {pins[name]}; the "
+                "declared range admits untested versions"
+            )
+    return found
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -321,14 +380,14 @@ def main(
         require_packaging()
         pins = parse_constraints(args.constraints)
         wanted = read_python_version(args.python_version_file)
-        installed, missing = closure(
-            lookup, root_requirements(args.pyproject)
-        )
+        root_reqs = root_requirements(args.pyproject)
+        installed, missing = closure(lookup, root_reqs)
+        floors = floor_problems(pins, root_reqs)
     except CannotRun as e:
         print(f"env: cannot run: {e}", file=sys.stderr)
         return 2
     running = python_version()
-    found = problems(pins, installed, missing, wanted, running)
+    found = problems(pins, installed, missing, wanted, running) + floors
     if found:
         print(
             "env: the environment differs from the declared one "

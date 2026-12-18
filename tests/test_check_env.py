@@ -70,6 +70,7 @@ PYPROJECT = """\
 name = "trac-mcp-server"
 dependencies = [
     "requests>=2",
+    "mistune>=3.4.0,<3.5",
     "winonly>=1; sys_platform == 'win32'",
 ]
 
@@ -131,6 +132,7 @@ def _clean_env():
                 "3.0.0",
                 [
                     "requests>=2",
+                    "mistune>=3.4.0,<3.5",
                     "pytest>=8; extra == 'dev'",
                     "pyright[nodejs]==1.1.408; extra == 'dev'",
                     "winonly>=1; sys_platform == 'win32'",
@@ -139,6 +141,7 @@ def _clean_env():
             ),
             "requests": FakeDist("2.32.5", ["urllib3>=1.21", "idna<4"]),
             "urllib3": FakeDist("2.6.3"),
+            "mistune": FakeDist("3.4.0"),
             "idna": FakeDist("3.11"),
             "pytest": FakeDist("9.0.2", ["pluggy>=1.5"]),
             "pluggy": FakeDist("1.6.0"),
@@ -157,6 +160,7 @@ def _clean_env():
     )
     pins = {
         "requests": "2.32.5",
+        "mistune": "3.4.0",
         "urllib3": "2.6.3",
         "idna": "3.11",
         "pytest": "9.0.2",
@@ -174,7 +178,7 @@ def test_a_matching_environment_exits_0_and_says_ok(tmp_path, capsys):
     out = capsys.readouterr()
     assert out.err == ""
     assert out.out.strip() == (
-        "env: OK, 8 packages match constraints/deploy.txt, "
+        "env: OK, 9 packages match constraints/deploy.txt, "
         "Python 3.12.8"
     )
 
@@ -570,3 +574,77 @@ def test_the_default_files_are_the_repos_and_agree_with_each_other():
 def test_the_dev_closure_is_pinned_in_the_shipped_file(name):
     pins = check_env.parse_constraints(REPO / "constraints/deploy.txt")
     assert name in pins
+
+
+def _floor_pyproject(mistune_line):
+    """PYPROJECT with its mistune requirement replaced; None drops it."""
+    old = '    "mistune>=3.4.0,<3.5",\n'
+    assert old in PYPROJECT
+    return PYPROJECT.replace(
+        old, "" if mistune_line is None else f'    "{mistune_line}",\n'
+    )
+
+
+def test_a_floor_equal_to_the_pin_is_clean(tmp_path, capsys):
+    env, pins = _clean_env()
+    assert _run(tmp_path, env, pins) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_a_floor_below_the_pin_fails_naming_both(tmp_path, capsys):
+    # The seeded defect (Trac #310): 3.2 and 3.3 broke the converter, yet
+    # `>=3.2.0` let pip resolve them.
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject("mistune>=3.2.0,<3.5")
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
+    err = capsys.readouterr().err
+    assert (
+        "mistune: pyproject.toml floor 3.2.0, but constraints/deploy.txt "
+        "tests 3.4.0; the declared range admits untested versions"
+    ) in err
+
+
+def test_a_floor_above_the_pin_fails_too(tmp_path, capsys):
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject("mistune>=3.5.0")
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
+    assert "floor 3.5.0" in capsys.readouterr().err
+
+
+def test_an_exact_pin_in_pyproject_counts_as_the_floor(tmp_path):
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject("mistune==3.4.0")
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 0
+
+
+def test_a_requirement_with_no_lower_bound_fails(tmp_path, capsys):
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject("mistune<3.5")
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
+    assert (
+        "mistune: pyproject.toml declares no lower bound; FLOOR_PINNED "
+        "needs it to equal the pin 3.4.0"
+    ) in capsys.readouterr().err
+
+
+def test_a_floor_pinned_name_missing_from_pyproject_fails(
+    tmp_path, capsys
+):
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject(None)
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
+    assert (
+        "mistune: in FLOOR_PINNED but not a direct requirement in "
+        "pyproject.toml"
+    ) in capsys.readouterr().err
+
+
+def test_a_floor_pinned_name_with_no_pin_is_left_to_the_pin_check():
+    reqs = [("mistune>=3.2.0", "")]
+    assert check_env.floor_problems({}, reqs) == []
+
+
+def test_the_shipped_files_have_no_floor_problem():
+    pins = check_env.parse_constraints(REPO / "constraints/deploy.txt")
+    reqs = check_env.root_requirements(REPO / "pyproject.toml")
+    assert check_env.floor_problems(pins, reqs) == []
