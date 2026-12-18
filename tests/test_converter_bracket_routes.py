@@ -18,9 +18,8 @@ format=tracwiki`, render only, 2026-12-11):**
 3. *A character reference inside the span*: the rule wrote the raw bytes,
    so Trac showed a literal `&amp;`.
 
-Every row runs on the mistune the suite is installed with, so the 3.4
-(deferred link close) and 3.2/3.3 paths are each covered where that
-version is installed (`_DEFERRED_LINK_CLOSE`).
+Every row runs on the mistune the suite is installed with (3.4, which
+resolves a link at its closing bracket).
 """
 
 import time
@@ -28,7 +27,6 @@ import time
 import pytest
 
 from trac_mcp_server.converters.markdown_to_tracwiki import (
-    _DEFERRED_LINK_CLOSE,
     markdown_to_tracwiki,
 )
 
@@ -326,10 +324,4 @@ PATHOLOGICAL = {
     "markdown", list(PATHOLOGICAL.values()), ids=list(PATHOLOGICAL)
 )
 def test_a_long_run_converts_in_linear_time(markdown):
-    if not _DEFERRED_LINK_CLOSE and (
-        "[0] " in markdown[:8] or markdown.startswith("x[0]x[0]")
-    ):
-        pytest.skip(
-            "mistune 3.2/3.3 rescan per `[` in their own parser"
-        )
     assert _time(lambda: markdown_to_tracwiki(markdown)) < 10.0

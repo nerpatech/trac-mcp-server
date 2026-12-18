@@ -27,13 +27,14 @@ requires-python = ">=3.10"
 dependencies = [
     "requests",
     "python-dotenv",
-    # 3.2 to 3.4 are supported, and the suite is exercised on 3.2 and 3.4:
-    # mistune 3.4 resolves links at the closing bracket, and the converter's
-    # bracket-escape rules split on that (`_DEFERRED_LINK_CLOSE`, Trac #263).
-    # The 3.4 path uses mistune internals (`state.brackets`, `Bracket`, the
-    # opener token's shape), so a new minor version needs a deliberate bump
-    # of this bound and a test run.
-    "mistune>=3.2.0,<3.5",
+    # Only 3.4 is supported and tested (the pin in constraints/deploy.txt).
+    # The converter's bracket rules use 3.4 internals (`state.brackets`,
+    # `Bracket`, the `link_close` rule, the opener token's shape); 3.3 fails
+    # the converter suite and 3.2 is quadratic on bracket input (Trac #310).
+    # A new minor version needs a deliberate bump of both bounds, the pin and
+    # a test run; `scripts/check_env.py` enforces that the floor equals the
+    # pin.
+    "mistune>=3.4.0,<3.5",
     "mcp>=1.26.0,<2.0.0",
     "PyYAML>=6.0",
     "lxml>=5.0.0",
