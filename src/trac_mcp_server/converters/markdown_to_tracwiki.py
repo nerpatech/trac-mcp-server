@@ -21,6 +21,7 @@ from .common import (
 from .flavors import (
     DEFAULT_FLAVOR,
     apply_flavor,
+    code_span_markup,
     flavor_plugins,
     has_gemini_code_marker,
     inline_math_markup,
@@ -137,9 +138,12 @@ _PLACEHOLDER_RE = re.compile(r"\x00WK(\d+)\x00")
 # pipe characters simply aren't there yet when mistune's block-level
 # table matcher runs; the original body -- pipes and all -- is restored
 # verbatim afterwards, once the table's cell structure has already been
-# fixed using the correct (higher) column count. Only single-backtick
-# spans are handled.
-_CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
+# fixed using the correct (higher) column count. A span is a run of N
+# backticks, a body on one line, and a run of exactly N (CommonMark): a
+# multi-backtick span (``a`b``, ticket #300) is stashed whole too, because
+# matching only its inner `a` cut it in two. The body of an N > 1 span has
+# CommonMark's one space of padding on each side removed (`stash_code_span`).
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)")
 
 # Trac's own WikiCamelCase auto-link pattern: a word with two or more
 # "humps" (uppercase letter, then a lowercase run), e.g. WiFi, LoRa,
@@ -548,8 +552,21 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
         return f"\x00WK{len(placeholders) - 1}\x00"
 
     def stash_code_span(m: re.Match[str]) -> str:
-        placeholders.append(m.group(1))
-        return f"`\x00WK{len(placeholders) - 1}\x00`"
+        # Only the body is hidden; the backtick runs (and, for N > 1, the
+        # padding space mistune strips itself) stay in the text, so a span
+        # restored where mistune did not parse a code span (a fenced block,
+        # `[[...]]`, a link URL) reads exactly as written (#300 round 1).
+        ticks, body = m.group(1), m.group(2)
+        lead = trail = ""
+        if (
+            len(ticks) > 1
+            and len(body) > 2
+            and body[0] == body[-1] == " "
+            and body.strip(" ")
+        ):
+            lead, trail, body = " ", " ", body[1:-1]
+        placeholders.append(body)
+        return f"{ticks}{lead}\x00WK{len(placeholders) - 1}\x00{trail}{ticks}"
 
     text = _CODE_SPAN_RE.sub(stash_code_span, markdown_text)
     text = _sub_bracket_syntax(stash_literal, text)
@@ -1444,6 +1461,185 @@ def _heading_slug(rendered_text: str) -> str:
     return cleaned
 
 
+# -- Ticket #300: the Image macro's values.
+
+
+def _macro_value(value: str) -> str | None:
+    """`value` as an Image macro argument value, or None if it cannot be
+    written. Measured on Trac 1.6: the macro splits its arguments on commas
+    and reads a quote character as a quote (an unquoted `it's` is read as
+    `it`), so a value holding either is wrapped in `"`, or in `'` when it
+    holds a `"`. There is no escape. A value with `]]` ends the macro, and
+    one holding both quote characters has no quoted form."""
+    if "]]" in value:
+        return None
+    if "," not in value and "'" not in value and '"' not in value:
+        return value
+    if '"' not in value:
+        return f'"{value}"'
+    if "'" not in value:
+        return f"'{value}'"
+    return None
+
+
+def _image_link_target(url: str) -> str | None:
+    """A link's url as an Image macro `link=` value, mapped as `link()`
+    maps it, or None if it cannot be written. A quoted `link=` value drops
+    the link (measured), so the value is never quoted: a comma in an
+    http, https or ftp target is written `%2C`, and a target that is
+    anything else with a comma, holds whitespace, a quote or `]]`, or is a
+    `#fragment` or `//` target has no form."""
+    if url.startswith(("http://", "https://", "ftp://")):
+        target = url.replace(",", "%2C")
+    elif url.startswith("mailto:"):
+        target = url
+    elif url.startswith(("#", "//")):
+        return None
+    else:
+        traclink = SCHEME_RE.match(url)
+        if traclink:
+            if traclink.group("scheme").lower() not in TRACLINK_SCHEMES:
+                return None
+            target = url
+        elif ":" in url:
+            return None
+        else:
+            target = f"wiki:{url}"
+    if "," in target or "]]" in target:
+        return None
+    if re.search(r"""\s|['"]""", target):
+        return None
+    return target
+
+
+# -- Ticket #300: emphasis next to a literal quote.
+#
+# `emphasis` and `strong` write private-use sentinels, not quotes, because
+# whether a span can be written as ''x'' is decided by what stands next to
+# it, and the right-hand neighbour is not known when `strong()` runs. A
+# literal `'` that touches a span's own token makes Trac read a different
+# toggle (`*'a'*` as `'''a'''`, `*x*'s` as `''x'''s`), so that span is
+# written with Trac's WikiCreole tokens, `//` and `**`, instead.
+# `_resolve_emphasis` is the final pass; `_choose_sentinels` picks characters
+# the input does not hold, so nothing typed can be mistaken for one.
+_DEFAULT_SENTINELS = "\ue000\ue001\ue002\ue003"
+
+
+def _choose_sentinels(*texts: str) -> str:
+    """Four private-use characters (emphasis open and close, strong open
+    and close) that occur in none of `texts`, nor in what `text()` makes
+    of them: it decodes character references, so `&#xE000;` is the
+    character itself by then (ticket #300, review round 1)."""
+    joined = "".join(texts)
+    used = set(joined) | set(_CHAR_REF_RE.sub(_decode_char_ref, joined))
+    chosen: list[str] = []
+    code = 0xE000
+    while len(chosen) < 4:
+        char = chr(code)
+        if char not in used:
+            chosen.append(char)
+        code += 1
+    return "".join(chosen)
+
+
+_EXCERPT_CHARS = 40
+
+
+def _ends_in_link_shape(content: str) -> bool:
+    """True when the last whitespace-delimited word of `content` holds a
+    `:` followed by a non-space character (`ticket:12`, `Note:done'`).
+    Trac reads that word as a short link whose target takes the closing
+    `//` (measured on Trac 1.6, ticket #300)."""
+    words = content.split()
+    return bool(words) and re.search(r":\S", words[-1]) is not None
+
+
+def _resolve_emphasis(
+    text: str, sentinels: str
+) -> tuple[str, list[str]]:
+    """Replace the emphasis sentinels in `text` by their tokens.
+
+    A pair is written with quotes (two for italic, three for bold) unless
+    a literal `'` touches one of its tokens: the first or last character
+    of its content, the character before the opener or the one after the
+    closer. A neighbouring sentinel is another converter-written token, not
+    a quote. Then it is written `//` / `**` if that is safe. Measured on
+    Trac 1.6, the creole form is wrong for italic when the content holds
+    `://` (the URL takes the closing `//`), when `:` or `/` is right before
+    the opener, when `/` is the first or last content character or right
+    after the closer, or when the last word holds `:` and a character after
+    it (`ticket:12`: Trac's short link takes the closing `//`); and for bold when `*` touches either token or is the
+    first or last content character. Such a pair keeps its quotes, and the
+    second item returned says so: one excerpt of the span's content per
+    pair. A sentinel with no partner is written as its quotes."""
+    if not any(ch in text for ch in sentinels):
+        return text, []
+    opens = {sentinels[0]: 0, sentinels[2]: 1}
+    closes = {sentinels[1]: 0, sentinels[3]: 1}
+    stack: list[tuple[int, int]] = []  # (kind, index of the opener)
+    pairs: list[tuple[int, int, int]] = []
+    for i, ch in enumerate(text):
+        if ch in opens:
+            stack.append((opens[ch], i))
+        elif ch in closes:
+            kind = closes[ch]
+            for depth in range(len(stack) - 1, -1, -1):
+                if stack[depth][0] == kind:
+                    pairs.append((stack[depth][1], i, kind))
+                    del stack[depth:]
+                    break
+    quotes = ("''", "'''")
+    creole = ("//", "**")
+    replacement: dict[int, str] = {}
+    for i, ch in enumerate(text):
+        if ch in opens:
+            replacement[i] = quotes[opens[ch]]
+        elif ch in closes:
+            replacement[i] = quotes[closes[ch]]
+    hazards: list[str] = []
+    for o, c, kind in pairs:
+        before = text[o - 1] if o > 0 else ""
+        after = text[c + 1] if c + 1 < len(text) else ""
+        first, last = text[o + 1], text[c - 1]
+        if "'" not in (before, after, first, last):
+            continue
+        content = "".join(
+            ch for ch in text[o + 1 : c] if ch not in sentinels
+        )
+        # A `!` beside either token is Trac's escape: a trailing one
+        # escapes the closer, a leading one the opener (measured).
+        bang = content[-1:] == "!" or before == "!"
+        if kind == 0:
+            unsafe = (
+                bang
+                or "://" in content
+                or content[-1:] == ":"
+                or _ends_in_link_shape(content)
+                or before in (":", "/")
+                or first == "/"
+                or last == "/"
+                or after == "/"
+            )
+        else:
+            unsafe = bang or "*" in (before, after, first, last)
+        if unsafe:
+            hazards.append(
+                content
+                if len(content) <= _EXCERPT_CHARS
+                else content[:_EXCERPT_CHARS] + "..."
+            )
+            continue
+        replacement[o] = replacement[c] = creole[kind]
+    out = "".join(replacement.get(i, ch) for i, ch in enumerate(text))
+    if any(ch in out for ch in sentinels):
+        raise ValueError(
+            "markdown_to_tracwiki: an emphasis sentinel survived to "
+            "converter output -- the resolve pass has a bug; failing "
+            "loudly instead of emitting corrupted content (ticket #300)"
+        )
+    return out, hazards
+
+
 class TracWikiRenderer(mistune.BaseRenderer):
     """Renderer that converts Markdown AST to TracWiki syntax."""
 
@@ -1453,6 +1649,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         self,
         heading_anchors: bool = False,
         placeholders: list[str] | None = None,
+        sentinels: str = _DEFAULT_SENTINELS,
     ):
         """Initialize renderer with state tracking for table rendering.
 
@@ -1473,6 +1670,12 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 mid-render (ticket #45 regression guard).
         """
         super().__init__()
+        # Emphasis open/close and strong open/close (ticket #300).
+        self._sentinels = sentinels
+        # Warnings the renderer raises while writing (a dropped link title,
+        # an image value that cannot be written), in order of appearance
+        # (ticket #300).
+        self.notes: "list[str]" = []
         self._heading_anchors = heading_anchors
         self._placeholders = (
             placeholders if placeholders is not None else []
@@ -1732,12 +1935,29 @@ class TracWikiRenderer(mistune.BaseRenderer):
         return f"~~{text}~~"
 
     def emphasis(self, text: str) -> str:
-        """Render italic text (single emphasis)."""
-        return f"''{text}''"
+        """Render italic text (single emphasis).
+
+        The tokens are sentinels, resolved by `_resolve_emphasis` once the
+        whole document is written and a literal quote next to one is
+        visible (ticket #300)."""
+        return f"{self._sentinels[0]}{text}{self._sentinels[1]}"
 
     def strong(self, text: str) -> str:
-        """Render bold text (double emphasis)."""
-        return f"'''{text}'''"
+        """Render bold text (double emphasis); see `emphasis`."""
+        return f"{self._sentinels[2]}{text}{self._sentinels[3]}"
+
+    def _quote_forms(self, text: str) -> str:
+        """`text` with every emphasis sentinel as its quote token (``''``,
+        ``'''``): for the places that read the output for quotes (a link
+        label, a heading's slug), which saw those tokens before #300."""
+        return text.translate(
+            {
+                ord(self._sentinels[0]): "''",
+                ord(self._sentinels[1]): "''",
+                ord(self._sentinels[2]): "'''",
+                ord(self._sentinels[3]): "'''",
+            }
+        )
 
     def _bracket_escape(self, kind: str) -> str:
         """The escape written before a bracket shape: `[[span()]]!` for a
@@ -1805,8 +2025,18 @@ class TracWikiRenderer(mistune.BaseRenderer):
         return f"{self._bracket_escape(kind)}{text}"
 
     def codespan(self, text: str) -> str:
-        """Render inline code."""
-        return f"`{text}`"
+        """Render inline code (`code_span_markup`, ticket #300).
+
+        The text may still hold stashed placeholders: the stash hides a
+        span's body, and what the writer needs to see is the restored
+        text. The finished markup goes back out as a placeholder of its
+        own, so a later text pass (CamelCase unescape in `link`, bracket
+        quoting) never reads inside it, as in the base."""
+        markup = code_span_markup(
+            _restore_bracket_syntax(text, self._placeholders)
+        )
+        self._placeholders.append(markup)
+        return f"\x00WK{len(self._placeholders) - 1}\x00"
 
     def inline_math(self, text: str) -> str:
         """Render inline math from a flavour's math rule (#216).
@@ -1883,7 +2113,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # sentinel by now) keeps its word in the slug.
         slug = _heading_slug(
             _restore_bracket_syntax(
-                text.replace(_SPAN_MARKER, ""), self._placeholders
+                self._quote_forms(text.replace(_SPAN_MARKER, "")),
+                self._placeholders,
             )
         )
         if slug:
@@ -2252,6 +2483,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         is kept as typed instead of getting mangled into a broken
         TracWiki link.
         """
+        if title:
+            self._note_dropped_link_title(title)
+
         # The fallback form is prose: its label keeps every prose escape
         # (`render_tokens` did not raise `_link_depth` for it).
         if not _link_is_bracket(url):
@@ -2261,6 +2495,10 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # CamelCase "!"-escaping text() applied before it knew this text
         # was headed into a link rather than plain prose (ticket #27).
         text = _unescape_camelcase(text)
+
+        # Trac formats nothing in a label: its emphasis stays quote tokens
+        # (`_trac_unquotes` and `_bracket_link` read them, ticket #300).
+        text = self._quote_forms(text)
 
         # The label is final only with its stashed code spans, macros and
         # links put back: a `]` or `"` inside one decides the quoting
@@ -2292,13 +2530,115 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # Internal wiki links - add wiki: prefix
         return _bracket_link(f"wiki:{url}", text)
 
-    def image(self, text: str, url: str, title=None) -> str:
+    def _note_dropped_link_title(self, title: str) -> None:
+        self.notes.append(
+            f'Link title "{title}" dropped: a Trac bracket link has no '
+            "title."
+        )
+
+    def image(
+        self,
+        text: str,
+        url: str,
+        title: str | None = None,
+        link: str | None = None,
+    ) -> str:
         """Render image.
 
-        Markdown: ![alt](url)
-        TracWiki: [[Image(url)]]
+        Markdown: ![alt](url "title")
+        TracWiki: [[Image(url, link=target, alt=alt, title=title)]]
+
+        `text` is the image's alt as plain text (`render_token` passes
+        `_plain_text` of its children, not their TracWiki), `link` an
+        already mapped `link=` value (`_image_link_target`). A value the
+        macro cannot take (`_macro_value`) is left out with a note; a
+        src it cannot take keeps the old `[[Image(url)]]` (ticket #300).
         """
-        return f"[[Image({url})]]"
+        src = _macro_value(url)
+        if src is None:
+            self.notes.append(
+                f'Image "{url}" cannot be written as an Image macro '
+                "argument; written as it was before, which Trac may not "
+                "read."
+            )
+            return f"[[Image({url})]]"
+        parts = [src]
+        if link:
+            parts.append(f"link={link}")
+        for name, value in (("alt", text), ("title", title)):
+            # A line break in the value shows the macro as literal text
+            # (measured); a space renders the same title.
+            value = " ".join(value.split()) if value else value
+            if not value:
+                continue
+            written = _macro_value(value)
+            if written is None:
+                self.notes.append(
+                    f'Image {name} "{value}" dropped: the Image macro '
+                    "cannot hold it (it has `]]`, or both quote "
+                    "characters)."
+                )
+                continue
+            parts.append(f"{name}={written}")
+        return f"[[Image({', '.join(parts)})]]"
+
+    def _plain_text(self, tokens: "list[dict[str, Any]]") -> str:
+        """The plain text of inline tokens, as CommonMark takes an image's
+        alt: no markup, character references decoded, a line break a
+        space."""
+        out: list[str] = []
+        for token in tokens:
+            kind = token.get("type")
+            if kind in ("softbreak", "linebreak"):
+                out.append(" ")
+            elif kind == "text":
+                out.append(_decode_char_refs(str(token.get("raw", ""))))
+            elif kind == "inline_html":
+                continue
+            elif "children" in token:
+                out.append(self._plain_text(token["children"]))
+            else:
+                out.append(str(token.get("raw", "")))
+        return " ".join(
+            _restore_bracket_syntax(
+                "".join(out), self._placeholders
+            ).split()
+        )
+
+    def _linked_image(self, token: dict[str, Any]) -> str | None:
+        """A link whose only child is an image, as the Image macro's own
+        `link=`; None for any other link, and for one `link()` would not
+        write as a bracket link or whose image src has no form (those
+        render as before). A target `_image_link_target` cannot write
+        leaves the image with no link, with a note (ticket #300)."""
+        children = token.get("children") or []
+        if len(children) != 1 or children[0].get("type") != "image":
+            return None
+        attrs = token.get("attrs") or {}
+        url = attrs.get("url", "")
+        image = children[0]
+        image_attrs = image.get("attrs") or {}
+        if (
+            not _link_is_bracket(url)
+            or _macro_value(image_attrs.get("url", "")) is None
+        ):
+            return None
+        if attrs.get("title"):
+            self._note_dropped_link_title(attrs["title"])
+        target = _image_link_target(url)
+        if target is None:
+            self.notes.append(
+                f'Image link target "{url}" dropped: it cannot be written '
+                "as an Image link= value (a comma, a quote, whitespace, "
+                "or a #fragment or // target); the image is written "
+                "without its link."
+            )
+        return self.image(
+            self._plain_text(image.get("children") or []),
+            image_attrs.get("url", ""),
+            image_attrs.get("title"),
+            target,
+        )
 
     def newline(self) -> str:
         """Render newline."""
@@ -2364,7 +2704,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         TracWiki alignment is determined by whitespace:
         - Left aligned: ||text || (text flush left, space right)
         - Right aligned: || text|| (space left, text flush right)
-        - Centered: || text || (space both sides)
+        - Centered: ||  text  || (two spaces both sides; one is none)
 
         TracWiki header cells use ||= Header =|| syntax.
 
@@ -2393,21 +2733,37 @@ class TracWikiRenderer(mistune.BaseRenderer):
                         cell_content = f"={text}="
         else:
             # Apply TracWiki alignment via whitespace for body cells
+            # (measured on Trac 1.6, ticket #300): `||x ||` left, `|| x||`
+            # right, `||  x  ||` centre, `|| x ||` none, and `||=` opens a
+            # header cell, so a body cell starting with `=` is never written
+            # flush against its `||`. There is no left-aligned form that
+            # does not start with `=`; Trac's td renders left anyway.
+            starts_with_equals = text.startswith("=")
             match align:
                 case "left":
                     # Left aligned: text flush left, space on right
-                    cell_content = f"{text} "
+                    cell_content = (
+                        f" {text} "
+                        if starts_with_equals
+                        else f"{text} "
+                    )
                 case "right":
                     # Right aligned: space on left, text flush right
                     cell_content = f" {text}"
                 case "center":
-                    # Centered: space on both sides
-                    cell_content = f" {text} "
+                    # Centred: two spaces on each side (one on each side
+                    # is no alignment). An empty cell keeps the single
+                    # space it had (ticket #20).
+                    cell_content = f"  {text}  " if text else "  "
                 case _:
                     # No alignment: just the text. Same "||||" colspan
                     # hazard as the header branch above applies to an
                     # empty body cell too, so fall back to a single space.
-                    cell_content = text or " "
+                    cell_content = (
+                        f" {text} "
+                        if starts_with_equals
+                        else text or " "
+                    )
 
         # Add || separator after cell (will be concatenated with next cell)
         return cell_content + "||"
@@ -2428,6 +2784,12 @@ class TracWikiRenderer(mistune.BaseRenderer):
         token_type: str = token.get("type") or ""
         func = self._get_method(token_type)
         attrs = token.get("attrs")
+
+        if token_type == "link":
+            linked = self._linked_image(token)
+            if linked is not None:
+                self._last_char = linked[-1]
+                return linked
 
         match token_type:
             # For lists, track ordered state and reset item counter
@@ -2754,6 +3116,14 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 result = "\n".join(parts) + "\n"
                 self._citation = outer_citation
 
+            # An image's alt is plain text, not its rendered children
+            # (ticket #300).
+            case "image":
+                result = self.image(
+                    self._plain_text(token.get("children") or []),
+                    **(attrs or {}),
+                )
+
             # Default rendering: extract text from raw, text, or children, pass attrs
             case _:
                 if "raw" in token:
@@ -2909,6 +3279,8 @@ def _render_markdown(
     flavor: str,
     downgraded_fences: list[tuple[str, str]] | None = None,
     html_comment_events: list[str] | None = None,
+    emphasis_hazards: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     """Convert Markdown that has already been through the flavour's
     pre-normalisers (`apply_flavor`).
@@ -2918,7 +3290,12 @@ def _render_markdown(
     block, with placeholders resolved (ticket #240).
     ``html_comment_events``, when given, is extended with what became of
     each HTML comment, in order: ``"written"``, ``"inline"``, ``"dropped"``
-    or ``"unterminated"`` (ticket #294)."""
+    or ``"unterminated"`` (ticket #294).
+    ``emphasis_hazards``, when given, is extended with an excerpt of each
+    emphasis span that touches a literal quote and could not be written in
+    Trac's creole form either (`_resolve_emphasis`, ticket #300).
+    ``notes``, when given, is extended with the renderer's own warnings
+    (`TracWikiRenderer.notes`, ticket #300)."""
     # Stash code spans / [[...]] / single-bracket link
     # spans before mistune ever sees a "`" or a "[" (see
     # _stash_bracket_syntax for why this can't happen inside text()).
@@ -2931,8 +3308,11 @@ def _render_markdown(
     )
 
     # Create renderer and parser with table plugin enabled
+    sentinels = _choose_sentinels(markdown_text, *placeholders)
     renderer = TracWikiRenderer(
-        heading_anchors=heading_anchors, placeholders=placeholders
+        heading_anchors=heading_anchors,
+        placeholders=placeholders,
+        sentinels=sentinels,
     )
     markdown = mistune.create_markdown(
         renderer=renderer,
@@ -2952,8 +3332,13 @@ def _render_markdown(
 
     if html_comment_events is not None:
         html_comment_events.extend(renderer.html_comment_events)
+    if notes is not None:
+        notes.extend(renderer.notes)
 
     result = _restore_bracket_syntax(result, placeholders)
+    result, hazards = _resolve_emphasis(result, sentinels)
+    if emphasis_hazards is not None:
+        emphasis_hazards.extend(hazards)
 
     # Clean up extra newlines (but preserve double newlines for paragraph separation)
     result = re.sub(r"\n{3,}", "\n\n", result)
@@ -3094,12 +3479,16 @@ def convert_with_warnings(
     # Convert the markdown
     downgraded_fences: list[tuple[str, str]] = []
     html_comment_events: list[str] = []
+    emphasis_hazards: list[str] = []
+    notes: list[str] = []
     tracwiki = _render_markdown(
         markdown_text,
         heading_anchors=heading_anchors,
         flavor=flavor,
         downgraded_fences=downgraded_fences,
         html_comment_events=html_comment_events,
+        emphasis_hazards=emphasis_hazards,
+        notes=notes,
     )
 
     # Ticket #240: one warning per distinct name, in order of appearance,
@@ -3122,6 +3511,19 @@ def convert_with_warnings(
             _HTML_COMMENT_WARNINGS[kind].replace(
                 "{n}", str(html_comment_events.count(kind))
             )
+        )
+
+    # Ticket #300: what the renderer dropped (a link title, an image value).
+    warnings.extend(dict.fromkeys(notes))
+
+    # Ticket #300: a span the creole form cannot save either.
+    for excerpt in dict.fromkeys(emphasis_hazards):
+        warnings.append(
+            f'Emphasis around "{excerpt}" touches a literal quote and '
+            "Trac may read a different toggle: the creole form (// or **) "
+            "is not safe here (a URL, a slash, a star, a ':' or a '!' "
+            "next to it, or a link-shaped last word like 'ticket:12'), so the quote form is kept. Check how it "
+            "renders (#335 tracks the '!' case)."
         )
 
     return ConversionResult(

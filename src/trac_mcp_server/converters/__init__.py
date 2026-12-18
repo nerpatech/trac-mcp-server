@@ -15,7 +15,6 @@ from .markdown_to_tracwiki import (
     convert_with_warnings,
     describe_list_item_split,
     find_list_item_splits,
-    markdown_to_tracwiki,
 )
 
 __all__ = [
@@ -29,7 +28,6 @@ __all__ = [
     "fence_processor",
     "find_code_block_indentation_loss",
     "find_list_item_splits",
-    "markdown_to_tracwiki",
     "markdown_to_tracwiki_lang",
     "tracwiki_to_markdown_lang",
 ]

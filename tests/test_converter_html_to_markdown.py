@@ -1640,3 +1640,158 @@ def test_huge_row_number_is_not_numbered():
     html = numbered(["a"]).replace(">1</a>", ">" + "9" * 5000 + "</a>")
     out = md(html, "{{{#!python lineno\na\n}}}")
     assert out == "```python\na\n```"
+
+
+# --- line breaks in table cells (Trac #300) -----------------------------
+
+
+def test_br_inside_a_cell_is_kept_as_a_html_break():
+    html = (
+        '<table class="wiki"><tr><th>H</th><th>K</th></tr>'
+        "<tr><td>a<br />b</td><td>c</td></tr></table>"
+    )
+    r = conv(html)
+    assert r.text == "| H | K |\n| --- | --- |\n| a<br>b | c |"
+    assert r.warnings == []
+
+
+def test_br_in_a_header_cell_is_kept():
+    html = "<table><tr><th>a<br>b</th></tr><tr><td>c</td></tr></table>"
+    assert md(html) == "| a<br>b |\n| --- |\n| c |"
+
+
+def test_two_breaks_in_a_cell():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br>b<br>c</td></tr></table>"
+    assert md(html).splitlines()[-1] == "| a<br>b<br>c |"
+
+
+def test_trailing_br_in_a_cell_is_dropped():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br></td></tr></table>"
+    assert md(html).splitlines()[-1] == "| a |"
+
+
+def test_br_in_a_cell_renders_as_a_break_in_markdown_it():
+    html = "<table><tr><th>H</th></tr><tr><td>a<br>b</td></tr></table>"
+    rendered = MarkdownIt("commonmark").enable("table").render(md(html))
+    assert "<td>a<br>b</td>" in rendered
+
+
+def test_br_outside_a_cell_is_unchanged():
+    assert md("<p>a<br />b</p>") == "a\\\nb"
+
+
+# --- a table with no header cells (Trac #300) -------------------------------
+
+
+def test_table_without_th_gets_an_empty_header_row_and_a_warning():
+    r = conv("<table><tr><td>a</td><td>b</td></tr></table>")
+    assert r.text == "|  |  |\n| --- | --- |\n| a | b |"
+    assert len(r.warnings) == 1
+    assert "no header row" in r.warnings[0]
+    assert "empty one was added" in r.warnings[0]
+
+
+def test_two_headerless_tables_warn_once():
+    t = "<table><tr><td>a</td></tr></table>"
+    r = conv(t + t)
+    assert sum("no header row" in w for w in r.warnings) == 1
+
+
+def test_table_with_header_cells_has_no_header_warning():
+    html = "<table><tr><th>a</th></tr><tr><td>b</td></tr></table>"
+    assert conv(html).warnings == []
+
+
+# --- a trailing # in a heading (Trac #300) ------------------------------------
+
+
+@pytest.mark.parametrize("n", range(1, 7))
+@pytest.mark.parametrize(
+    "text, written",
+    [
+        ("A #", "A \\#"),
+        ("C#", "C\\#"),
+        ("#", "\\#"),
+        ("A ##", "A \\#\\#"),
+        ("C##", "C\\#\\#"),
+        ("C ###", "C \\#\\#\\#"),
+        ("a # b", "a # b"),
+        ("plain", "plain"),
+    ],
+)
+def test_heading_ending_in_hash(n, text, written):
+    out = md(f'<h{n} id="Ax">{text}</h{n}>')
+    assert out == f"{'#' * n} {written}"
+
+
+@pytest.mark.parametrize(
+    "text", ["A #", "C#", "#", "A ##", "C##", "C ###"]
+)
+def test_heading_ending_in_hash_keeps_its_text_in_markdown_it(text):
+    out = md(f"<h2>{text}</h2>")
+    html = MarkdownIt("commonmark").render(out)
+    assert html.strip() == f"<h2>{text}</h2>"
+
+
+# --- the header warning matches markdownify's empty header row (Trac #300) ---
+
+
+def _writes_empty_header(text):
+    """True when a table's output has an all-empty row."""
+    return any(
+        line.startswith("|") and not line.replace("|", "").strip()
+        for line in text.splitlines()
+    )
+
+
+@pytest.mark.parametrize(
+    "html, empty_row",
+    [
+        # no header cells
+        ("<table><tr><td>a</td></tr></table>", True),
+        # a mixed th/td first row
+        ("<table><tr><th>a</th><td>b</td></tr></table>", True),
+        # a first row inside a tbody, no thead
+        ("<table><tbody><tr><td>a</td></tr></tbody></table>", True),
+        # a tbody after a thead: the thead is the header
+        (
+            "<table><thead><tr><th>h</th></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            False,
+        ),
+        # a thead with one row of td cells is still the header row
+        (
+            "<table><thead><tr><td>h</td></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            False,
+        ),
+        # a thead of two rows whose first row is not all th: markdownify
+        # writes an empty header row above it
+        (
+            "<table><thead><tr><td>h</td></tr><tr><td>i</td></tr></thead>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            True,
+        ),
+        (
+            "<table><tr><th>a</th></tr><tr><td>b</td></tr></table>",
+            False,
+        ),
+        # a later tbody with no thead in the table gets one written too
+        (
+            "<table><tr><th>h</th></tr>"
+            "<tbody><tr><td>a</td></tr></tbody></table>",
+            True,
+        ),
+    ],
+)
+def test_header_warning_fires_exactly_when_the_empty_row_is_written(
+    html, empty_row
+):
+    r = conv(html)
+    assert _writes_empty_header(r.text) is empty_row, r.text
+    assert any("no header row" in w for w in r.warnings) is empty_row
+
+
+def test_a_thead_row_of_td_cells_does_not_crash_the_warning():
+    html = "<table><thead><tr><td>h</td></tr></thead></table>"
+    assert not any("no header row" in w for w in conv(html).warnings)

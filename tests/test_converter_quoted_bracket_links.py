@@ -99,7 +99,7 @@ MASTER_SAME = {
     ),
     "image destination": (
         "![a](http://x/['b'].png)",
-        "[[Image(http://x/%5B%27b%27%5D.png)]]",
+        "[[Image(http://x/%5B%27b%27%5D.png, alt=a)]]",
     ),
     "reference definition": (
         "See [t].\n\n[t]: http://x/?q=['a']",
@@ -294,7 +294,7 @@ DEFERRED_CLOSE = {
     ),
     "a real image after a bang": (
         "![a['k']](http://e.com/i.png)",
-        "[[Image(http://e.com/i.png)]]",
+        "[[Image(http://e.com/i.png, alt=\"a['k']\")]]",
     ),
     # `(` follows the shape but starts no destination.
     "a paren that is not a destination": (

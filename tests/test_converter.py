@@ -8,12 +8,14 @@ from unittest.mock import MagicMock
 from trac_mcp_server.converters import (
     ConversionResult,
     convert_with_warnings,
-    markdown_to_tracwiki,
 )
 from trac_mcp_server.converters.common import (
     is_link_target,
     markdown_to_tracwiki_lang,
     tracwiki_to_markdown_lang,
+)
+from trac_mcp_server.converters.markdown_to_tracwiki import (
+    markdown_to_tracwiki,
 )
 
 
@@ -284,7 +286,7 @@ plain code
     def test_image_conversion(self):
         """Test image conversion."""
         result = markdown_to_tracwiki("![alt text](image.png)")
-        self.assertEqual(result, "[[Image(image.png)]]")
+        self.assertEqual(result, "[[Image(image.png, alt=alt text)]]")
 
     def test_unordered_list(self):
         """Test unordered list conversion."""
@@ -748,7 +750,7 @@ class TestTableConversion(unittest.TestCase):
         self.assertIn("= Right=", result)
         # Body cells should have alignment too
         self.assertIn("||L ||", result)  # left
-        self.assertIn("|| C ||", result)  # center
+        self.assertIn("||  C  ||", result)  # center
         self.assertIn("|| R||", result)  # right
 
     def test_md_to_tw_empty_cells(self):

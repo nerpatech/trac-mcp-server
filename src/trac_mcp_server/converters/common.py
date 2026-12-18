@@ -407,6 +407,35 @@ def _strip_code_fences(text: str) -> str:
     return "\n".join(out)
 
 
+#: A one-line `{{{ ... }}}` span, non-greedy (ticket #300).
+_TRIPLE_BRACE_SPAN_RE = re.compile(r"\{\{\{.*?\}\}\}")
+
+
+def _blank_triple_brace_spans(text: str) -> str:
+    """``text`` (no newline in it) with each ``{{{...}}}`` span replaced
+    by spaces, left to right, the same length."""
+    return _TRIPLE_BRACE_SPAN_RE.sub(
+        lambda m: " " * len(m.group(0)), text
+    )
+
+
+#: Trac 1.6's block opener: a `{{{` alone on its line, or `{{{#!processor`
+#: with any arguments (measured: `{{{#!python`x}}}` alone on a line is inline
+#: code, not a block).
+_TRACWIKI_BLOCK_OPENER_RE = re.compile(
+    r"^\s*\{\{\{(?:\s*#![\w+-][\w+-/]*.*|\s*)$"
+)
+
+
+def _opens_tracwiki_block(line: str) -> bool:
+    """Whether ``line`` (no newline) opens a TracWiki block as Trac's
+    formatter reads it: it tries a block start only on a line that does
+    not contain ``}}}``, and the line must match the opener form."""
+    return "}}}" not in line and bool(
+        _TRACWIKI_BLOCK_OPENER_RE.match(line)
+    )
+
+
 def blank_code_fences(text: str) -> str:
     """Return ``text`` with fenced blocks replaced by spaces, character
     for character, so the result has the SAME LENGTH as the input.
@@ -417,6 +446,14 @@ def blank_code_fences(text: str) -> str:
     ``_check_unconfigured_intertrac_prefix`` needs for its bracketed-
     label handling (ticket #59). ``_strip_code_fences`` collapses fence
     lines to empty strings and so cannot be used for that.
+
+    A TracWiki block opens as Trac's formatter reads it (see
+    ``_opens_tracwiki_block``); inside one, a line of the same shape
+    nests a level deeper and a line that is just ``}}}`` closes one.
+    A line that starts with ``{{{`` but is not an opener (the inline
+    ``{{{a`b}}}`` the converter writes for a code span holding a
+    backtick, ticket #300) has only its ``{{{...}}}`` spans blanked: the
+    prose around them stays visible to the scan.
 
     It also differs in one behaviour, deliberately: a fence opened and
     closed on the SAME line (``{{{ x }}}``) is closed here. In
@@ -442,12 +479,14 @@ def blank_code_fences(text: str) -> str:
                 in_md_fence = True
                 out.append(blanked)
                 continue
-            if stripped.startswith("{{{"):
-                # Net depth on the opening line itself: `{{{ x }}}` on
-                # one line opens and closes, leaving depth 0.
-                depth = stripped.count("{{{") - stripped.count("}}}")
-                in_tw_fence_depth = max(depth, 0)
+            if _opens_tracwiki_block(body):
+                in_tw_fence_depth = 1
                 out.append(blanked)
+                continue
+            if stripped.startswith("{{{"):
+                # Inline `{{{a`b}}}` (ticket #300): blank the spans
+                # only, the prose after the closer stays scannable.
+                out.append(_blank_triple_brace_spans(body) + newline)
                 continue
             out.append(line)
             continue
@@ -458,10 +497,10 @@ def blank_code_fences(text: str) -> str:
             out.append(blanked)
             continue
 
-        in_tw_fence_depth += stripped.count("{{{")
-        in_tw_fence_depth -= stripped.count("}}}")
-        if in_tw_fence_depth < 0:
-            in_tw_fence_depth = 0
+        if _opens_tracwiki_block(body):
+            in_tw_fence_depth += 1
+        elif stripped.strip() == "}}}":
+            in_tw_fence_depth -= 1
         out.append(blanked)
     return "".join(out)
 
@@ -562,6 +601,15 @@ _INLINE_CODE_SPAN_RE = re.compile(
     r"(?P<ticks>`+)(?:(?!(?P=ticks)).)+(?P=ticks)"
 )
 
+#: A one-line inline `{{{ ... }}}` span, non-greedy (ticket #300).
+_INLINE_TRIPLE_BRACE_RE = re.compile(r"\{\{\{[^\n]*?\}\}\}")
+
+#: One left-to-right scan for a `{{{...}}}` span or a one-line backtick
+#: span, whichever starts first, as Trac's inline parser reads them.
+_TRIPLE_BRACE_OR_CODE_SPAN_RE = re.compile(
+    _INLINE_TRIPLE_BRACE_RE.pattern + "|" + _INLINE_CODE_SPAN_RE.pattern
+)
+
 #: The same, but a span may run over a line break as CommonMark's may --
 #: not over a blank line, which ends the paragraph and so the span.
 _MULTILINE_CODE_SPAN_RE = re.compile(
@@ -569,7 +617,9 @@ _MULTILINE_CODE_SPAN_RE = re.compile(
 )
 
 
-def blank_inline_code_spans(text: str, multiline: bool = False) -> str:
+def blank_inline_code_spans(
+    text: str, multiline: bool = False, triple_brace: bool = False
+) -> str:
     """Return ``text`` with inline code spans replaced by spaces,
     character for character, so the result has the SAME LENGTH as the
     input -- the companion to :func:`blank_code_fences` for the other
@@ -594,6 +644,15 @@ def blank_inline_code_spans(text: str, multiline: bool = False) -> str:
     were measured with (see the note on ``_INLINE_CODE_SPAN_RE``); the
     flavour pre-normalisers (#216) pass True, since a span they miss is
     text they rewrite.
+
+    ``triple_brace`` also blanks one-line inline ``{{{...}}}`` spans
+    (non-greedy), in the same left-to-right scan as the one-line backtick
+    spans and leftmost first, as Trac's inline parser does: a backtick
+    inside a ``{{{`` span does not pair with a later one, and a ``{{{``
+    inside one backtick span does not pair with a ``}}}`` in another
+    (ticket #300: the converter writes ``a`b`` as ``{{{a`b}}}``).
+    It is for text that is TracWiki; Markdown input, which the flavour
+    pre-normalisers scan, holds ``{{{`` as plain prose.
     """
 
     def _blank(match: re.Match[str]) -> str:
@@ -604,6 +663,10 @@ def blank_inline_code_spans(text: str, multiline: bool = False) -> str:
     pattern = (
         _MULTILINE_CODE_SPAN_RE if multiline else _INLINE_CODE_SPAN_RE
     )
+    if triple_brace:
+        # A multi-line backtick span is not one Trac's `{{{` could pair
+        # across, so the combined scan is one-line only.
+        text = _TRIPLE_BRACE_OR_CODE_SPAN_RE.sub(_blank, text)
     return pattern.sub(_blank, text)
 
 

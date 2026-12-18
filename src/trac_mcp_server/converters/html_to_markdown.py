@@ -607,6 +607,66 @@ def _escape_text(text: str, serialised: bool = False) -> str:
     return "".join(out)
 
 
+def _escape_closing_hashes(text: str) -> str:
+    """Keep a heading's trailing ``#`` from being read as a closing sequence.
+
+    CommonMark drops `` #`` at the end of an ATX heading, and
+    Python-Markdown drops trailing ``#`` even without the space (``C#``).
+    Escaping only the first ``#`` of a final run is not enough for it:
+    measured on Python-Markdown 3.x, ``## C\\##`` renders "C#" while
+    ``## C\\#\\#`` renders "C##". Every ``#`` of the run is written
+    ``\\#``, which both parsers read as a literal ``#``.
+    """
+    # The run may already hold `\\#` (``_escape_line_start`` escapes a `#`
+    # that starts a line, and a heading's soft break can put one last):
+    # it is a token of its own, and a `#` after an even number of
+    # backslashes is a bare one.
+    end = len(text)
+    count = 0
+    while end > 0 and text[end - 1] == "#":
+        slashes = 0
+        while end - 1 - slashes > 0 and text[end - 2 - slashes] == "\\":
+            slashes += 1
+        end -= 2 if slashes % 2 else 1
+        count += 1
+    if not count:
+        return text
+    return text[:end] + "\\#" * count
+
+
+def _writes_empty_header(tr: Tag) -> bool:
+    """True when markdownify 1.2.3's ``convert_tr`` writes an empty header
+    row above ``tr`` (``table_infer_header`` is off here): the same
+    conditions, read off its source. A header row (all ``th`` cells, or the
+    only row of a ``thead``) takes the underline instead; a row first in
+    its parent that is not one gets the empty row when it is not in a
+    ``tbody`` (or in a ``tbody`` of a table with no ``thead``), or when its
+    parent is the table, or the first thing in the table."""
+    parent = tr.parent
+    if parent is None:
+        return False
+    cells = tr.find_all(["td", "th"])
+    is_first_row = tr.find_previous_sibling() is None
+    is_headrow = all(c.name == "th" for c in cells) or (
+        parent.name == "thead" and len(parent.find_all("tr")) == 1
+    )
+    if is_headrow and is_first_row:
+        return False
+    in_tbody = parent.name == "tbody"
+    grand = parent.parent
+    is_head_row_missing = is_first_row and (
+        not in_tbody
+        or (grand is not None and len(grand.find_all(["thead"])) < 1)
+    )
+    return is_head_row_missing or (
+        is_first_row
+        and (
+            parent.name == "table"
+            or (in_tbody and parent.find_previous_sibling() is None)
+        )
+    )
+
+
 # =============================================================================
 # The converter
 # =============================================================================
@@ -804,6 +864,7 @@ class _TracConverter(MarkdownifyBase):
             if reason:
                 self._warn(f"{reason}; passed through as HTML")
                 return "\n\n" + self._html_of(node) + "\n\n"
+            self._warn_if_headerless(node)
         elif (
             name in _ITEM_TAGS
             and not self._uncovered(node)
@@ -834,6 +895,22 @@ class _TracConverter(MarkdownifyBase):
                 # (nothing is lost).
                 return self._passthrough(node, parent_tags)
         return super().process_tag(node, parent_tags)
+
+    def _warn_if_headerless(self, table: Tag) -> None:
+        """Say so when a pipe table is written with an empty header row.
+
+        markdownify writes the empty row (``_writes_empty_header``); the
+        warning fires for exactly the rows it does it for.
+        """
+        for tr in table.find_all("tr"):
+            if tr.find_parent(
+                "table"
+            ) is table and _writes_empty_header(tr):
+                self._warn(
+                    "table has no header row; an empty one was added "
+                    "(a pipe table needs one)"
+                )
+                return
 
     def _uncovered(self, el: Tag) -> str | None:
         """A description of ``el`` if the converter does not cover it."""
@@ -1136,6 +1213,12 @@ class _TracConverter(MarkdownifyBase):
         ]
         if not rest and not text:
             return ""  # a break at the end of a block breaks nothing
+        in_code = "code" in parent_tags or "_noformat" in parent_tags
+        if ("td" in parent_tags or "th" in parent_tags) and not in_code:
+            # A pipe-table cell is one line; ``<br>`` is the break both
+            # Python-Markdown (tables) and markdown-it render in a cell.
+            # Inside code Markdown does not read HTML: it shows `<br>`.
+            return "<br>" + text
         return super().convert_br(el, text, parent_tags)
 
     # --- inline markup --------------------------------------------------------
@@ -1161,6 +1244,13 @@ class _TracConverter(MarkdownifyBase):
         return super().convert_th(
             el, text.replace("|", "\\|"), parent_tags
         )
+
+    # --- headings ---------------------------------------------------------------
+
+    def convert_hN(self, n, el, text, parent_tags):
+        if "_inline" not in parent_tags:
+            text = _escape_closing_hashes(text.strip())
+        return super().convert_hN(n, el, text, parent_tags)
 
     # --- definition lists ----------------------------------------------------------
 

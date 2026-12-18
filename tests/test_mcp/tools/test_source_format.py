@@ -156,7 +156,9 @@ class TestSeedIsReal(unittest.TestCase):
     """
 
     def test_write_seed_loses_its_indentation(self):
-        from trac_mcp_server.converters import markdown_to_tracwiki
+        from trac_mcp_server.converters.markdown_to_tracwiki import (
+            markdown_to_tracwiki,
+        )
 
         mangled = markdown_to_tracwiki(SEEDED)
         self.assertNotEqual(mangled, SEEDED)

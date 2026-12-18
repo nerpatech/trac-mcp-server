@@ -50,6 +50,9 @@ if TYPE_CHECKING:
         def convert_dd(
             self, el: Any, text: str, parent_tags: Any
         ) -> str: ...
+        def convert_hN(
+            self, n: int, el: Any, text: str, parent_tags: Any
+        ) -> str: ...
 
     def chomp(text: str) -> tuple[str, str, str]: ...
     def abstract_inline_conversion(
