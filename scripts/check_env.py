@@ -325,31 +325,34 @@ def floor_problems(
     for name in sorted(FLOOR_PINNED):
         if name not in pins:
             continue
-        reqs = [
-            r
-            for r in (_parse(raw) for raw, _ in root_reqs)
+        # Each line is an alternative (another marker, or the dev extra),
+        # so each is checked on its own: one cannot hide behind another.
+        lines = [
+            (raw, r)
+            for raw, r in ((raw, _parse(raw)) for raw, _ in root_reqs)
             if norm(r.name) == name
         ]
-        if not reqs:
+        if not lines:
             found.append(
                 f"{name}: in FLOOR_PINNED but not a direct requirement "
                 "in pyproject.toml"
             )
             continue
-        bounds = [b for b in map(_lower_bound, reqs) if b is not None]
-        if not bounds:
-            found.append(
-                f"{name}: pyproject.toml declares no lower bound; "
-                f"FLOOR_PINNED needs it to equal the pin {pins[name]}"
-            )
-            continue
-        floor = max(bounds)
-        if floor != Version(pins[name]):
-            found.append(
-                f"{name}: pyproject.toml floor {floor}, but "
-                f"constraints/deploy.txt tests {pins[name]}; the "
-                "declared range admits untested versions"
-            )
+        for raw, req in lines:
+            floor = _lower_bound(req)
+            if floor is None:
+                found.append(
+                    f"{name}: pyproject.toml line '{raw}' declares no "
+                    f"lower bound; FLOOR_PINNED needs it to equal the "
+                    f"pin {pins[name]}"
+                )
+            elif floor != Version(pins[name]):
+                found.append(
+                    f"{name}: pyproject.toml line '{raw}' has floor "
+                    f"{floor}, but constraints/deploy.txt tests "
+                    f"{pins[name]}; the declared range admits untested "
+                    "versions"
+                )
     return found
 
 

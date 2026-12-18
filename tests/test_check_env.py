@@ -599,8 +599,9 @@ def test_a_floor_below_the_pin_fails_naming_both(tmp_path, capsys):
     assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
     err = capsys.readouterr().err
     assert (
-        "mistune: pyproject.toml floor 3.2.0, but constraints/deploy.txt "
-        "tests 3.4.0; the declared range admits untested versions"
+        "mistune: pyproject.toml line 'mistune>=3.2.0,<3.5' has floor "
+        "3.2.0, but constraints/deploy.txt tests 3.4.0; the declared "
+        "range admits untested versions"
     ) in err
 
 
@@ -622,9 +623,42 @@ def test_a_requirement_with_no_lower_bound_fails(tmp_path, capsys):
     pyproject = _floor_pyproject("mistune<3.5")
     assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
     assert (
-        "mistune: pyproject.toml declares no lower bound; FLOOR_PINNED "
-        "needs it to equal the pin 3.4.0"
+        "mistune: pyproject.toml line 'mistune<3.5' declares no lower "
+        "bound; FLOOR_PINNED needs it to equal the pin 3.4.0"
     ) in capsys.readouterr().err
+
+
+def test_marker_split_lines_are_each_checked(tmp_path, capsys):
+    # Trac #310 review: a 3.11 install (the jails) resolves the first line.
+    env, pins = _clean_env()
+    pyproject = _floor_pyproject(
+        "mistune>=3.2.0; python_version < '3.12'\",\n    \"mistune>=3.4.0; "
+        "python_version >= '3.12'"
+    )
+    assert _run(tmp_path, env, pins, pyproject=pyproject) == 1
+    err = capsys.readouterr().err
+    assert "line 'mistune>=3.2.0; python_version < '3.12'' has floor 3.2.0" in err
+    assert "3.4.0; python_version >=" not in err.replace("tests 3.4.0", "")
+
+
+def test_a_dev_extra_line_is_checked_apart_from_dependencies(
+    tmp_path, capsys
+):
+    reqs = [("mistune>=3.2.0,<3.5", ""), ("mistune>=3.4.0,<3.5", "dev")]
+    found = check_env.floor_problems({"mistune": "3.4.0"}, reqs)
+    assert len(found) == 1
+    assert "'mistune>=3.2.0,<3.5'" in found[0]
+
+
+def test_a_boundless_line_beside_a_bounded_one_fails():
+    reqs = [
+        ("mistune>=3.4.0,<3.5", ""),
+        ("mistune<3.5; python_version < '3.12'", ""),
+    ]
+    found = check_env.floor_problems({"mistune": "3.4.0"}, reqs)
+    assert len(found) == 1
+    assert "declares no lower bound" in found[0]
+    assert "python_version < '3.12'" in found[0]
 
 
 def test_a_floor_pinned_name_missing_from_pyproject_fails(
