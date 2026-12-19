@@ -32,6 +32,12 @@ Usage:
 
 ``replay --json FILE`` writes the tallies for a mechanical diff against
 another run.
+
+Exit codes: 0 when the phase completed (``fetch``: every document cached
+and the file count equals the document count), 1 when ``fetch`` is
+incomplete (a document could not be cached, or documents overwrote one
+another on a filename collision). A caller trusting the exit code must
+not measure against an incomplete corpus. ``replay`` returns 0.
 """
 
 import argparse
@@ -157,7 +163,8 @@ def _store(
     return True
 
 
-def _fetch_instance(cache: Path, instance: str) -> None:
+def _fetch_instance(cache: Path, instance: str) -> bool:
+    """Cache one instance; True when it is complete (see module docstring)."""
     client = _client(instance)
     failed: list[str] = []
     count = 0
@@ -239,11 +246,17 @@ def _fetch_instance(cache: Path, instance: str) -> None:
         )
         for line in failed:
             print(f"  {line}", file=sys.stderr)
+    return not failed and written == count
 
 
-def fetch(cache: Path, instances: tuple[str, ...]) -> None:
-    for instance in instances:
-        _fetch_instance(cache, instance)
+def fetch(cache: Path, instances: tuple[str, ...]) -> int:
+    """Fetch every instance; 1 if any is incomplete, else 0."""
+    # A list, not a generator inside all(): every instance is fetched
+    # even after one proves incomplete.
+    results = [
+        _fetch_instance(cache, instance) for instance in instances
+    ]
+    return 0 if all(results) else 1
 
 
 # Whether a finding refuses a write is asked of `preview.gate`, never
@@ -381,8 +394,7 @@ def main() -> int:
     )
 
     if args.phase == "fetch":
-        fetch(args.cache, instances)
-        return 0
+        return fetch(args.cache, instances)
 
     report = replay(args.cache, instances)
     _print(report)
