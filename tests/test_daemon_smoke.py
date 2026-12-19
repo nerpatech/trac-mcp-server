@@ -98,6 +98,79 @@ def test_normalise_base_keeps_scheme_and_a_path_prefix():
 
 
 @pytest.mark.parametrize(
+    "base",
+    [
+        "http://localhost:8092",
+        "http://LOCALHOST:8092",
+        "http://127.0.0.1:8092",
+        "http://[::1]:8092",
+        "http://10.1.2.3:8092",
+        "http://172.16.0.9:8092",
+        "http://192.168.10.4:8092",
+        "http://169.254.1.2:8092",
+        "http://[fe80::1]:8092",
+        "http://[fd00::5]:8092",
+    ],
+)
+def test_http_is_accepted_for_loopback_private_and_link_local(base):
+    assert smoke.http_refusal(base, allow_http=False) is None
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "http://8.8.8.8:8092",
+        "http://93.184.216.34:8092",
+        "http://[2606:4700::1111]:8092",
+        "http://example.com:8092",
+        "http://mcp.example.org:8092",
+    ],
+)
+def test_http_to_any_other_host_is_refused_without_the_flag(base):
+    reason = smoke.http_refusal(base, allow_http=False)
+    assert reason is not None
+    assert "--allow-http" in reason
+    assert base not in reason
+    assert "example" not in reason
+    assert "8.8.8.8" not in reason
+    assert smoke.http_refusal(base, allow_http=True) is None
+
+
+def test_https_passes_for_any_host():
+    for base in (
+        "https://example.com",
+        "https://8.8.8.8:8092",
+        "https://mcp.example.org/proxy",
+    ):
+        assert smoke.http_refusal(base, allow_http=False) is None
+
+
+def test_main_refuses_public_http_before_any_token_is_read(
+    monkeypatch, capsys
+):
+    monkeypatch.setenv(DEFAULT_ENV, TOKEN)
+    code = smoke.main(["http://example.com:8092/secret-path"])
+    err = capsys.readouterr().err
+    assert code == smoke.EXIT_NOT_RUN
+    assert "--allow-http" in err
+    assert "example.com" not in err
+    assert "secret-path" not in err
+    assert TOKEN not in err
+
+
+def test_main_allow_http_gets_past_the_scheme_check(
+    monkeypatch, capsys
+):
+    monkeypatch.delenv(DEFAULT_ENV, raising=False)
+    code = smoke.main(["http://example.com:8092", "--allow-http"])
+    err = capsys.readouterr().err
+    assert code == smoke.EXIT_NOT_RUN
+    # Refused later, for the missing token, not for the scheme.
+    assert "--allow-http" not in err
+    assert DEFAULT_ENV in err
+
+
+@pytest.mark.parametrize(
     "given",
     [
         "",

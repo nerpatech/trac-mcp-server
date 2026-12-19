@@ -31,6 +31,7 @@
 #
 # ci-live.sh --daemon <url> [--token-env NAME] [--instance PATH
 #                            [--allow-instance-writes]] [--expect-sha SHA]
+#                            [--allow-http]
 #
 # The in-process suite above builds its own app from this checkout, so it
 # cannot see what only a DEPLOYED daemon has: the FreeBSD wheels it really
@@ -55,7 +56,10 @@
 # hex characters) makes check 1 fail unless the daemon's /healthz reports a
 # clean release built from that commit (or one it is the prefix of); without
 # it the reported release is only shown. A malformed SHA is refused (exit 2)
-# before any network call. Any other argument prints usage and
+# before any network call. http:// is accepted only for localhost, a
+# loopback address or a private or link-local IP literal (the token is sent
+# in the clear); any other http:// host is refused (exit 2) unless
+# --allow-http is given. Any other argument prints usage and
 # exits 2. The daemon must be started WITHOUT --permissions-file: a daemon
 # that filters its tool list by permission is unsupported (check 3 expects
 # every tool this checkout defines, so it fails by design).
@@ -98,7 +102,7 @@ usage() {
     echo "usage: ci-live.sh" >&2
     echo "       ci-live.sh --daemon URL [--token-env NAME]" >&2
     echo "                          [--instance PATH [--allow-instance-writes]]" >&2
-    echo "                          [--expect-sha SHA]" >&2
+    echo "                          [--expect-sha SHA] [--allow-http]" >&2
     echo "       (--daemon: the daemon must run without --permissions-file)" >&2
 }
 
@@ -125,7 +129,7 @@ if [ "$#" -gt 0 ]; then
                 smoke_args+=("$1" "$2")
                 shift 2
                 ;;
-            --allow-instance-writes)
+            --allow-instance-writes | --allow-http)
                 smoke_args+=("$1")
                 shift
                 ;;

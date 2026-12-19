@@ -32,6 +32,12 @@ Usage:
     python scripts/daemon_smoke.py URL --token-env OTHER_VAR
     python scripts/daemon_smoke.py URL --instance /other --allow-instance-writes
     python scripts/daemon_smoke.py URL --expect-sha SHA
+    python scripts/daemon_smoke.py http://public-host:8092 --allow-http
+
+``http://`` is accepted only for ``localhost``, a loopback address or a
+private or link-local IP literal (the bearer token is sent in the clear);
+any other ``http://`` host is refused (exit 2, NOT RUN, before any network
+call) unless ``--allow-http`` is given. ``https://`` is never refused.
 
 ``--expect-sha SHA`` (7 to 40 lowercase hex characters, a commit sha or
 its prefix) makes check 1 fail unless ``/healthz`` reports a clean
@@ -69,7 +75,8 @@ ExitCodeContractHasThreeStates``:
      wrong (a wrong release, auth not enforced, a tool missing, a read or
      write failing)
   2  could not run: the token variable is unset or empty, the URL is
-     malformed, a write target other than /trac_test was not explicitly
+     malformed, an ``http://`` URL to a host that is not local or private
+     was not allowed with ``--allow-http``, a write target other than /trac_test was not explicitly
      allowed, --expect-sha is not 7 to 40 lowercase hex characters, or a
      module the checks need (httpx, the MCP SDK, this
      checkout's trac_mcp_server) cannot be imported. Decided before any
@@ -89,6 +96,7 @@ token-shaped ``Bearer`` values).
 import argparse
 import asyncio
 import importlib
+import ipaddress
 import logging
 import os
 import re
@@ -174,6 +182,42 @@ def normalise_base(url: str) -> str:
     if path.endswith("/mcp"):
         path = path[: -len("/mcp")]
     return f"{parts.scheme}://{parts.netloc}{path.rstrip('/')}"
+
+
+def http_refusal(base: str, allow_http: bool) -> str | None:
+    """Why ``base`` may not be used, or None.
+
+    The bearer token goes in the clear over ``http://``, so plain http is
+    accepted only for ``localhost``, a loopback address, or a private or
+    link-local IP literal (a daemon on the LAN, or a jail reached
+    directly). Any other ``http://`` host, a DNS name included, is refused
+    unless ``allow_http`` (``--allow-http``) says that is intended.
+    ``https://`` is never refused here. The message does not repeat the
+    URL: it can carry a secret.
+    """
+    parts = urlsplit(base)
+    if parts.scheme != "http" or allow_http:
+        return None
+    host = parts.hostname or ""
+    if host.lower() == "localhost":
+        return None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if (
+            address.is_loopback
+            or address.is_private
+            or address.is_link_local
+        ):
+            return None
+    return (
+        "the daemon URL is http:// to a host that is not localhost, a "
+        "loopback address or a private or link-local IP address, so the "
+        "bearer token would cross the network in the clear; use https://, "
+        "or pass --allow-http to say that is intended"
+    )
 
 
 def instance_refusal(instance: str, allow_writes: bool) -> str | None:
@@ -1055,6 +1099,12 @@ def main(argv: list[str] | None = None) -> int:
         help=f"permit an --instance other than {DEFAULT_INSTANCE}",
     )
     parser.add_argument(
+        "--allow-http",
+        action="store_true",
+        help="permit http:// to a host that is not localhost, loopback, "
+        "private or link-local (the token is sent in the clear)",
+    )
+    parser.add_argument(
         "--expect-sha",
         default=None,
         metavar="SHA",
@@ -1067,6 +1117,9 @@ def main(argv: list[str] | None = None) -> int:
         base = normalise_base(args.url)
     except ValueError as exc:
         return _not_run(f"the daemon URL is malformed: {exc}")
+    http_reason = http_refusal(base, args.allow_http)
+    if http_reason:
+        return _not_run(http_reason)
     refusal = instance_refusal(
         args.instance, args.allow_instance_writes
     )
