@@ -129,8 +129,11 @@ def test_probe_prefers_the_checkouts_own_dotenv(layout):
     )
     result = _run(tmp_path, script, env)
     assert result.returncode == 0, result.stderr
-    assert "http://child.invalid" in result.stdout
-    assert "child_user" in result.stdout
+    assert [
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith("TRAC_URL=")
+    ] == ["TRAC_URL=http://child.invalid as child_user"]
     assert "parent" not in result.stdout
 
 

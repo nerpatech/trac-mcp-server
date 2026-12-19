@@ -11,6 +11,7 @@ import re
 from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -367,7 +368,15 @@ def test_a_real_render_with_a_map_changes_some_hrefs():
         f"{base}/wiki/WikiFormatting",
     )
     assert out != html
-    assert "https://blog.example/" in out
+    hrefs = [
+        unescape(m.group(2).strip("\"'"))
+        for m in _HREF_VALUE.finditer(out)
+    ]
+    assert any(
+        (u := urlsplit(h)).scheme == "https"
+        and u.netloc == "blog.example"
+        for h in hrefs
+    )
     assert f"{base}/wiki/WikiFormatting#" not in out
 
 

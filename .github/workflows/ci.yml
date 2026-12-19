@@ -12,6 +12,12 @@ on:
   pull_request:
     branches: [master]
 
+# Least privilege for GITHUB_TOKEN (CodeQL actions/missing-workflow-permissions,
+# Trac #304): no job writes to the repository. actions/cache (setup-python's
+# pip cache) uses the Actions runtime token, which this block does not govern.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-24.04
