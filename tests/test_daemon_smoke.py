@@ -440,6 +440,9 @@ class FakeTrac:
         self.wikistart_error = False
         self.drop_comment_number = False
         self.edit_creates_revision = True
+        # error result for ticket_comment_delete: (kind, message) or None
+        self.delete_error: tuple[str, str] | None = None
+        self.deleted: list[tuple[int, int]] = []  # (ticket_id, cnum)
         self.calls: list[str] = []
         # (tool, instance argument as received) for every call
         self.instances: list[tuple[str, str | None]] = []
@@ -641,6 +644,19 @@ class FakeTrac:
             lines.append(body)
         return _text("\n".join(lines))
 
+    def _ticket_comment_delete(self, args):
+        if self.delete_error:
+            return _err(*self.delete_error)
+        ticket = self.tickets[args["ticket_id"]]
+        if args["base_ts"] != ticket["ts"]:
+            return _err("version_conflict", "stale base_ts")
+        self.deleted.append((args["ticket_id"], args["cnum"]))
+        ticket["ts"] = self._bump()
+        return _text(
+            f"Deleted comment {args['cnum']} on ticket "
+            f"#{args['ticket_id']}."
+        )
+
 
 class _RawSession:
     """The one call the checks make on an SDK ClientSession."""
@@ -757,6 +773,8 @@ def test_comment_plugin_creates_the_ticket_once_and_reuses_it(trac):
     assert ticket["summary"].startswith(smoke.TICKET_SUMMARY)
     assert ticket["owner"] == "agent_rpc"
     assert [len(revs) for revs in ticket["comments"]] == [2, 2]
+    # the check cleans up after itself: both runs' comments are gone
+    assert trac.deleted == [(1, 1), (1, 2)]
 
 
 def test_comment_plugin_ignores_a_closed_smoke_ticket(trac):
@@ -803,6 +821,8 @@ def test_comment_plugin_reuses_the_ts_the_update_returned(trac):
         "ticket_update",
         "ticket_comment_edit",
         "ticket_comment_history",
+        "ticket_get",
+        "ticket_comment_delete",
     ]
 
 
@@ -816,6 +836,33 @@ def test_comment_plugin_falls_back_to_ticket_get_without_a_ts(trac):
 
 def test_comment_plugin_missing_names_the_plugin(trac):
     trac.plugin = False
+    message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
+    assert message == (
+        "tracrpc_comment plugin not loaded on the daemon's Trac"
+    )
+
+
+def test_comment_plugin_deletes_the_comment_with_a_fresh_ts(trac):
+    detail = _run(smoke.check_comment_plugin(FakeSession(trac)))
+    assert trac.deleted == [(1, 1)]
+    assert "deleted" in detail
+
+
+def test_comment_plugin_fails_when_the_delete_errors(trac):
+    trac.delete_error = ("permission_denied", "TICKET_ADMIN required")
+    message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
+    assert message.startswith("ticket_comment_delete #1 comment 1: ")
+    assert "TICKET_ADMIN required" in message
+    assert trac.deleted == []
+
+
+def test_comment_plugin_delete_without_the_plugin_names_the_plugin(
+    trac,
+):
+    trac.delete_error = (
+        "method_not_available",
+        "MethodNotFound: ticket.deleteComment",
+    )
     message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
     assert message == (
         "tracrpc_comment plugin not loaded on the daemon's Trac"
@@ -1446,6 +1493,7 @@ _WRITE_TOOLS = {
     "ticket_update",
     "ticket_comment_edit",
     "ticket_comment_history",
+    "ticket_comment_delete",
 }
 
 

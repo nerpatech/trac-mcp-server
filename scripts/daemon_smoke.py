@@ -56,9 +56,11 @@ failure, one ``PASS <n> <name>`` / ``FAIL <n> <name>: <reason>`` line each:
   4 read           wiki_get WikiStart on the test instance
   5 write_read     write Smoke/DaemonSmoke with a fresh nonce, read it
                    back, compare byte for byte
-  6 comment_plugin post a comment on the smoke ticket, edit it, and see
-                   the edit in ticket_comment_history (needs the
-                   tracrpc_comment plugin on the daemon's Trac)
+  6 comment_plugin post a comment on the smoke ticket, edit it, see the
+                   edit in ticket_comment_history, then delete the
+                   comment so the reused ticket does not grow (needs the
+                   tracrpc_comment plugin on the daemon's Trac, and a
+                   token whose Trac user may delete comments)
 
 Checks 4-6 pass ``instance=<--instance>`` (default ``/trac_test``) on
 EVERY tool call, never relying on the daemon's default, which on the
@@ -869,9 +871,27 @@ async def check_comment_plugin(session) -> str:
                 f"ticket_comment_history for comment {cnum} on "
                 f"#{ticket_id} does not contain the {label} text"
             )
+    # The smoke ticket is reused by every run, so a comment left behind
+    # per run would grow it without bound. Delete what this run posted;
+    # the edit above left the change token stale, so read it again.
+    deleted = await session.call_tool(
+        "ticket_comment_delete",
+        {
+            "ticket_id": ticket_id,
+            "cnum": cnum,
+            "base_ts": await _ticket_ts(session, ticket_id),
+        },
+    )
+    if deleted.isError:
+        if _plugin_missing(deleted):
+            raise CheckFailed(plugin_message)
+        raise CheckFailed(
+            f"ticket_comment_delete #{ticket_id} comment {cnum}: "
+            f"{_error_line(deleted)}"
+        )
     return (
         f"ticket #{ticket_id} {how}, comment {cnum} posted, edited, "
-        f"{revisions} revisions"
+        f"{revisions} revisions, deleted"
     )
 
 
