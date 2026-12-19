@@ -9,6 +9,7 @@ import pytest
 
 from trac_mcp_server import __version__
 from trac_mcp_server.cli.convert import (
+    _ZERO_EVIDENCE_WARNING,
     EXIT_CONVERSION_ERROR,
     EXIT_OK,
     EXIT_RUNTIME_ERROR,
@@ -1456,3 +1457,109 @@ def test_main_reports_indentation_loss_on_stderr(monkeypatch, capsys):
     assert exit_code == EXIT_OK
     assert "lost leading whitespace" in captured.err
     assert "lost leading whitespace" not in captured.out
+
+
+class TestAutoDetectWithoutEvidence:
+    """--from auto on input with no markup warns it read TracWiki (#301)."""
+
+    def _run(self, monkeypatch, capsys, text, *args):
+        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+        code = main([*args])
+        captured = capsys.readouterr()
+        return code, captured
+
+    def test_plain_prose_passes_through_with_one_warning(
+        self, monkeypatch, capsys
+    ):
+        text = "just some words here\n"
+        code, cap = self._run(
+            monkeypatch, capsys, text, "--to", "tracwiki"
+        )
+        assert code == EXIT_OK
+        assert cap.out == text
+        lines = [
+            line
+            for line in cap.err.splitlines()
+            if line.startswith("warning: ")
+        ]
+        assert lines == [f"warning: {_ZERO_EVIDENCE_WARNING}"]
+
+    def test_quiet_suppresses_the_warning(self, monkeypatch, capsys):
+        code, cap = self._run(
+            monkeypatch,
+            capsys,
+            "just some words here\n",
+            "-q",
+            "--to",
+            "tracwiki",
+        )
+        assert code == EXIT_OK
+        assert "warning:" not in cap.err
+
+    @pytest.mark.parametrize("source", ["tracwiki", "md"])
+    def test_explicit_from_does_not_warn(
+        self, monkeypatch, capsys, source
+    ):
+        code, cap = self._run(
+            monkeypatch,
+            capsys,
+            "just some words here\n",
+            "--from",
+            source,
+            "--to",
+            "tracwiki",
+        )
+        assert code == EXIT_OK
+        assert _ZERO_EVIDENCE_WARNING not in cap.err
+
+    def test_markdown_bold_converts_without_warning(
+        self, monkeypatch, capsys
+    ):
+        code, cap = self._run(
+            monkeypatch, capsys, "**bold** text\n", "--to", "tracwiki"
+        )
+        assert code == EXIT_OK
+        assert "'''bold'''" in cap.out
+        assert _ZERO_EVIDENCE_WARNING not in cap.err
+
+    def test_tracwiki_bold_passes_through_without_warning(
+        self, monkeypatch, capsys
+    ):
+        code, cap = self._run(
+            monkeypatch, capsys, "'''bold'''\n", "--to", "tracwiki"
+        )
+        assert code == EXIT_OK
+        assert cap.out == "'''bold'''\n"
+        assert _ZERO_EVIDENCE_WARNING not in cap.err
+
+    def test_non_default_flavor_does_not_warn(
+        self, monkeypatch, capsys
+    ):
+        code, cap = self._run(
+            monkeypatch,
+            capsys,
+            "just some words here\n",
+            "--flavor",
+            "chatgpt",
+            "--to",
+            "tracwiki",
+        )
+        assert code == EXIT_OK
+        assert _ZERO_EVIDENCE_WARNING not in cap.err
+
+    def test_tracwiki_to_markdown_result_carries_the_warning_first(
+        self,
+    ):
+        result = convert_text(
+            "just some words here\n",
+            "auto",
+            "md",
+            render_html=_render_heading,
+        )
+        assert result.warnings[0] == _ZERO_EVIDENCE_WARNING
+
+    def test_tracwiki_to_markdown_with_evidence_has_no_warning(self):
+        result = convert_text(
+            "= Hello =\n", "auto", "md", render_html=_render_heading
+        )
+        assert _ZERO_EVIDENCE_WARNING not in result.warnings

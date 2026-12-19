@@ -589,6 +589,54 @@ class TestFormatDetection(unittest.TestCase):
             detect_format_heuristic("plain text"), "tracwiki"
         )
 
+    def test_with_evidence_plain_text_has_none(self):
+        from trac_mcp_server.converters.common import (
+            detect_format_with_evidence,
+        )
+
+        self.assertEqual(
+            detect_format_with_evidence("plain text\n"),
+            ("tracwiki", False),
+        )
+
+    def test_with_evidence_tracwiki_heading(self):
+        from trac_mcp_server.converters.common import (
+            detect_format_with_evidence,
+        )
+
+        self.assertEqual(
+            detect_format_with_evidence("= H ="), ("tracwiki", True)
+        )
+
+    def test_with_evidence_markdown_heading(self):
+        from trac_mcp_server.converters.common import (
+            detect_format_with_evidence,
+        )
+
+        self.assertEqual(
+            detect_format_with_evidence("# H"), ("markdown", True)
+        )
+
+    def test_with_evidence_nonzero_tie_is_evidence(self):
+        from trac_mcp_server.converters.common import (
+            detect_format_with_evidence,
+        )
+
+        self.assertEqual(
+            detect_format_with_evidence("**a** '''b'''"),
+            ("tracwiki", True),
+        )
+
+    def test_with_evidence_counts_fence_delimiters(self):
+        from trac_mcp_server.converters.common import (
+            detect_format_with_evidence,
+        )
+
+        self.assertEqual(
+            detect_format_with_evidence("```\nx\n```\n"),
+            ("markdown", True),
+        )
+
 
 class TestBlankCodeFences(unittest.TestCase):
     """`blank_code_fences` (ticket #59) -- the offset-preserving

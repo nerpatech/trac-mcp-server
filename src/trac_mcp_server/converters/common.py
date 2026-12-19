@@ -684,7 +684,19 @@ def detect_format_heuristic(text: str) -> str:
     the previous unanchored regex matched ``key = value = result`` style
     prose and inverted the verdict on otherwise-clean Markdown.
 
-    Returns 'markdown' or 'tracwiki'.
+    Returns 'markdown' or 'tracwiki'. ``detect_format_with_evidence`` also
+    says whether anything in the text decided the verdict.
+    """
+    return detect_format_with_evidence(text)[0]
+
+
+def detect_format_with_evidence(text: str) -> tuple[str, bool]:
+    """``detect_format_heuristic`` plus whether it had anything to go by.
+
+    Returns ``(format, had_evidence)``. ``had_evidence`` is False only when
+    no heading matched and both marker counts are 0, so the 'tracwiki' is
+    the default and not a reading of the text; a nonzero tie such as 1:1
+    is evidence. Trac /trac_mcp_server #301.
     """
     scan_text = _strip_code_fences(text)
 
@@ -693,12 +705,12 @@ def detect_format_heuristic(text: str) -> str:
     if re.search(
         r"^={1,6}\s+.+?\s+={1,6}\s*$", scan_text, re.MULTILINE
     ):
-        return "tracwiki"
+        return "tracwiki", True
 
     # Check for unambiguous Markdown markers
     # Heading without trailing equals: # H1 or ## H2
     if re.search(r"^#{1,6}\s+[^=]", scan_text, re.MULTILINE):
-        return "markdown"
+        return "markdown", True
 
     # Score ambiguous markers (use original text — fence delimiters
     # themselves are signal, even when interiors are redacted).
@@ -714,7 +726,8 @@ def detect_format_heuristic(text: str) -> str:
     )
 
     # If scores are equal or unclear, default to TracWiki
-    return "markdown" if md_score > tw_score else "tracwiki"
+    fmt = "markdown" if md_score > tw_score else "tracwiki"
+    return fmt, bool(md_score or tw_score)
 
 
 async def auto_convert(
