@@ -302,6 +302,8 @@ gate off the text line reads
 | `include_comments` | boolean | No | `true` | Return the ticket's comments alongside its fields. Set `false` when you only need field values or the `_ts` change token before a write |
 | `max_comments` | integer | No | `50` | Maximum comment bodies to return (minimum: 1). Ignored when `include_comments` is false |
 
+**Other fields.** Every ticket attribute not reported under its own name above (`severity`, `version`, custom fields; not `_ts`, `time` or `changetime`, which are `_ts`, `created` and `modified`) comes back in `structuredContent` as `other_fields`, a name-to-value object. An unset value reads as `""`; a custom time field is formatted like `created`. The text result carries one `Other fields: name=value | ...` line, sorted by name, right after the `Keywords` line, and omits it when there are none. A text value containing a newline, CR, `|` or `"` is JSON-quoted on that line so it stays one line and unambiguous; `structuredContent` carries the raw, unquoted value.
+
 **Comments.** Comments are read from the ticket's changelog and filtered there: field-only
 changes never reach the response, so a ticket whose description was edited does not drag
 two full copies of that description along with its comments. Each comment carries the
@@ -340,6 +342,7 @@ without them.
   "keywords": "login, timeout",
   "cc": "carol@example.com",
   "resolution": "",
+  "other_fields": {"severity": "normal", "version": "1.0"},
   "created": "2025-01-15T10:30:00",
   "modified": "2025-01-20T14:22:00",
   "description": "Users are experiencing timeout errors...",
@@ -1022,11 +1025,11 @@ Each update object:
 | `ticket_id` | integer | **Yes** | - | Ticket number to attach to (minimum: 1) |
 | `content_base64` | string | One of | - | The attachment bytes, standard base64, in place of file_path. Requires filename. |
 | `file_path` | string | One of | - | Absolute path on the SERVER's filesystem. Refused unless the server's file_access is 'local' (it is 'off' over http). |
-| `filename` | string | No | - | Attachment filename stored on the ticket. Defaults to the basename of file_path; required with content_base64. |
+| `filename` | string | No | - | Attachment filename stored on the ticket. Defaults to the basename of file_path; required with content_base64. A name containing `/`, `\` or NUL is refused. |
 | `description` | string | No | `""` | Attachment description |
 | `replace` | boolean | No | `false` | If true, overwrite an existing attachment with the same filename. Default false. |
 
-Pass exactly one of `content_base64` and `file_path`. The path form is refused unless the server's `file_access` is `local` (the stdio default; `off` over http, see [File Access](http-transport.md#file-access-file_access)). An inline upload is capped by the server's `max_inline_bytes` (default 5 MiB). To attach a file from your own machine without putting its bytes in the transcript, run `trac-mcp attach-put --ticket N FILE` there.
+Pass exactly one of `content_base64` and `file_path`. The path form is refused unless the server's `file_access` is `local` (the stdio default; `off` over http, see [File Access](http-transport.md#file-access-file_access)). An inline upload is capped by the server's `max_inline_bytes` (default 5 MiB). To attach a file from your own machine without putting its bytes in the transcript, run `trac-mcp attach-put --ticket N FILE` there. A `filename` containing `/`, `\` or NUL is refused with `validation_error` before any call to Trac: Trac would store the name, but it could not be addressed reliably afterwards. Get, list and delete do not check names, so an attachment stored earlier under such a name stays reachable where Trac allows it.
 
 **Success Response:**
 ```json
@@ -2775,13 +2778,13 @@ Each link-rewrite object:
 |------|------|----------|---------|-------------|
 | `page_name` | string | **One of** | - | Wiki page name to attach to. The page must already exist; or pass its alias `page` |
 | `page` | string | **One of** | - | Alias for `page_name`; pass one of the two |
-| `filename` | string | No | - | Attachment filename stored on the page. Defaults to the basename of file_path; required with content_base64. |
+| `filename` | string | No | - | Attachment filename stored on the page. Defaults to the basename of file_path; required with content_base64. A name containing `/`, `\` or NUL is refused. |
 | `content_base64` | string | One of | - | The attachment bytes, standard base64, in place of file_path. Requires filename. Pass this or `file_path`. |
 | `file_path` | string | One of | - | Absolute path on the SERVER's filesystem. Refused unless the server's file_access is 'local' (it is 'off' over http). Pass this or `content_base64`. |
 | `description` | string | No | `""` | Attachment description |
 | `replace` | boolean | No | `false` | If true, overwrite an existing attachment with the same filename. If false and a collision occurs, Trac stores the file under a renamed path; see attached_filename in the response. Default false. |
 
-Pass exactly one of `content_base64` and `file_path`. The path form is refused unless the server's `file_access` is `local` (the stdio default; `off` over http, see [File Access](http-transport.md#file-access-file_access)). An inline upload is capped by the server's `max_inline_bytes` (default 5 MiB). To attach a file from your own machine without putting its bytes in the transcript, run `trac-mcp attach-put --page PAGE FILE` there.
+Pass exactly one of `content_base64` and `file_path`. The path form is refused unless the server's `file_access` is `local` (the stdio default; `off` over http, see [File Access](http-transport.md#file-access-file_access)). An inline upload is capped by the server's `max_inline_bytes` (default 5 MiB). To attach a file from your own machine without putting its bytes in the transcript, run `trac-mcp attach-put --page PAGE FILE` there. A `filename` containing `/`, `\` or NUL is refused with `validation_error` before any call to Trac: Trac would store the name, but it could not be addressed reliably afterwards. Get, list and delete do not check names, so an attachment stored earlier under such a name stays reachable where Trac allows it.
 
 **Success Response:**
 ```json
@@ -3569,7 +3572,7 @@ The lookups reuse the write gate's helpers and run only when the converted TracW
 |------|------|----------|---------|-------------|
 | `ticket_id` | integer | **Yes** | - | Ticket number to render-check (minimum: 1) |
 | `include_comments` | boolean | No | `true` | Also render-check every comment on the ticket, not just the description |
-| `comment` | integer | No | - | Check only this one comment number instead of every comment (still includes the description); ignored when `include_comments` is false |
+| `comment` | integer | No | - | Check only this one comment number instead of every comment (still includes the description); ignored when `include_comments` is false (the result is then the description alone, never `not_found`) |
 | `check_targets` | boolean | No | `true` | Live-probe cross-instance wiki targets found in the render (capped, short timeout) to catch a target that renders identically whether it exists or not |
 | `target_cap` | integer | No | `50` | Maximum cross-instance targets to probe (minimum: 1, maximum: 500). The cap keeps the FIRST N in document order; anything beyond it is reported as `target_check_capped` rather than checked |
 | `include_html` | boolean | No | `false` | Include each section's rendered HTML in the response (capped at 20KB per section, with `html_truncated` set if cut) -- off by default, since the structured links/warnings are the point of this tool |

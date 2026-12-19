@@ -66,8 +66,9 @@ class PreviewFacts:
             elements NOT inside a ``<pre>`` -- a highlighted block can
             render as ``<pre><code>`` and is not an inline span
             (ticket #115).
-        plain_text: The document's full visible text content, whitespace
-            collapsed. Used for patterns that never produce their own
+        plain_text: The document's full visible text content, exactly as
+            ``text_content()`` returns it -- whitespace is NOT collapsed.
+            Used for patterns that never produce their own
             element (e.g. literal TracWiki markup that failed to convert).
         code_blocks: Every ``<pre>`` element, in document order.
         prose_text: Like ``plain_text``, but excluding ``<pre>``/``<code>``

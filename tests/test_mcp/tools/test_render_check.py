@@ -289,6 +289,25 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             [("description", None), ("comment", "2")],
         )
 
+    def test_comment_filter_ignored_when_include_comments_false(self):
+        client = _mock_ticket_client(
+            "row01_clean", ["row05_link_ref_in_code_span"]
+        )
+        result = self._run(
+            client,
+            {
+                "ticket_id": 1,
+                "check_targets": False,
+                "include_comments": False,
+                "comment": 3,
+            },
+        )
+        self.assertFalse(result.isError)
+        kinds = [
+            s["kind"] for s in result.structuredContent["sections"]
+        ]
+        self.assertEqual(kinds, ["description"])
+
     def test_comment_filter_unknown_number_is_not_found(self):
         client = _mock_ticket_client(
             "row01_clean", ["row05_link_ref_in_code_span"]

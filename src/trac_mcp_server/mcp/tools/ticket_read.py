@@ -5,8 +5,10 @@ All tools use async handlers with run_sync() to bridge synchronous TracClient ca
 automatic Markdown conversion, and structured error responses.
 """
 
+import json
 import re
 import xmlrpc.client
+from datetime import datetime
 from typing import Any
 
 import mcp.types as types
@@ -54,7 +56,7 @@ TICKET_READ_TOOLS = [
     ),
     types.Tool(
         name="ticket_get",
-        description="Get full ticket details: summary, description, field values, web URL, and -- by default -- every comment with its number, author and timestamp, so one call covers the whole ticket. Set include_comments=false when you only need field values or the _ts change token before a write. Response includes a change token (_ts) -- pass it to ticket_update's base_ts to detect if the ticket changes before your write lands. Use ticket_changelog for full field-change history. The description and comment bodies are returned as stored: TracWiki, byte-for-byte.",
+        description="Get full ticket details: summary, description, field values, web URL, and -- by default -- every comment with its number, author and timestamp, so one call covers the whole ticket. Set include_comments=false when you only need field values or the _ts change token before a write. Attributes beyond the named fields (severity, version, custom fields) come back in other_fields. Response includes a change token (_ts) -- pass it to ticket_update's base_ts to detect if the ticket changes before your write lands. Use ticket_changelog for full field-change history. The description and comment bodies are returned as stored: TracWiki, byte-for-byte.",
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
             destructiveHint=False,
@@ -440,6 +442,57 @@ def _format_comment_section(
     return lines
 
 
+# Attributes ticket_get reports under their own names, plus the ones
+# it must not repeat under other_fields.
+_NAMED_ATTRS = frozenset(
+    {
+        "summary",
+        "description",
+        "status",
+        "owner",
+        "reporter",
+        "type",
+        "priority",
+        "component",
+        "milestone",
+        "keywords",
+        "cc",
+        "resolution",
+        "_ts",
+        "time",
+        "changetime",
+    }
+)
+
+
+def _other_field_value(value: Any) -> Any:
+    """An unset value reads as ""; a datetime goes through
+    format_timestamp, like created/modified."""
+    if value is None:
+        return ""
+    if isinstance(value, (datetime, xmlrpc.client.DateTime)):
+        return format_timestamp(value)
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+# A text value holding any of these is JSON-quoted on the Other fields
+# line: a custom textarea field can hold newlines, and a bare ' | ' or a
+# leading quote would read as the line's own syntax.
+_QUOTE_TRIGGERS = ("\n", "\r", "|", '"')
+
+
+def _other_field_text(value: Any) -> str:
+    """How one other_fields value appears on the text line: bare, unless
+    it would break the line or its separators, then JSON-quoted."""
+    if isinstance(value, str) and any(
+        c in value for c in _QUOTE_TRIGGERS
+    ):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
 async def _handle_get(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
@@ -494,6 +547,14 @@ async def _handle_get(
     resolution = attrs.get("resolution") or ""
     change_token = attrs.get("_ts")
 
+    # Every other attribute (severity, version, custom fields). `time` and
+    # `changetime` are already reported as created/modified.
+    other_fields = {
+        name: _other_field_value(value)
+        for name, value in sorted(attrs.items())
+        if name not in _NAMED_ATTRS
+    }
+
     # Returned as stored. Nothing converts on this leg any more, so a
     # read-edit-write round trip is byte-exact (ticket #69).
     description_output = description
@@ -530,6 +591,17 @@ async def _handle_get(
         f"Priority: {priority} | Component: {component} | Milestone: {milestone}",
         f"Keywords: {keywords} | Cc: {cc}"
         + (f" | Resolution: {resolution}" if resolution else ""),
+        *(
+            [
+                "Other fields: "
+                + " | ".join(
+                    f"{k}={_other_field_text(v)}"
+                    for k, v in other_fields.items()
+                )
+            ]
+            if other_fields
+            else []
+        ),
         f"Created: {created_str} | Modified: {modified_str}",
         f"URL: {url}",
         f"Change token (base_ts): {change_token}"
@@ -582,6 +654,7 @@ async def _handle_get(
         "created": created_str,
         "modified": modified_str,
         "url": url,
+        "other_fields": other_fields,
         "_ts": change_token,
         "comments_included": include_comments
         and comments_error is None,

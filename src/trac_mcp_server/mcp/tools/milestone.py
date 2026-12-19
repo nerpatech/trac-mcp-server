@@ -497,12 +497,11 @@ def _convert_milestone_attributes(attributes: dict) -> dict:
     converted = attributes.copy()
 
     # Convert due date if present
-    if (
-        "due" in converted
-        and converted["due"]
-        and converted["due"] != 0
-    ):
-        converted["due"] = _parse_date(converted["due"])
+    if "due" in converted:
+        if converted["due"] == 0 or converted["due"] == "0":
+            converted["due"] = 0  # No due date
+        elif converted["due"]:
+            converted["due"] = _parse_date(converted["due"])
 
     # Convert completed date if present
     if "completed" in converted:

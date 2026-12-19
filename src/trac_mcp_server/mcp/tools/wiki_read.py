@@ -260,7 +260,20 @@ def decode_cursor(cursor: str) -> tuple[int, int]:
         cursor_bytes = base64.b64decode(cursor.encode("utf-8"))
         cursor_json = cursor_bytes.decode("utf-8")
         cursor_data = json.loads(cursor_json)
-        return cursor_data["offset"], cursor_data["total"]
+        offset, total = cursor_data["offset"], cursor_data["total"]
+        # A negative offset would slice from the end and a non-integer
+        # one raises TypeError downstream (bool is an int subclass).
+        for name, value in (("offset", offset), ("total", total)):
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value < 0
+            ):
+                raise ValueError(
+                    f"{name} must be a non-negative integer, got "
+                    f"{value!r}"
+                )
+        return offset, total
     except (KeyError, json.JSONDecodeError, ValueError) as e:
         raise ValueError(f"Invalid cursor: {e}") from e
 
@@ -630,21 +643,25 @@ async def _handle_get_history(
     if limit is not None and limit > 0:
         versions = versions[:limit]
 
-    revisions: list[dict] = []
-    for v in versions:
+    async def version_info(v: int) -> Any:
         try:
-            info = await run_sync_limited(
+            return await run_sync_limited(
                 client.get_wiki_page_info, page_name, v
             )
         except xmlrpc.client.Fault:
             # Skip revisions we can't fetch (permissions, gaps) but
             # keep going — partial history is better than none.
-            continue
-        # A deleted version answers 0, not a fault (#119).
-        if not isinstance(info, dict):
-            continue
+            return None
 
-        revisions.append(_revision_entry(v, info))
+    # Fetched a window at a time, newest-first (gather keeps order).
+    revisions: list[dict] = []
+    for i in range(0, len(versions), _INFO_WINDOW):
+        window = versions[i : i + _INFO_WINDOW]
+        found = await asyncio.gather(*(version_info(v) for v in window))
+        for v, info in zip(window, found, strict=True):
+            # A deleted version answers 0, not a fault (#119).
+            if isinstance(info, dict):
+                revisions.append(_revision_entry(v, info))
 
     # Format human-readable text output
     if revisions:

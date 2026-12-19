@@ -712,7 +712,8 @@ async def _handle_ticket_render_check(
             "have changed in a way this tool doesn't recognize.",
         )
 
-    if only_comment is not None:
+    # The schema says `comment` is ignored when include_comments is false.
+    if only_comment is not None and include_comments:
         comment_str = str(only_comment)
         sections = [
             s

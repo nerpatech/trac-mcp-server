@@ -171,6 +171,31 @@ class TestToolRegistry(unittest.TestCase):
         for tool in tools:
             self.assertIsInstance(tool, types.Tool)
 
+    def test_handler_value_error_is_validation_error_with_trac_hint(
+        self,
+    ):
+        """A ValueError from a handler stays validation_error; the hint
+        says a valid-looking call may have hit a bad Trac reply (#302)."""
+
+        async def boom(client, args):
+            raise ValueError("bad thing")
+
+        registry = ToolRegistry(
+            [_make_spec("t_boom", frozenset(), boom)]
+        )
+        result = asyncio.run(
+            registry.call_tool("t_boom", {}, MagicMock())
+        )
+        text = result.content[0].text
+        self.assertTrue(result.isError)
+        self.assertIn("validation_error", text)
+        self.assertIn("bad thing", text)
+        self.assertIn(
+            "Check parameter values and retry; if they are valid, the "
+            "error came from Trac's reply and is worth reporting.",
+            text,
+        )
+
     def test_call_tool_dispatches_to_handler(self):
         """call_tool() invokes the spec's handler with (client, args)."""
         calls = []

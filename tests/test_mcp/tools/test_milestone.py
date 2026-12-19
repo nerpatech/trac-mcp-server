@@ -265,6 +265,44 @@ class TestMilestoneToolDispatch(unittest.TestCase):
 
     @patch("trac_mcp_server.mcp.server.get_instances")
     @patch("trac_mcp_server.mcp.tools.milestone.run_sync")
+    def test_due_zero_string_is_unset_on_create_and_update(
+        self, mock_run_sync, mock_get_instances
+    ):
+        """`due: "0"` is sent as 0 (no due date), like `completed: "0"`
+        and an int 0, not refused as an unparseable date (#302)."""
+        mock_get_instances.return_value.get_client.return_value = (
+            MagicMock()
+        )
+        sent = []
+
+        async def mock_run_sync_impl(func, *args):
+            sent.append(args)
+            return None
+
+        mock_run_sync.side_effect = mock_run_sync_impl
+
+        for tool in ("milestone_create", "milestone_update"):
+            for due in ("0", 0):
+                sent.clear()
+                result = asyncio.run(
+                    handle_call_tool(
+                        tool,
+                        {
+                            "name": "v9",
+                            "attributes": {
+                                "due": due,
+                                "completed": "0",
+                            },
+                        },
+                    )
+                )
+                self.assertFalse(result.isError, (tool, due))
+                self.assertEqual(
+                    sent[0][1], {"due": 0, "completed": 0}, (tool, due)
+                )
+
+    @patch("trac_mcp_server.mcp.server.get_instances")
+    @patch("trac_mcp_server.mcp.tools.milestone.run_sync")
     def test_update_milestone_dispatch(
         self, mock_run_sync, mock_get_instances
     ):
