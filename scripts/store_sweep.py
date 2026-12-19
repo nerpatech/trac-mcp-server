@@ -42,16 +42,14 @@ not measure against an incomplete corpus. ``replay`` returns 0.
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from trac_mcp_server.config import Config  # noqa: E402
+from trac_mcp_server.config_bootstrap import bootstrap_config  # noqa: E402
 from trac_mcp_server.core.client import TracClient  # noqa: E402
+from trac_mcp_server.instances import InstanceRegistry  # noqa: E402
 from trac_mcp_server.preview.checks import (  # noqa: E402
     build_warnings,
 )
@@ -64,45 +62,28 @@ from trac_mcp_server.preview.gate import is_blocking  # noqa: E402
 DEFAULT_INSTANCES = ("auto_pm", "trac_mcp_server")
 
 
-def _credentials() -> tuple[str, str, str]:
-    """Read TRAC_URL/USERNAME/PASSWORD, .env included.
-
-    The fetch phase is the only one that needs them, and it used to read
-    ``os.environ`` directly and die with a bare ``KeyError: 'TRAC_URL'``.
-    Sourcing .env from a shell is not a workaround: this project's .env
-    carries ``TRAC_URL= http://...`` with a leading space, which
-    python-dotenv strips and ``.  ./.env`` does not -- it assigns the
-    empty string and then tries to run the URL as a command.
-    """
-    load_dotenv()
-    missing = [
-        name
-        for name in ("TRAC_URL", "TRAC_USERNAME", "TRAC_PASSWORD")
-        if not os.environ.get(name)
-    ]
-    if missing:
-        raise SystemExit(
-            "store_sweep: live Trac credentials are not available. "
-            f"Missing: {', '.join(missing)}. Set them in .env (see "
-            ".env.example) or export them; the fetch phase cannot run "
-            "without them."
-        )
-    return (
-        os.environ["TRAC_URL"].strip().rstrip("/"),
-        os.environ["TRAC_USERNAME"].strip(),
-        os.environ["TRAC_PASSWORD"].strip(),
-    )
-
-
 def _client(instance: str) -> TracClient:
-    url, username, password = _credentials()
-    base = url.rsplit("/", 1)[0]
+    """A client for ``/<instance>`` on the default instance's host.
+
+    Built as ``scripts/probe_fence_languages.py`` builds its client:
+    ``bootstrap_config()`` for the credentials and
+    ``InstanceRegistry.resolve`` for the instance path. That gives the
+    server's own bounded ``.env`` search (cwd upward to the first ``.git``
+    or home, Trac /trac_mcp_server #276), ``TRAC_INSECURE`` and a
+    password that is not stripped (#268). The fetch phase is the only
+    one that needs them.
+    """
+    try:
+        config, _ = bootstrap_config()
+    except ValueError as exc:
+        raise SystemExit(
+            "store_sweep: live Trac credentials are not available "
+            f"({exc}) Set them in .env (see .env.example) or export "
+            "TRAC_URL, TRAC_USERNAME and TRAC_PASSWORD; the fetch phase "
+            "cannot run without them."
+        ) from exc
     return TracClient(
-        Config(
-            trac_url=f"{base}/{instance}",
-            username=username,
-            password=password,
-        )
+        InstanceRegistry(config, {}).resolve(f"/{instance}")
     )
 
 

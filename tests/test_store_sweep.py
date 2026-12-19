@@ -104,3 +104,63 @@ def test_main_returns_the_fetch_result(monkeypatch, tmp_path, run):
         ],
     )
     assert sweep.main() == 1
+
+
+def _env(monkeypatch, **values):
+    for name in (
+        "TRAC_URL",
+        "TRAC_USERNAME",
+        "TRAC_PASSWORD",
+        "TRAC_INSECURE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_client_is_built_through_bootstrap_config(
+    monkeypatch, isolated_config
+):
+    _env(
+        monkeypatch,
+        TRAC_URL="https://trac.example/trac",
+        TRAC_USERNAME="agent",
+        TRAC_PASSWORD=" pw with spaces ",
+        TRAC_INSECURE="1",
+    )
+    config = sweep._client("auto_pm").config
+    assert config.trac_url == "https://trac.example/auto_pm"
+    assert config.insecure is True
+    assert config.password == " pw with spaces "
+
+
+def test_the_bounded_dotenv_search_is_used(
+    monkeypatch, isolated_config
+):
+    _env(monkeypatch)
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED")
+    (isolated_config / ".git").mkdir()
+    env_file = isolated_config / ".env"
+    env_file.write_text(
+        "TRAC_URL=https://dot.example/trac\n"
+        "TRAC_USERNAME=u\nTRAC_PASSWORD=p\n"
+    )
+    env_file.chmod(0o600)
+    try:
+        config = sweep._client("trac_mcp_server").config
+    finally:
+        for name in ("TRAC_URL", "TRAC_USERNAME", "TRAC_PASSWORD"):
+            monkeypatch.delenv(name, raising=False)
+    assert config.trac_url == "https://dot.example/trac_mcp_server"
+
+
+def test_missing_credentials_are_a_clear_error(
+    monkeypatch, isolated_config
+):
+    _env(monkeypatch)
+    with pytest.raises(SystemExit) as raised:
+        sweep._client("auto_pm")
+    message = str(raised.value)
+    assert "store_sweep" in message
+    assert "credentials" in message
+    assert "TRAC_URL" in message
