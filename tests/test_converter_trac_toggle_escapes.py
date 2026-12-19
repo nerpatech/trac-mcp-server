@@ -104,6 +104,59 @@ class TestTheTicketInputs:
         )
 
 
+class TestTokenSplitByABackslashEscape:
+    """A backslash escape inside a toggle (ticket #317).
+
+    mistune ends a `text` token at each escaped character, so ``'\\''``
+    reaches the renderer as ``'``, ``'``, ``'``, and no single `text()`
+    call saw the whole ``'''``: before #257 merged runs of text tokens in
+    `render_tokens`, these came out as live toggles (``'\\'' q`` gave
+    ``''' q``, a bold opener). One row per split shape.
+    """
+
+    @pytest.mark.parametrize(
+        "markdown, expected",
+        [
+            (r"'\'' q", "!''' q"),
+            (r"/\/ x \/\/", "!// x !//"),
+            (r"a ,\, b", "a !,, b"),
+            (r"a ^\^ b", "a !^!^ b"),
+            (r"*\* x", "!** x"),
+            (r"_\_ x", "!__ x"),
+            (r"~\~ x", "!~~ x"),
+            (r"a \'\' b", "a !'' b"),
+            (r"'''\'' x", "!''''' x"),
+            (r"x '\'\'\'' y", "x !''''' y"),
+        ],
+        ids=[
+            "three-quotes",
+            "double-slash",
+            "double-comma",
+            "caret-each-alone",
+            "double-star",
+            "double-underscore",
+            "double-tilde",
+            "two-quotes-both-escaped",
+            "five-quotes-escape-at-four",
+            "five-quotes-three-escapes",
+        ],
+    )
+    def test_split_token_is_escaped_whole(self, markdown, expected):
+        assert markdown_to_tracwiki(markdown) == expected
+
+    def test_split_token_next_to_a_character_reference(self):
+        # The run-merge stops where joining would build a reference
+        # (`_joins_into_char_ref`); a decoded reference beside a split
+        # toggle still lets the toggle be seen whole.
+        assert markdown_to_tracwiki(r"&amp; '\'' q") == "& !''' q"
+
+    def test_split_token_after_a_start_of_line_reference(self):
+        # #239 strips the leading spaces of a token that begins with `&`
+        # at the start of a line; the merged run begins with it, so the
+        # strip still applies and the toggle after it is still escaped.
+        assert markdown_to_tracwiki(r"&#32;&#32;'\'' q") == "!''' q"
+
+
 class TestLinkLabelsAndAddresses:
     def test_link_label_gets_no_escape(self):
         assert (
@@ -298,6 +351,7 @@ _LIVE_INPUTS = [
     "snake__case__name and it''s and a'''b and c'''''d and e'''''''f",
     "<!-- TODO: internal note -->\n\nVisible text.",
     "para <!-- hidden --> end",
+    r"Split '\'' bold, /\/ italic, ,\, sub and ~\~ strike here",
 ]
 
 # What Trac makes of each toggle when it is not escaped.
@@ -348,6 +402,12 @@ def test_live_toggles_render_literally_and_comments_vanish():
         ],
         _LIVE_INPUTS[5]: ["Visible text."],
         _LIVE_INPUTS[6]: ["para", "end"],
+        _LIVE_INPUTS[7]: [
+            "Split ''' bold",
+            "// italic",
+            ",, sub",
+            "~~ strike",
+        ],
     }
     for markdown in _LIVE_INPUTS:
         tracwiki = markdown_to_tracwiki(markdown)
