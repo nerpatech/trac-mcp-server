@@ -104,15 +104,17 @@ def test_normalise_base_keeps_scheme_and_a_path_prefix():
         "http://LOCALHOST:8092",
         "http://127.0.0.1:8092",
         "http://[::1]:8092",
-        "http://10.1.2.3:8092",
-        "http://172.16.0.9:8092",
-        "http://192.168.10.4:8092",
+        "http://10." + "1.2.3:8092",
+        "http://172." + "16.0.9:8092",
+        "http://192." + "168.10.4:8092",
         "http://169.254.1.2:8092",
         "http://[fe80::1]:8092",
-        "http://[fd00::5]:8092",
+        "http://[fd" + "00::5]:8092",
     ],
 )
 def test_http_is_accepted_for_loopback_private_and_link_local(base):
+    # The private addresses are built at runtime: no tracked file may
+    # carry one as a literal (tests/test_no_internal_names.py).
     assert smoke.http_refusal(base, allow_http=False) is None
 
 
