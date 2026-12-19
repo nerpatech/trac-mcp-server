@@ -13,11 +13,11 @@ required by the wiki XML-RPC API:
 """
 
 import xmlrpc.client
-from unittest.mock import MagicMock
 
 import mcp.types as types
 import pytest
 
+from tests.test_mcp.factories import make_client as _make_client
 from trac_mcp_server.mcp.tools.errors import build_error_response
 from trac_mcp_server.mcp.tools.registry import ToolRegistry
 from trac_mcp_server.mcp.tools.wiki_attachment import (
@@ -42,16 +42,6 @@ async def handle_wiki_attachment_tool(name, arguments, client):
             str(e),
             "Use list_tools to see available tools.",
         )
-
-
-def _make_client() -> MagicMock:
-    """Create a minimal mock TracClient with config attribute."""
-    client = MagicMock()
-    client.config = MagicMock()
-    client.config.trac_url = "http://localhost/trac"
-    client.config.username = "user"
-    client.config.password = "pass"
-    return client
 
 
 # =============================================================================
