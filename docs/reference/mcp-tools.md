@@ -302,7 +302,7 @@ gate off the text line reads
 | `include_comments` | boolean | No | `true` | Return the ticket's comments alongside its fields. Set `false` when you only need field values or the `_ts` change token before a write |
 | `max_comments` | integer | No | `50` | Maximum comment bodies to return (minimum: 1). Ignored when `include_comments` is false |
 
-**Other fields.** Every ticket attribute not reported under its own name above (`severity`, `version`, custom fields; not `_ts`, `time` or `changetime`, which are `_ts`, `created` and `modified`) comes back in `structuredContent` as `other_fields`, a name-to-value object. An unset value reads as `""`; a custom time field is formatted like `created`. The text result carries one `Other fields: name=value | ...` line, sorted by name, right after the `Keywords` line, and omits it when there are none.
+**Other fields.** Every ticket attribute not reported under its own name above (`severity`, `version`, custom fields; not `_ts`, `time` or `changetime`, which are `_ts`, `created` and `modified`) comes back in `structuredContent` as `other_fields`, a name-to-value object. An unset value reads as `""`; a custom time field is formatted like `created`. The text result carries one `Other fields: name=value | ...` line, sorted by name, right after the `Keywords` line, and omits it when there are none. A text value containing a newline, CR, `|` or `"` is JSON-quoted on that line so it stays one line and unambiguous; `structuredContent` carries the raw, unquoted value.
 
 **Comments.** Comments are read from the ticket's changelog and filtered there: field-only
 changes never reach the response, so a ticket whose description was edited does not drag

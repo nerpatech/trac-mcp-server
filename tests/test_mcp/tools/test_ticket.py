@@ -4019,6 +4019,46 @@ class TestHandleTicketGet:
             "unset_field= | version=1.0 | zeta=z"
         )
 
+    def test_get_other_fields_text_quotes_multiline_and_pipe(self):
+        """A value holding a newline, CR, '|' or '"' (a custom textarea)
+        is JSON-quoted on the text line, so the line stays one line and
+        its ' | ' separators stay unambiguous; structuredContent keeps the
+        raw value (#302 review)."""
+        client = _spec_client()
+        attrs = {
+            "summary": "s",
+            "_ts": "1",
+            "notes": "line one\nline two",
+            "pipe": "a | b",
+            "quoted": '"q"',
+            "plain": "ok",
+        }
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync"
+        ) as mock_run_sync:
+            mock_run_sync.side_effect = self._dispatch(
+                client, [42, "c", "m", attrs]
+            )
+            result = self._run(
+                _handle_get(
+                    client, {"ticket_id": 42, "include_comments": False}
+                )
+            )
+        assert result.structuredContent["other_fields"]["notes"] == (
+            "line one\nline two"
+        )
+        lines = result.content[0].text.splitlines()
+        i = next(
+            n
+            for n, ln in enumerate(lines)
+            if ln.startswith("Keywords:")
+        )
+        assert lines[i + 1] == (
+            'Other fields: notes="line one\\nline two" | pipe="a | b" | '
+            'plain=ok | quoted="\\"q\\""'
+        )
+        assert lines[i + 2].startswith("Created:")
+
     def test_get_no_other_fields_omits_line(self):
         client = _spec_client()
         with patch(

@@ -5,6 +5,7 @@ All tools use async handlers with run_sync() to bridge synchronous TracClient ca
 automatic Markdown conversion, and structured error responses.
 """
 
+import json
 import re
 import xmlrpc.client
 from datetime import datetime
@@ -476,6 +477,22 @@ def _other_field_value(value: Any) -> Any:
     return str(value)
 
 
+# A text value holding any of these is JSON-quoted on the Other fields
+# line: a custom textarea field can hold newlines, and a bare ' | ' or a
+# leading quote would read as the line's own syntax.
+_QUOTE_TRIGGERS = ("\n", "\r", "|", '"')
+
+
+def _other_field_text(value: Any) -> str:
+    """How one other_fields value appears on the text line: bare, unless
+    it would break the line or its separators, then JSON-quoted."""
+    if isinstance(value, str) and any(
+        c in value for c in _QUOTE_TRIGGERS
+    ):
+        return json.dumps(value, ensure_ascii=False)
+    return str(value)
+
+
 async def _handle_get(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
@@ -578,7 +595,8 @@ async def _handle_get(
             [
                 "Other fields: "
                 + " | ".join(
-                    f"{k}={v}" for k, v in other_fields.items()
+                    f"{k}={_other_field_text(v)}"
+                    for k, v in other_fields.items()
                 )
             ]
             if other_fields
