@@ -273,7 +273,9 @@ class ToolRegistry:
             return build_error_response(
                 "validation_error",
                 str(e),
-                "Check parameter values and retry.",
+                "Check parameter values and retry; if they are valid, "
+                "the error came from Trac's reply and is worth "
+                "reporting.",
             )
         except Exception as e:
             logger.exception("Unexpected error in tool %s", name)

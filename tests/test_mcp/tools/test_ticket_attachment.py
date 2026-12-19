@@ -261,6 +261,57 @@ class TestPut:
 # =============================================================================
 
 
+class TestPutRefusesUnsafeFilename:
+    """Trac #302 (TG10): '/', backslash and NUL in a put filename."""
+
+    @pytest.mark.parametrize(
+        ("name", "label"),
+        [("a/b.txt", "'/'"), ("a\\b.txt", "'\\\\'"), ("a\x00b", "NUL")],
+    )
+    async def test_refused_without_rpc(self, name, label):
+        client = _make_client()
+        result = await handle_ticket_attachment_tool(
+            "ticket_attachment_put",
+            {
+                "ticket_id": 42,
+                "content_base64": "aGk=",
+                "filename": name,
+            },
+            client,
+        )
+        assert result.isError is True
+        text = result.content[0].text
+        assert "validation_error" in text
+        assert label in text
+        client.put_ticket_attachment.assert_not_called()
+
+    async def test_plain_name_still_goes_through(self):
+        client = _make_client()
+        client.put_ticket_attachment.return_value = "ok.txt"
+        result = await handle_ticket_attachment_tool(
+            "ticket_attachment_put",
+            {
+                "ticket_id": 42,
+                "content_base64": "aGk=",
+                "filename": "ok.txt",
+            },
+            client,
+        )
+        assert not result.isError
+        client.put_ticket_attachment.assert_called_once()
+
+    def test_description_says_refused(self):
+        spec = next(
+            s
+            for s in TICKET_ATTACHMENT_SPECS
+            if s.tool.name == "ticket_attachment_put"
+        )
+        desc = spec.tool.inputSchema["properties"]["filename"][
+            "description"
+        ]
+        assert "refused" in desc
+
+
 class TestGet:
     """Tests for ticket_attachment_get handler."""
 

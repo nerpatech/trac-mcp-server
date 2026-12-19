@@ -27,7 +27,10 @@ import mcp.types as types
 
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
-from .attachment_common import coerce_attachment_payload
+from .attachment_common import (
+    coerce_attachment_payload,
+    refuse_unsafe_filename,
+)
 from .errors import (
     build_error_response,
     classify_fault,
@@ -90,7 +93,8 @@ TICKET_ATTACHMENT_TOOLS = [
                     "description": (
                         "Attachment filename stored on the ticket. "
                         "Defaults to the basename of file_path; "
-                        "required with content_base64."
+                        "required with content_base64. A name containing "
+                        "'/', '\\\\' or NUL is refused."
                     ),
                 },
                 "description": {
@@ -234,6 +238,9 @@ async def _handle_put(
     binary = xmlrpc.client.Binary(data)
 
     filename = args.get("filename") or default_name
+    refused = refuse_unsafe_filename(filename)
+    if refused is not None:
+        return refused
 
     stored = await run_sync(
         client.put_ticket_attachment,

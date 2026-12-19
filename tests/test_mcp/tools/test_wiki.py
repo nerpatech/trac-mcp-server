@@ -94,14 +94,15 @@ class TestCursorEncoding(unittest.TestCase):
 class TestWikiTools(unittest.TestCase):
     """Test WIKI_TOOLS definitions."""
 
-    def test_thirteen_tools_defined(self):
-        """Test WIKI_TOOLS contains exactly 13 tools.
+    def test_sixteen_tools_defined(self):
+        """Test WIKI_TOOLS contains exactly 16 tools.
 
         5 read (wiki_get, wiki_search, wiki_recent_changes,
         wiki_get_history, wiki_diff) + 1 conventions (wiki_conventions) + 3 write (create, update, delete) +
+        3 file (wiki_file_push, wiki_file_pull, wiki_file_detect_format) +
         4 attachment (put, get, list, delete).
         """
-        self.assertEqual(len(WIKI_TOOLS), 13)
+        self.assertEqual(len(WIKI_TOOLS), 16)
 
     def test_tool_names(self):
         """Test tool names are correct."""
@@ -820,6 +821,91 @@ class TestHandleGetHistory(unittest.TestCase):
             self.assertIn("# WikiStart history", text)
             self.assertIn("v5 by alice5", text)
             self.assertIn("revision 5 comment", text)
+
+    def test_handle_get_history_fetches_in_windows(self):
+        """Versions are fetched concurrently in windows of _INFO_WINDOW,
+        newest-first, with a Fault or a non-dict answer skipping that
+        version (#302)."""
+        from trac_mcp_server.mcp.tools.wiki_read import _INFO_WINDOW
+
+        current_version = 40
+        state = {"now": 0, "max": 0, "calls": 0}
+
+        def info(v):
+            return {
+                "name": "P",
+                "version": v,
+                "author": f"a{v}",
+                "lastModified": datetime(2026, 3, 1, 14, 0, 0),
+                "comment": f"c{v}",
+            }
+
+        async def fake(func, page, version=None):
+            if version is None:
+                return info(current_version)
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+            state["calls"] += 1
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            state["now"] -= 1
+            if version == 37:
+                raise xmlrpc.client.Fault(1, "gap")
+            if version == 20:
+                return 0
+            return info(version)
+
+        with patch(
+            "trac_mcp_server.mcp.tools.wiki_read.run_sync_limited",
+            fake,
+        ):
+            result = asyncio.run(
+                _handle_get_history(
+                    self.mock_client, {"page_name": "P"}
+                )
+            )
+        got = [
+            r["version"] for r in result.structuredContent["revisions"]
+        ]
+        expected = [
+            v
+            for v in range(current_version, 0, -1)
+            if v not in (37, 20)
+        ]
+        self.assertEqual(got, expected)
+        self.assertEqual(state["calls"], current_version)
+        self.assertGreater(state["max"], 1)
+        self.assertLessEqual(state["max"], _INFO_WINDOW)
+
+    def test_handle_get_history_limit_counts_skipped(self):
+        """limit cuts the version range before skips are applied."""
+
+        async def fake(func, page, version=None):
+            if version is None:
+                return {"version": 10}
+            if version == 9:
+                return 0
+            return {
+                "name": "P",
+                "version": version,
+                "author": "a",
+                "lastModified": datetime(2026, 3, 1, 14, 0, 0),
+                "comment": "",
+            }
+
+        with patch(
+            "trac_mcp_server.mcp.tools.wiki_read.run_sync_limited",
+            fake,
+        ):
+            result = asyncio.run(
+                _handle_get_history(
+                    self.mock_client, {"page_name": "P", "limit": 3}
+                )
+            )
+        got = [
+            r["version"] for r in result.structuredContent["revisions"]
+        ]
+        self.assertEqual(got, [10, 8])
 
     def test_handle_get_history_with_limit(self):
         """_handle_get_history respects limit parameter."""
@@ -2408,3 +2494,29 @@ class TestWikiSearchLive:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDecodeCursorValidation:
+    """decode_cursor refuses a non-int or negative offset/total (#302)."""
+
+    @staticmethod
+    def _cursor(offset, total):
+        return base64.b64encode(
+            json.dumps({"offset": offset, "total": total}).encode()
+        ).decode()
+
+    def test_valid_cursor_round_trips(self):
+        from trac_mcp_server.mcp.tools.wiki_read import decode_cursor
+
+        assert decode_cursor(self._cursor(5, 20)) == (5, 20)
+        assert decode_cursor(self._cursor(0, 0)) == (0, 0)
+
+    @pytest.mark.parametrize("bad", [-1, "5", True, 1.5, None, [1]])
+    @pytest.mark.parametrize("which", ["offset", "total"])
+    def test_bad_value_is_invalid_cursor(self, bad, which):
+        from trac_mcp_server.mcp.tools.wiki_read import decode_cursor
+
+        vals = {"offset": 1, "total": 5}
+        vals[which] = bad
+        with pytest.raises(ValueError, match="Invalid cursor"):
+            decode_cursor(self._cursor(vals["offset"], vals["total"]))

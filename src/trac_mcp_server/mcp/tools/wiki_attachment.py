@@ -31,7 +31,10 @@ import mcp.types as types
 
 from ...core.async_utils import run_sync
 from ...core.client import TracClient
-from .attachment_common import coerce_attachment_payload
+from .attachment_common import (
+    coerce_attachment_payload,
+    refuse_unsafe_filename,
+)
 from .errors import (
     build_error_response,
     classify_fault,
@@ -51,8 +54,8 @@ def _build_page_path(page_name: str, filename: str) -> str:
     """Join page name and filename into a Trac wiki attachment path.
 
     Trac's wiki attachment XML-RPC methods address attachments by
-    ``"PageName/filename"`` paths. We strip a single trailing slash on
-    page_name and a single leading slash on filename so callers can pass
+    ``"PageName/filename"`` paths. We strip every trailing slash on
+    page_name and every leading slash on filename so callers can pass
     either ``("WikiStart", "diagram.png")`` or ``("WikiStart/", "/diagram.png")``
     and get the same wire-level path.
     """
@@ -98,7 +101,8 @@ WIKI_ATTACHMENT_TOOLS = [
                     "description": (
                         "Attachment filename stored on the page. "
                         "Defaults to the basename of file_path; "
-                        "required with content_base64."
+                        "required with content_base64. A name containing "
+                        "'/', '\\\\' or NUL is refused."
                     ),
                 },
                 "content_base64": {
@@ -271,6 +275,9 @@ async def _handle_put(
             "filename is required",
             "Provide filename parameter.",
         )
+    refused = refuse_unsafe_filename(filename)
+    if refused is not None:
+        return refused
 
     stored_raw = await run_sync(
         client.put_wiki_attachment,

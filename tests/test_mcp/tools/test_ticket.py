@@ -3960,6 +3960,85 @@ class TestHandleTicketGet:
                 == "https://trac.example.com/ticket/42"
             )
 
+    def test_get_reports_other_fields(self):
+        """Attributes beyond the named ones (severity, version, custom
+        fields) come back as other_fields, in text and structured form;
+        _ts, time and changetime and the named fields do not (#302)."""
+        client = _spec_client()
+        attrs = {
+            "summary": "s",
+            "description": "d",
+            "status": "new",
+            "owner": "alice",
+            "reporter": "bob",
+            "type": "defect",
+            "priority": "high",
+            "component": "auth",
+            "milestone": "v2",
+            "keywords": "k",
+            "cc": "c",
+            "resolution": "",
+            "severity": "major",
+            "version": "1.0",
+            "zeta": "z",
+            "unset_field": None,
+            "due": datetime(2026, 2, 3, 4, 5, 6),
+            "_ts": "123",
+            "time": "t",
+            "changetime": "ct",
+        }
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync"
+        ) as mock_run_sync:
+            mock_run_sync.side_effect = self._dispatch(
+                client,
+                [42, datetime(2026, 1, 1), datetime(2026, 1, 2), attrs],
+            )
+            result = self._run(
+                _handle_get(
+                    client, {"ticket_id": 42, "include_comments": False}
+                )
+            )
+        other = result.structuredContent["other_fields"]
+        assert other == {
+            "due": "2026-02-03 04:05",
+            "severity": "major",
+            "unset_field": "",
+            "version": "1.0",
+            "zeta": "z",
+        }
+        assert list(other) == sorted(other)
+        lines = result.content[0].text.splitlines()
+        i = next(
+            n
+            for n, ln in enumerate(lines)
+            if ln.startswith("Keywords:")
+        )
+        assert lines[i + 1] == (
+            "Other fields: due=2026-02-03 04:05 | severity=major | "
+            "unset_field= | version=1.0 | zeta=z"
+        )
+
+    def test_get_no_other_fields_omits_line(self):
+        client = _spec_client()
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_read.run_sync"
+        ) as mock_run_sync:
+            mock_run_sync.side_effect = self._dispatch(
+                client, [42, "c", "m", {"summary": "s", "_ts": "1"}]
+            )
+            result = self._run(
+                _handle_get(
+                    client, {"ticket_id": 42, "include_comments": False}
+                )
+            )
+        assert result.structuredContent["other_fields"] == {}
+        assert "Other fields" not in result.content[0].text
+
+    def test_get_tool_description_names_other_fields(self):
+        tool = next(t for t in TICKET_TOOLS if t.name == "ticket_get")
+        assert "other_fields" in tool.description
+
     def test_get_url_keeps_instance_path(self):
         """A trac_url with an instance path (one daemon serving several
         Trac instances) keeps it: the ticket's URL is under /proj, not
