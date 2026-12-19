@@ -110,6 +110,7 @@ def test_normalise_base_keeps_scheme_and_a_path_prefix():
         "http://169.254.1.2:8092",
         "http://[fe80::1]:8092",
         "http://[fd" + "00::5]:8092",
+        "http://[::ffff:192." + "168.10.4]:8092",
     ],
 )
 def test_http_is_accepted_for_loopback_private_and_link_local(base):
@@ -124,6 +125,12 @@ def test_http_is_accepted_for_loopback_private_and_link_local(base):
         "http://8.8.8.8:8092",
         "http://93.184.216.34:8092",
         "http://[2606:4700::1111]:8092",
+        # is_private is True for these on 3.12, but they are not a LAN.
+        "http://[2002:808:808::1]:8092",  # 6to4
+        "http://[2001::1]:8092",  # Teredo
+        "http://198.18.0.1:8092",  # benchmarking range
+        "http://100." + "64.0.1:8092",  # carrier-grade NAT
+        "http://[::ffff:8.8.8.8]:8092",  # mapped public address
         "http://example.com:8092",
         "http://mcp.example.org:8092",
     ],

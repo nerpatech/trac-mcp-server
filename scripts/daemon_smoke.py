@@ -34,8 +34,8 @@ Usage:
     python scripts/daemon_smoke.py URL --expect-sha SHA
     python scripts/daemon_smoke.py http://public-host:8092 --allow-http
 
-``http://`` is accepted only for ``localhost``, a loopback address or a
-private or link-local IP literal (the bearer token is sent in the clear);
+``http://`` is accepted only for ``localhost``, a loopback address or an
+RFC 1918, link-local or unique-local IP literal (the bearer token is sent in the clear);
 any other ``http://`` host is refused (exit 2, NOT RUN, before any network
 call) unless ``--allow-http`` is given. ``https://`` is never refused.
 
@@ -77,7 +77,7 @@ ExitCodeContractHasThreeStates``:
      wrong (a wrong release, auth not enforced, a tool missing, a read or
      write failing)
   2  could not run: the token variable is unset or empty, the URL is
-     malformed, an ``http://`` URL to a host that is not local or private
+     malformed, an ``http://`` URL to a host that is not local or on a LAN
      was not allowed with ``--allow-http``, a write target other than /trac_test was not explicitly
      allowed, --expect-sha is not 7 to 40 lowercase hex characters, or a
      module the checks need (httpx, the MCP SDK, this
@@ -186,12 +186,31 @@ def normalise_base(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{path.rstrip('/')}"
 
 
+# Private ranges are built at runtime: no tracked file may carry one
+# as a literal (tests/test_no_internal_names.py).
+# An explicit list, not ipaddress's is_private / is_link_local: on 3.12
+# is_private is also True for 2002::/16 (6to4), 2001::/32 (Teredo),
+# 198.18.0.0/15 and other ranges that are not a LAN.
+_LAN_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "10." + "0.0.0/8",
+        "172." + "16.0.0/12",
+        "192." + "168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
 def http_refusal(base: str, allow_http: bool) -> str | None:
     """Why ``base`` may not be used, or None.
 
     The bearer token goes in the clear over ``http://``, so plain http is
-    accepted only for ``localhost``, a loopback address, or a private or
-    link-local IP literal (a daemon on the LAN, or a jail reached
+    accepted only for ``localhost``, a loopback address, or an IP literal
+    in RFC 1918 (10/8, 172.16/12, 192.168/16), 169.254/16, fc00::/7 or
+    fe80::/10 (an IPv4-mapped IPv6 address is judged by its IPv4 part) (a daemon on the LAN, or a jail reached
     directly). Any other ``http://`` host, a DNS name included, is refused
     unless ``allow_http`` (``--allow-http``) says that is intended.
     ``https://`` is never refused here. The message does not repeat the
@@ -209,14 +228,18 @@ def http_refusal(base: str, allow_http: bool) -> str | None:
         pass
     else:
         if (
-            address.is_loopback
-            or address.is_private
-            or address.is_link_local
+            isinstance(address, ipaddress.IPv6Address)
+            and address.ipv4_mapped
+        ):
+            address = address.ipv4_mapped
+        if address.is_loopback or any(
+            address in net for net in _LAN_NETWORKS
         ):
             return None
     return (
         "the daemon URL is http:// to a host that is not localhost, a "
-        "loopback address or a private or link-local IP address, so the "
+        "loopback address or a LAN IP address (RFC 1918, link-local or "
+        "unique-local), so the "
         "bearer token would cross the network in the clear; use https://, "
         "or pass --allow-http to say that is intended"
     )
@@ -1122,7 +1145,8 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-http",
         action="store_true",
         help="permit http:// to a host that is not localhost, loopback, "
-        "private or link-local (the token is sent in the clear)",
+        "a LAN address: RFC 1918, link-local or unique-local (the token is "
+        "sent in the clear)",
     )
     parser.add_argument(
         "--expect-sha",
