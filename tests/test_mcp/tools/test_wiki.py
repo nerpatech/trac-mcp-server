@@ -2412,7 +2412,11 @@ class TestWikiSearchLive:
         import random
         import string
 
-        from tests.live_helpers import TEST_INSTANCE, trac_test_registry
+        from tests.live_helpers import (
+            TEST_INSTANCE,
+            cleanup,
+            trac_test_registry,
+        )
         from trac_mcp_server.core.client import TracClient
 
         default_config = Config(
@@ -2486,10 +2490,13 @@ class TestWikiSearchLive:
             assert found(f"zqbeta{run}") == []
         finally:
             for name in pages:
-                try:
-                    client.delete_wiki_page(name)
-                except Exception:  # already deleted (B), or never made
-                    pass
+                # B is already deleted, or a page never made: not found
+                # is silent, anything else warns.
+                cleanup(
+                    client.delete_wiki_page,
+                    name,
+                    what=f"wiki page {name}",
+                )
 
 
 if __name__ == "__main__":
