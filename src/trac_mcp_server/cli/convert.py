@@ -25,7 +25,7 @@ from pathlib import Path
 import pyperclip
 
 from ..config_bootstrap import bootstrap_config
-from ..converters import detect_format_heuristic
+from ..converters import detect_format_with_evidence
 from ..converters.common import (
     ConversionResult,
     describe_indentation_loss,
@@ -967,6 +967,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Trac /trac_mcp_server #301: --from auto resolved to TracWiki with nothing
+# in the input to go by, so a Markdown paragraph without markup passes
+# through unconverted. Said once, on every direction that read it that way.
+_ZERO_EVIDENCE_WARNING = (
+    "--from auto found no Markdown or TracWiki markup to go by and read"
+    " the input as TracWiki; pass --from md if it is Markdown"
+)
+
+
 def convert_text(
     text: str,
     source_format: str,
@@ -1012,10 +1021,12 @@ def convert_text(
     """
     _ALIAS = {"md": "markdown", "tracwiki": "tracwiki"}
 
+    no_evidence = False
     if source_format == "auto" and flavor != DEFAULT_FLAVOR:
         source = "markdown"
     elif source_format == "auto":
-        source = detect_format_heuristic(text)
+        source, had_evidence = detect_format_with_evidence(text)
+        no_evidence = not had_evidence
     else:
         source = _ALIAS[source_format]
 
@@ -1034,7 +1045,7 @@ def convert_text(
             source_format=source,
             target_format=target,
             converted=False,
-            warnings=[],
+            warnings=[_ZERO_EVIDENCE_WARNING] if no_evidence else [],
         )
     if source == "markdown" and target == "tracwiki":
         result = convert_with_warnings(
@@ -1093,7 +1104,12 @@ def convert_text(
     )
     # The translator reports the format it read (HTML); the caller's
     # input, and what --verbose reports, is TracWiki.
-    return replace(result, source_format=source)
+    result = replace(result, source_format=source)
+    if no_evidence:
+        result = replace(
+            result, warnings=[_ZERO_EVIDENCE_WARNING, *result.warnings]
+        )
+    return result
 
 
 def _not_utf8(e: UnicodeDecodeError) -> str:
