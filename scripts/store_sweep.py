@@ -34,9 +34,11 @@ Usage:
 another run.
 
 Exit codes: 0 when the phase completed (``fetch``: every document cached
-and the file count equals the document count), 1 when ``fetch`` is
-incomplete (a document could not be cached, or documents overwrote one
-another on a filename collision). A caller trusting the exit code must
+and the number of distinct files this run wrote equals the document
+count), 1 when ``fetch`` is incomplete (a document could not be cached,
+documents overwrote one another on a filename collision, or the cache
+directory holds files this run did not write, left by an earlier fetch;
+those are reported, never deleted -- fetch into an empty ``--cache``). A caller trusting the exit code must
 not measure against an incomplete corpus. ``replay`` returns 0.
 """
 
@@ -100,11 +102,13 @@ def _render(client: TracClient, source: str) -> str | None:
     return client.wiki_to_html(source)
 
 
-def _write(cache: Path, instance: str, ref: str, doc: dict) -> None:
+def _write(cache: Path, instance: str, ref: str, doc: dict) -> str:
+    """Write one document; return the file name it landed in."""
     out = cache / instance
     out.mkdir(parents=True, exist_ok=True)
-    safe = ref.replace("/", "__")
-    (out / f"{safe}.json").write_text(json.dumps(doc))
+    name = f"{ref.replace('/', '__')}.json"
+    (out / name).write_text(json.dumps(doc))
+    return name
 
 
 def _store(
@@ -112,6 +116,7 @@ def _store(
     client: TracClient,
     instance: str,
     failed: list[str],
+    names: set[str],
     ref: str,
     kind: str,
     label: str,
@@ -124,22 +129,24 @@ def _store(
     except Exception as exc:  # noqa: BLE001
         failed.append(f"{label}: {exc}")
         return False
-    _write(
-        cache,
-        instance,
-        ref,
-        {
-            "kind": kind,
-            "ref": label,
-            "source": source,
-            "html": html,
-            # Ticket #86: the InterTrac dispatcher base this document
-            # was rendered against, so `replay` can tell a LOCAL
-            # dispatcher from a foreign one (trac.edgewall.org) without
-            # needing live credentials of its own -- the cache stays
-            # self-describing rather than replay depending on `.env`.
-            "instance_base": client.config.trac_url,
-        },
+    names.add(
+        _write(
+            cache,
+            instance,
+            ref,
+            {
+                "kind": kind,
+                "ref": label,
+                "source": source,
+                "html": html,
+                # Ticket #86: the InterTrac dispatcher base this document
+                # was rendered against, so `replay` can tell a LOCAL
+                # dispatcher from a foreign one (trac.edgewall.org) without
+                # needing live credentials of its own -- the cache stays
+                # self-describing rather than replay depending on `.env`.
+                "instance_base": client.config.trac_url,
+            },
+        )
     )
     return True
 
@@ -148,6 +155,7 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
     """Cache one instance; True when it is complete (see module docstring)."""
     client = _client(instance)
     failed: list[str] = []
+    names: set[str] = set()
     count = 0
 
     for page in client.list_wiki_pages():
@@ -156,6 +164,7 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
             client,
             instance,
             failed,
+            names,
             f"wiki:{page}",
             "wiki",
             page,
@@ -172,6 +181,7 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
             client,
             instance,
             failed,
+            names,
             f"ticket:{tid}",
             "description",
             f"#{tid}",
@@ -199,6 +209,7 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
                 client,
                 instance,
                 failed,
+                names,
                 f"comment:{tid}:{num}",
                 "comment",
                 f"#{tid} comment {num}",
@@ -206,9 +217,11 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
             ):
                 count += 1
 
-    # Reported from the filesystem, not from the loop counter: the two
-    # agreeing is what proves no document was overwritten on its way in.
-    written = len(list((cache / instance).glob("*.json")))
+    # The file names THIS run wrote, not a glob of the directory: the
+    # directory may hold files from an earlier fetch, which would hide a
+    # same-run collision or fake one. `names` shorter than `count` is
+    # what proves a document was overwritten on its way in.
+    written = len(names)
     print(
         f"{instance}: cached {count} documents ({written} files)",
         file=sys.stderr,
@@ -219,6 +232,17 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
             "overwrote another; the corpus is not what it reports.",
             file=sys.stderr,
         )
+    # Files this run did not write are documents no longer on the store;
+    # `replay` would read them as part of the corpus. Reported, never
+    # deleted: the cache is the operator's.
+    present = {p.name for p in (cache / instance).glob("*.json")}
+    stale = len(present - names)
+    if stale:
+        print(
+            f"{instance}: {stale} stale file(s) from an earlier fetch "
+            "are not on the store; fetch into an empty --cache",
+            file=sys.stderr,
+        )
     if failed:
         print(
             f"{instance}: {len(failed)} NOT cached -- the gate is "
@@ -227,7 +251,7 @@ def _fetch_instance(cache: Path, instance: str) -> bool:
         )
         for line in failed:
             print(f"  {line}", file=sys.stderr)
-    return not failed and written == count
+    return not failed and written == count and not stale
 
 
 def fetch(cache: Path, instances: tuple[str, ...]) -> int:

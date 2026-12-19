@@ -88,6 +88,44 @@ def test_a_filename_collision_exits_one(run):
     assert run(FakeClient(pages=("a/b", "a__b"))) == 1
 
 
+def _stale(tmp_path):
+    out = tmp_path / "auto_pm"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "gone_page.json").write_text("{}")
+    return out / "gone_page.json"
+
+
+def test_a_stale_file_from_an_earlier_fetch_exits_one(
+    run, tmp_path, capsys
+):
+    stale = _stale(tmp_path)
+    assert run(FakeClient()) == 1
+    err = capsys.readouterr().err
+    assert (
+        "auto_pm: 1 stale file(s) from an earlier fetch are not on the "
+        "store; fetch into an empty --cache" in err
+    )
+    assert "MISMATCH" not in err
+    assert stale.exists()  # nothing is deleted from the cache
+
+
+def test_a_collision_is_still_seen_beside_a_stale_file(
+    run, tmp_path, capsys
+):
+    _stale(tmp_path)
+    assert run(FakeClient(pages=("a/b", "a__b"))) == 1
+    err = capsys.readouterr().err
+    assert "MISMATCH -- 1 document(s) overwrote another" in err
+    assert "1 stale file(s)" in err
+
+
+def test_a_clean_run_into_an_empty_cache_reports_no_stale(run, capsys):
+    assert run(FakeClient()) == 0
+    err = capsys.readouterr().err
+    assert "stale" not in err
+    assert "MISMATCH" not in err
+
+
 def test_main_returns_the_fetch_result(monkeypatch, tmp_path, run):
     monkeypatch.setattr(
         sweep, "_client", lambda i: FakeClient(bad=("A",))
