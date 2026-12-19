@@ -115,6 +115,45 @@ _TRAC_STARTBLOCK_RE = re.compile(
 )
 
 
+def _depth_refusal(
+    where: str,
+    problem: tuple[str, int, str],
+    *,
+    block: str,
+    rest: str,
+    container: str,
+    ticket: int,
+) -> ValueError:
+    """Build the refusal for a body whose `{{{` / `}}}` lines do not balance.
+
+    Shared by `block_code` (#293) and `block_math` (#316). `where` names the
+    block ("code block 2 (```py)"), `block` the Trac block it is emitted in
+    ("code block", "math block"), `rest` what a stray closer exposes ("the
+    fence", "the formula") and `container` what the message tells the author
+    to balance inside.
+    """
+    kind, number, text = problem
+    if kind == "stray":
+        what = (
+            f"{where}, line {number} of its body, {text!r}, is a "
+            f"`}}}}}}` with no `{{{{{{` open before it, so Trac would "
+            f"close the {block} there and render the rest of "
+            f"{rest} as wiki markup"
+        )
+    else:
+        what = (
+            f"{where}, line {number} of its body, {text!r}, opens a "
+            "`{{{` block that nothing closes, so Trac would "
+            f"swallow the rest of the page into the {block}"
+        )
+    return ValueError(
+        f"markdown_to_tracwiki: {what}, with no warning "
+        f"(ticket #{ticket}). Balance every `{{{{{{` opener line inside "
+        f"{container} with its own `}}}}}}` line, or declare the source "
+        'as TracWiki (format="tracwiki") so nothing converts.'
+    )
+
+
 def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
     """Find where a fence body would unbalance Trac's blocks.
 
@@ -1682,6 +1721,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # How many `block_code` calls this renderer has made, so a refusal
         # can say which code block of the document it is (ticket #293).
         self._code_blocks = 0
+        # Same for `block_math` (ticket #316).
+        self._math_blocks = 0
         # What `block_html` and `inline_html` did with each HTML comment,
         # in order of appearance, with repeats (ticket #294): "written" (a
         # `{{{#!comment}}}` block), "inline" (dropped), "dropped" (a block
@@ -2030,7 +2071,24 @@ class TracWikiRenderer(mistune.BaseRenderer):
 
         `{{{#!latex}}}`: no math processor is installed, and Trac accepts
         `latex` as a highlighting language, so the formula shows as source.
+
+        A body whose `{{{` / `}}}` lines do not balance is refused with a
+        `ValueError`, as in `block_code` (#316): a stray `}}}` would close
+        the block early and an unclosed `{{{` would swallow the page.
         """
+        self._math_blocks += 1
+        problem = _fence_body_depth_problem(
+            _restore_bracket_syntax(text, self._placeholders)
+        )
+        if problem is not None:
+            raise _depth_refusal(
+                f"display math block {self._math_blocks}",
+                problem,
+                block="math block",
+                rest="the formula",
+                container="the formula",
+                ticket=316,
+            )
         return f"{{{{{{#!latex\n{text}\n}}}}}}\n\n"
 
     def linebreak(self) -> str:
@@ -2232,31 +2290,19 @@ class TracWikiRenderer(mistune.BaseRenderer):
             _restore_bracket_syntax(code, self._placeholders)
         )
         if problem is not None:
-            kind, number, text = problem
             fence = f"code block {self._code_blocks}"
             if info and info.split():
                 shown = _restore_bracket_syntax(
                     info.strip(), self._placeholders
                 )
                 fence += f" (```{shown})"
-            if kind == "stray":
-                what = (
-                    f"{fence}, line {number} of its body, {text!r}, is a "
-                    "`}}}` with no `{{{` open before it, so Trac would "
-                    "close the code block there and render the rest of "
-                    "the fence as wiki markup"
-                )
-            else:
-                what = (
-                    f"{fence}, line {number} of its body, {text!r}, opens a "
-                    "`{{{` block that nothing closes, so Trac would "
-                    "swallow the rest of the page into the code block"
-                )
-            raise ValueError(
-                f"markdown_to_tracwiki: {what}, with no warning "
-                "(ticket #293). Balance every `{{{` opener line inside "
-                "the fence with its own `}}}` line, or declare the source "
-                'as TracWiki (format="tracwiki") so nothing converts.'
+            raise _depth_refusal(
+                fence,
+                problem,
+                block="code block",
+                rest="the fence",
+                container="the fence",
+                ticket=293,
             )
         if info and info.split():
             # Map Markdown language to TracWiki processor directive, or
