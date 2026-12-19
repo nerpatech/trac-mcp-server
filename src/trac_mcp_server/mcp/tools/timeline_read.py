@@ -155,13 +155,14 @@ async def _handle_search(
         unwrapped = unwrap_tracrpc_fault(e)
         too_wide = _WINDOW_TOO_WIDE.search(unwrapped.faultString or "")
         if too_wide:
-            days = too_wide.group(1)
+            days = int(too_wide.group(1))
             return build_error_response(
                 "validation_error",
                 unwrapped.faultString,
-                "This Trac allows a window of at most %s days. Narrow "
-                "start/stop, or page through the range in windows of at "
-                "most %s days." % (days, days),
+                "This Trac allows a window of at most %d days "
+                "(max_daysback %d + 1). Narrow start/stop, or page "
+                "through the range in windows of at most %d days."
+                % (days + 1, days, days),
             )
         translated = _translate_missing_method(e, method)
         if translated:
