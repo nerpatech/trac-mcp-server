@@ -238,6 +238,12 @@ async def _handle_put(
     binary = xmlrpc.client.Binary(data)
 
     filename = args.get("filename") or default_name
+    if not filename:
+        return build_error_response(
+            "validation_error",
+            "filename is required",
+            "Provide filename parameter.",
+        )
     refused = refuse_unsafe_filename(filename)
     if refused is not None:
         return refused

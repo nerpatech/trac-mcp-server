@@ -285,6 +285,19 @@ class TestPutRefusesUnsafeFilename:
         assert label in text
         client.put_ticket_attachment.assert_not_called()
 
+    async def test_content_base64_without_filename_refused(self):
+        client = _make_client()
+        result = await handle_ticket_attachment_tool(
+            "ticket_attachment_put",
+            {"ticket_id": 42, "content_base64": "aGk="},
+            client,
+        )
+        assert result.isError is True
+        text = result.content[0].text
+        assert "validation_error" in text
+        assert "filename is required" in text
+        client.put_ticket_attachment.assert_not_called()
+
     async def test_plain_name_still_goes_through(self):
         client = _make_client()
         client.put_ticket_attachment.return_value = "ok.txt"
