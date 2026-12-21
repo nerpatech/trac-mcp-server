@@ -641,13 +641,47 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
     return text, placeholders
 
 
+# A placeholder of this converter's own, or of the flavour's math pass
+# (`flavors._protect_math`), as far as it can be told from its first bytes.
+_TYPED_SENTINEL_RE = re.compile(r"\x01WK|\x00(?:WK|MT)")
+
+
+def _reject_typed_sentinel(markdown_text: str) -> None:
+    """Raise ValueError for input that holds a placeholder-shaped sentinel
+    (ticket #336): restoring one raised IndexError or never ended.
+
+    The text is also read with its character references decoded, since a
+    reference can spell the letters (`text()`, an image's alt: the decoder
+    of `_choose_sentinels`), and since `html.unescape`, which mistune runs
+    on a url and a fence's info string, drops a reference to a control
+    character and so joins what stood around it."""
+    views = [markdown_text]
+    if "&" in markdown_text:
+        views.append(_CHAR_REF_RE.sub(_decode_char_ref, markdown_text))
+        views.append(html.unescape(markdown_text))
+    for view in views:
+        found = _TYPED_SENTINEL_RE.search(view)
+        if found:
+            line = view.count("\n", 0, found.start()) + 1
+            raise ValueError(
+                "markdown_to_tracwiki: the input holds a control "
+                f"character (U+{ord(found.group(0)[0]):04X}) right before "
+                f"'{found.group(0)[1:]}' on line {line}, as typed or once "
+                "character references are decoded. The converter uses "
+                "U+0001 and U+0000 there for its own placeholders: remove "
+                "the control character."
+            )
+
+
 def _stash_for_flavor(
     markdown_text: str, flavor: str
 ) -> tuple[str, list[str]]:
     """`_stash_bracket_syntax`, with the flavour's own syntax (ChatGPT's
     math) kept out of its reach: protected first, put back after, so the
     parser's flavour rules see it whole (#216). For the default flavour
-    this is `_stash_bracket_syntax`."""
+    this is `_stash_bracket_syntax`. Raises ValueError for a typed
+    sentinel (`_reject_typed_sentinel`)."""
+    _reject_typed_sentinel(markdown_text)
     protected, saved = protect_syntax(markdown_text, flavor)
     stashed, placeholders = _stash_bracket_syntax(protected)
     if saved:
@@ -697,6 +731,7 @@ def _restore_link_attrs(
     attrs = dict(token.get("attrs") or {})
 
     def restore_url(m: re.Match[str]) -> str:
+        # A typed `%01WK<n>%01` with n inside the table is replaced too.
         if int(m.group(1)) >= len(placeholders):
             return m.group(0)
         original = _restore_bracket_syntax(

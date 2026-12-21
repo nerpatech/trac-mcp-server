@@ -14,8 +14,10 @@ import re
 import pytest
 from mistune.util import escape_url
 
+from trac_mcp_server.converters import markdown_to_tracwiki as mod
 from trac_mcp_server.converters.markdown_to_tracwiki import (
     convert_with_warnings,
+    find_list_item_splits,
     markdown_to_tracwiki,
 )
 
@@ -347,9 +349,121 @@ def test_a_lone_control_character_passes_through():
     )
 
 
-def test_a_surviving_placeholder_is_refused():
+def test_a_surviving_placeholder_is_refused(monkeypatch):
+    # As a stash/restore bug would leave it; typed input is refused
+    # earlier.
+    monkeypatch.setattr(
+        mod,
+        "_stash_for_flavor",
+        lambda text, flavor: ("a \x01WK b", []),
+    )
     with pytest.raises(ValueError, match="unrestored placeholder"):
-        markdown_to_tracwiki("a \x01WK b")
+        markdown_to_tracwiki("a")
+
+
+# The stash hides the character that would end the link from mistune, so
+# it is deliberate that these become links: the title or destination reads
+# as the author wrote it.
+@pytest.mark.parametrize(
+    "markdown, expected, warnings",
+    [
+        ('[a](u "t `"` z")', "[wiki:u a]", [_link_note('t `"` z')]),
+        ('[a](u "t `)` z")', "[wiki:u a]", [_link_note("t `)` z")]),
+        ('[a](u "[[x\\"]]")', "[wiki:u a]", [_link_note('[[x\\"]]')]),
+        (
+            '[a](u "x [[a "b]]")',
+            "[wiki:u a]",
+            [_link_note('x [[a "b]]')],
+        ),
+    ],
+)
+def test_a_hidden_closing_character_in_a_title(
+    markdown, expected, warnings
+):
+    result = convert_with_warnings(markdown)
+    assert result.text == expected
+    assert result.warnings == warnings
+
+
+def test_a_hidden_closing_character_in_a_destination():
+    assert (
+        markdown_to_tracwiki("[a](<https://e.com/`a>b`/y>)")
+        == "[https://e.com/%60a%3Eb%60/y a]"
+    )
+
+
+# -- A sentinel typed in the input is refused (#336) ------------------------
+#
+# Restoring one raised IndexError or never ended. `no_stash` fails such a
+# test at once if the refusal regresses, so none can hang.
+
+_TYPED = {
+    "prose": "a \x01WK0\x01 b",
+    "code-span": "`\x01WK0\x01`",
+    "title": '[l](u "\x01WK0\x01")',
+    "out-of-range": "a \x01WK9\x01 b",
+    "no-closer": "a \x01WK b",
+    "nul-wk": "`\x00WK0\x00`",
+    "nul-mt": "a \x00MT0\x00 b",
+    "nul-mt-code": "`\x00MT0\x00`",
+    # a reference that spells the letters
+    "ref-letter": "`q` \x01&#87;K9\x01",
+    "ref-hex-nul": "`q` \x00M&#x54;0\x00",
+    "ref-in-alt": "`q` ![\x01&#87;K9\x01](a.png)",
+    # a reference that the url and fence info decoding removes
+    "ref-removed-url": "`q` [a](<\x01&#1;WK0\x01>)",
+    "ref-removed-fence": "```\x01&#1;WK9\x01\nx\n```",
+}
+
+
+@pytest.fixture
+def no_stash(monkeypatch):
+    def fail(text):
+        raise AssertionError("a typed sentinel reached the stash")
+
+    monkeypatch.setattr(mod, "_stash_bracket_syntax", fail)
+
+
+@pytest.mark.parametrize("flavor", ["commonmark", "chatgpt"])
+@pytest.mark.parametrize(
+    "markdown", list(_TYPED.values()), ids=list(_TYPED)
+)
+@pytest.mark.parametrize(
+    "convert",
+    [
+        markdown_to_tracwiki,
+        convert_with_warnings,
+        find_list_item_splits,
+    ],
+)
+def test_a_typed_sentinel_is_refused(
+    no_stash, convert, markdown, flavor
+):
+    with pytest.raises(ValueError, match="remove") as exc:
+        convert(markdown, flavor=flavor)
+    message = str(exc.value)
+    assert "U+0001" in message
+    assert "\x00" not in message
+    assert "\x01" not in message
+
+
+def test_the_refusal_names_the_line():
+    with pytest.raises(ValueError, match="line 3"):
+        markdown_to_tracwiki("a\n\nb \x01WK c")
+
+
+@pytest.mark.parametrize("flavor", ["commonmark", "chatgpt"])
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        # no reference decodes to U+0001, so this forms no sentinel
+        "a &#1;WK0&#1; b",
+        "a \x01 WK b",
+        "a \x01MT0\x01 b",
+    ],
+)
+def test_what_is_no_sentinel_passes_through(markdown, flavor):
+    assert markdown_to_tracwiki(markdown, flavor=flavor) == markdown
 
 
 # -- The stash still protects, and no false link appears (#336 review) ------
