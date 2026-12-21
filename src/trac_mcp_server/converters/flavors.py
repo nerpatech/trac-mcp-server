@@ -31,6 +31,7 @@ from .common import (
     blank_fenced_code,
     blank_inline_code_spans,
     indent_columns,
+    stash_placeholder,
 )
 
 FLAVORS: tuple[str, ...] = ("commonmark", "chatgpt", "gemini")
@@ -594,7 +595,7 @@ def restore_syntax(
         if hide is None or rendered is None:
             return original
         hide.append(rendered)
-        return f"\x00WK{len(hide) - 1}\x00"
+        return stash_placeholder(len(hide) - 1)
 
     return _MATH_SENTINEL_RE.sub(put_back, text)
 

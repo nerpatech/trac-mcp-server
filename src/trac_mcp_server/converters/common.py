@@ -298,6 +298,14 @@ def is_link_target(candidate: str) -> bool:
     return scheme in TRACLINK_SCHEMES or scheme in URL_SCHEMES
 
 
+def stash_placeholder(index: int) -> str:
+    """The sentinel that stands for stash entry `index` while mistune
+    parses (`markdown_to_tracwiki._stash_bracket_syntax`). `\x01`, not
+    NUL: mistune refuses a NUL in a link title or `<...>` destination
+    (ticket #336)."""
+    return f"\x01WK{index}\x01"
+
+
 def trac_continuation_bound(
     marker_column: int, *, ordered: bool
 ) -> int:

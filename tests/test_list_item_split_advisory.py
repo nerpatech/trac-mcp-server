@@ -133,7 +133,9 @@ def test_item_text_is_restored_with_no_nul_byte():
     assert found[0]["item"] == "Use foo() and [[PageOutline]] here"
     message = describe_list_item_split(found[0])
     assert "\x00" not in found[0]["item"]
+    assert "\x01" not in found[0]["item"]
     assert "\x00" not in message
+    assert "\x01" not in message
     assert "[[PageOutline]]" in message
 
 

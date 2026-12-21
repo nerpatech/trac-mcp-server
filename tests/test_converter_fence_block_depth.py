@@ -166,6 +166,7 @@ class TestCheckRunsOnTheRestoredBody:
         msg = str(exc.value)
         assert "'{{{#!div [[PageOutline]]'" in msg
         assert "\x00" not in msg
+        assert "\x01" not in msg
         assert UNCLOSED_MSG in msg
 
     def test_stray_closer_line_with_a_code_span_shows_the_span(self):
@@ -173,6 +174,7 @@ class TestCheckRunsOnTheRestoredBody:
         with pytest.raises(ValueError) as exc:
             markdown_to_tracwiki(md)
         assert "\x00" not in str(exc.value)
+        assert "\x01" not in str(exc.value)
 
     def test_output_is_unchanged_for_a_balanced_body_with_a_macro(self):
         md = "```\n{{{#!div [[PageOutline]]\n}}}\n```\n"

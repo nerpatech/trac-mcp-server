@@ -883,6 +883,7 @@ def test_math_in_a_bracket_span_survives_the_stash():
     source = "[[Image(a.png, \\(x\\))]] end"
     out = markdown_to_tracwiki(source, flavor="chatgpt")
     assert "\x00" not in out
+    assert "\x01" not in out
     assert out == "[[Image(a.png, \\(x\\))]] end"
 
 

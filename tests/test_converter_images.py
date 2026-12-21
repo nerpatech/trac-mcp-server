@@ -12,6 +12,7 @@ so `link=` is never quoted and a comma in an http target is `%2C`.
 import re
 
 import pytest
+from mistune.util import escape_url
 
 from trac_mcp_server.converters.markdown_to_tracwiki import (
     convert_with_warnings,
@@ -135,6 +136,283 @@ def test_link_without_title_has_no_warning():
 def test_a_link_with_an_image_and_text_is_still_a_text_link():
     out = markdown_to_tracwiki("[a ![i](x.png)](http://x/p)")
     assert out == '[http://x/p "a [[Image(x.png, alt=i)]]"]'
+
+
+# -- A stashed span inside a link tail (Trac /trac_mcp_server #336) ---------
+#
+# `_stash_bracket_syntax` put NUL placeholders inside a link's title or
+# `<...>` destination, and mistune refuses a NUL there, so the link read as
+# plain text and went through unconverted, with no warning. The
+# placeholder is `\x01WKn\x01` now, and the renderer restores it in the
+# token's title and url.
+
+
+def _link_note(title):
+    return f'Link title "{title}" dropped: a Trac bracket link has no title.'
+
+
+def _assert_no_sentinel(result):
+    for text in (result.text, *result.warnings):
+        assert "\x00" not in text
+        assert "\x01" not in text
+        assert "%01" not in text
+
+
+_TITLES = ["has `tick` in it", "has [[BR]] x", "has [wiki:Foo] x"]
+_QUOTES = ['"{}"', "'{}'", "({})"]
+
+
+@pytest.mark.parametrize("quoted", _QUOTES)
+@pytest.mark.parametrize("title", _TITLES)
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "[l](https://e.com {})",
+        "[l][r]\n\n[r]: https://e.com {}",
+        "[l][r]\r\n\r\n[r]: https://e.com {}\r\n",
+        "[l](https://e.com {})\r\n",
+    ],
+    ids=["inline", "reference", "crlf-reference", "crlf-inline"],
+)
+def test_a_link_title_with_a_stashable_span(markdown, title, quoted):
+    result = convert_with_warnings(
+        markdown.format(quoted.format(title))
+    )
+    assert result.text.strip() == "[https://e.com l]"
+    assert result.warnings == [_link_note(title)]
+    _assert_no_sentinel(result)
+
+
+@pytest.mark.parametrize("quoted", _QUOTES)
+@pytest.mark.parametrize(
+    "markdown",
+    ["![a](a.png {})", "![a][r]\n\n[r]: a.png {}"],
+    ids=["inline", "reference"],
+)
+@pytest.mark.parametrize(
+    "title", ["has `tick` in it", "has [wiki:Foo] x"]
+)
+def test_an_image_title_with_a_stashable_span(markdown, title, quoted):
+    result = convert_with_warnings(
+        markdown.format(quoted.format(title))
+    )
+    assert result.text == f"[[Image(a.png, alt=a, title={title})]]"
+    assert result.warnings == []
+
+
+def test_an_image_title_holding_a_macro_close_is_dropped_with_a_note():
+    result = convert_with_warnings('![a](a.png "x [[BR]]")')
+    assert result.text == "[[Image(a.png, alt=a)]]"
+    assert result.warnings == [
+        'Image title "x [[BR]]" dropped: the Image macro cannot hold it '
+        "(it has `]]`, or both quote characters)."
+    ]
+
+
+def test_linked_image_with_stashable_spans_in_both_titles():
+    result = convert_with_warnings(
+        '[![a](x.png "in `i`")](http://x/p "out `o`")'
+    )
+    assert (
+        result.text
+        == "[[Image(x.png, link=http://x/p, alt=a, title=in `i`)]]"
+    )
+    assert result.warnings == [_link_note("out `o`")]
+
+
+# The shapes of #337: the definition inside a blockquote or a list item.
+@pytest.mark.parametrize(
+    "markdown, expected",
+    [
+        (
+            '> [r]: https://e.com "has `tick`"\n\n[x][r]',
+            "  \n\n[https://e.com x]",
+        ),
+        (
+            '- [r]: https://e.com "has `tick`"\n\n[x][r]',
+            " * \n\n[https://e.com x]",
+        ),
+        (
+            '> q\n> [x][r]\n>\n> [r]: https://e.com "has `tick`"',
+            "  q\n  [https://e.com x]",
+        ),
+        (
+            '- i\n\n  [r]: https://e.com "has `tick`"\n\n[x][r]',
+            " * i\n\n[https://e.com x]",
+        ),
+    ],
+)
+def test_a_nested_definition_with_a_stashable_title(markdown, expected):
+    result = convert_with_warnings(markdown)
+    assert result.text == expected
+    assert result.warnings == [_link_note("has `tick`")]
+
+
+# A `<...>` destination: the url must be what mistune gives for the raw
+# text, not for the text holding placeholders.
+_DESTINATIONS = [
+    (
+        "[l](<https://e.com/`x`/y>)",
+        "https://e.com/`x`/y",
+        "[{} l]",
+    ),
+    (
+        "[l](<https://e.com/[[BR]]/y>)",
+        "https://e.com/[[BR]]/y",
+        "[{} l]",
+    ),
+    (
+        "[l][r]\n\n[r]: <https://e.com/`x`/y>",
+        "https://e.com/`x`/y",
+        "[{} l]",
+    ),
+    (
+        "![a](<a`x`.png>)",
+        "a`x`.png",
+        "[[Image({}, alt=a)]]",
+    ),
+    (
+        "![a][r]\n\n[r]: <a`x`.png>",
+        "a`x`.png",
+        "[[Image({}, alt=a)]]",
+    ),
+]
+
+
+@pytest.mark.parametrize("markdown, raw, shape", _DESTINATIONS)
+def test_a_stashable_span_in_a_bracketed_destination(
+    markdown, raw, shape
+):
+    result = convert_with_warnings(markdown)
+    assert result.text == shape.format(escape_url(raw))
+    _assert_no_sentinel(result)
+
+
+def test_a_backslash_in_a_stashed_destination_span_stays_as_typed():
+    # The code span's body is hidden from mistune, but the url equals what
+    # mistune makes of the raw text, escapes removed.
+    result = convert_with_warnings("[l](<https://e.com/`a\\_b`/y>)")
+    assert result.text == "[https://e.com/%60a_b%60/y l]"
+    _assert_no_sentinel(result)
+
+
+def test_a_linked_image_with_stashable_destinations():
+    result = convert_with_warnings("[![a](<a`x`.png>)](<http://x/`p`>)")
+    assert (
+        result.text
+        == "[[Image(a%60x%60.png, link=http://x/%60p%60, alt=a)]]"
+    )
+    _assert_no_sentinel(result)
+
+
+def test_a_typed_percent_01_shape_outside_the_table_is_left_alone():
+    assert (
+        markdown_to_tracwiki("[l](https://e.com/%01WK9%01)")
+        == "[https://e.com/%01WK9%01 l]"
+    )
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "[label](https://ex.com/`x`/y)",
+        "[label](https://ex.com/[[BR]]/y)",
+    ],
+)
+def test_known_limit_unbracketed_destination_stays_as_typed(markdown):
+    # Known limit, not a wish: mistune refuses control characters in an
+    # unbracketed destination, so the placeholder unlinks it.
+    assert markdown_to_tracwiki(markdown) == markdown
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ['[l](https://e.com "\\( x \\)")', '![a](a.png "\\( x \\)")'],
+)
+def test_math_in_a_title_leaves_no_sentinel(markdown):
+    result = convert_with_warnings(markdown, flavor="chatgpt")
+    _assert_no_sentinel(result)
+    if markdown.startswith("!"):
+        assert result.text == "[[Image(a.png, alt=a, title=`x`)]]"
+    else:
+        assert result.text == "[https://e.com l]"
+        assert result.warnings == [_link_note("`x`")]
+
+
+def test_a_lone_control_character_passes_through():
+    assert markdown_to_tracwiki("a \x01 b") == "a \x01 b"
+    assert (
+        markdown_to_tracwiki("a `\x01` [[\x01]] b")
+        == "a `\x01` [[\x01]] b"
+    )
+
+
+def test_a_surviving_placeholder_is_refused():
+    with pytest.raises(ValueError, match="unrestored placeholder"):
+        markdown_to_tracwiki("a \x01WK b")
+
+
+# -- The stash still protects, and no false link appears (#336 review) ------
+
+_TABLE = "| a | b |\n|---|---|\n| `x | y` | z |"
+_SPLIT_TABLE = "\n\n||=a=||=b=||\n\n| `x | y` | z |"
+
+# Literal output of the converter before #336.
+_UNCHANGED = [
+    ("[a `b` c](https://e.com)", "[https://e.com a `b` c]"),
+    ("[x [[BR]] y](https://e.com)", '[https://e.com "x [[BR]] y"]'),
+    ('`see [a](b "c")`', '`see [a](b "c")`'),
+    ('```\n[a](b "`c`")\n```', '{{{\n[a](b "`c`")\n}}}'),
+    (_TABLE, "||=a=||=b=||\n||`x | y`||z||"),
+    ("[a `b](c)` d", "[a `b](c)` d"),
+    ('x](y "[[PageOutline]] ...")', 'x](y "[[PageOutline]] ...")'),
+    (
+        'para\n[r]: https://e.com "a [[PageOutline]] b"',
+        'para\n[r]: https://e.com "a [[PageOutline]] b"',
+    ),
+    (
+        "| a | b |\n|---|---|\n| `[x](y) | z` | w |",
+        "||=a=||=b=||\n||`[x](y) | z`||w||",
+    ),
+    (
+        "| a | b |\n|---|---|\n| `f(a](b) | c` | w |",
+        "||=a=||=b=||\n||`f(a](b) | c`||w||",
+    ),
+    (
+        '[a [b](c) d](u "[[PageOutline]]")',
+        '[a [wiki:c b] d](u "[[PageOutline]]")',
+    ),
+    (
+        f'[a [b](c) d](u "x\n{_TABLE}")',
+        f'[a [wiki:c b] d](u "x{_SPLIT_TABLE}")',
+    ),
+    (
+        '[[WikiStart]](u "[[PageOutline]]")',
+        '[[WikiStart]](u "[[PageOutline]]")',
+    ),
+    (
+        f'[[WikiStart]](u "x\n{_TABLE}")',
+        f'[[WikiStart]](u "x{_SPLIT_TABLE}")',
+    ),
+    (
+        '[a](u "x\n# [[PageOutline]] y")',
+        '[a](u "x\n\n= [[PageOutline]] y") =',
+    ),
+    (
+        f'[a](u "x\n# y\n{_TABLE}")',
+        '[a](u "x\n\n= y =\n||=a=||=b=||\n\n| `x | y` | z |")',
+    ),
+    (f'x](y "x\n{_TABLE}")', f'x](y "x{_SPLIT_TABLE}")'),
+    (
+        f'para\n[r]: https://e.com "a\n{_TABLE}"',
+        f'para\n[r]: https://e.com "a{_SPLIT_TABLE}"',
+    ),
+]
+
+
+@pytest.mark.parametrize("markdown, expected", _UNCHANGED)
+def test_no_false_link(markdown, expected):
+    assert markdown_to_tracwiki(markdown) == expected
 
 
 # -- Live: the real renderer on /trac_test ---------------------------------

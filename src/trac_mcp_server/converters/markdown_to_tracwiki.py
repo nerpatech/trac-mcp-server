@@ -7,8 +7,8 @@ from collections.abc import Callable, Mapping
 from typing import Any, Literal, cast
 
 import mistune
-from mistune.helpers import parse_link, parse_link_label
-from mistune.util import unikey
+from mistune.helpers import parse_link, parse_link_label, unescape_char
+from mistune.util import escape_url, unikey
 
 from .common import (
     _LIST_MARKER_RE,
@@ -16,6 +16,7 @@ from .common import (
     TRACLINK_SCHEMES,
     ConversionResult,
     fence_processor,
+    stash_placeholder,
     trac_continuation_bound,
 )
 from .flavors import (
@@ -184,8 +185,12 @@ def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
     return None
 
 
-# Sentinel used by `_stash_bracket_syntax`/`_restore_bracket_syntax`.
-_PLACEHOLDER_RE = re.compile(r"\x00WK(\d+)\x00")
+# Sentinel used by `_stash_bracket_syntax`/`_restore_bracket_syntax`
+# (`common.stash_placeholder`). `\x01`, not NUL: mistune refuses a NUL in a
+# link title or `<...>` destination (ticket #336).
+_PLACEHOLDER_RE = re.compile(r"\x01WK(\d+)\x01")
+# The same sentinel as mistune's `escape_url` leaves it in a link's url.
+_URL_PLACEHOLDER_RE = re.compile(r"%01WK(\d+)%01")
 
 # Bare inline code span (`` `...` ``) typed directly in the Markdown
 # source. Stashed the same way `[[...]]` is below -- must run on the raw
@@ -610,7 +615,7 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
 
     def stash_literal(m: re.Match[str]) -> str:
         placeholders.append(m.group(0))
-        return f"\x00WK{len(placeholders) - 1}\x00"
+        return stash_placeholder(len(placeholders) - 1)
 
     def stash_code_span(m: re.Match[str]) -> str:
         # Only the body is hidden; the backtick runs (and, for N > 1, the
@@ -627,7 +632,8 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
         ):
             lead, trail, body = " ", " ", body[1:-1]
         placeholders.append(body)
-        return f"{ticks}{lead}\x00WK{len(placeholders) - 1}\x00{trail}{ticks}"
+        hidden = stash_placeholder(len(placeholders) - 1)
+        return f"{ticks}{lead}{hidden}{trail}{ticks}"
 
     text = _CODE_SPAN_RE.sub(stash_code_span, markdown_text)
     text = _sub_bracket_syntax(stash_literal, text)
@@ -661,7 +667,7 @@ def _restore_bracket_syntax(text: str, placeholders: list[str]) -> str:
     (e.g. ``[[html(<code>`{{{-}}}`)]]``) is already a placeholder by the
     time the outer span is stashed, and that inner sentinel becomes part
     of the outer span's own stored text. A single non-recursive
-    substitution pass leaves it behind -- a raw NUL byte in the final
+    substitution pass leaves it behind -- a raw sentinel in the final
     output (ticket #91). Looping until no sentinel remains resolves any
     nesting depth; a stashed span can only ever contain a placeholder
     from an *earlier* pass (never itself or a later one), so each pass
@@ -674,6 +680,39 @@ def _restore_bracket_syntax(text: str, placeholders: list[str]) -> str:
     while _PLACEHOLDER_RE.search(text):
         text = _PLACEHOLDER_RE.sub(restore, text)
     return text
+
+
+def _restore_link_attrs(
+    token: dict[str, Any], placeholders: list[str]
+) -> dict[str, Any]:
+    """A copy of a `link` or `image` token with the stashed text put back
+    in its title and url, so that everything reading them sees what was
+    written (ticket #336).
+
+    A title holds the sentinel as is. A url holds it percent-encoded by
+    mistune's `escape_url`; each is replaced by the stashed text put
+    through what mistune does to a destination, so the url is the one
+    mistune gives for the raw text. A `%01WK<n>%01` with no stash entry
+    was typed, and is left alone."""
+    attrs = dict(token.get("attrs") or {})
+
+    def restore_url(m: re.Match[str]) -> str:
+        if int(m.group(1)) >= len(placeholders):
+            return m.group(0)
+        original = _restore_bracket_syntax(
+            stash_placeholder(int(m.group(1))), placeholders
+        )
+        return escape_url(unescape_char(original))
+
+    if "url" in attrs:
+        attrs["url"] = _URL_PLACEHOLDER_RE.sub(
+            restore_url, attrs["url"]
+        )
+    if attrs.get("title"):
+        attrs["title"] = _restore_bracket_syntax(
+            attrs["title"], placeholders
+        )
+    return {**token, "attrs": attrs}
 
 
 # The TracLink resolver allowlist and `scheme:target` pattern live in
@@ -1680,7 +1719,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 reference.
             placeholders: The sentinel table built by `_stash_bracket_syntax`
                 for the document being rendered, if any. `heading()` needs it
-                to resolve a `\\x00WKn\\x00` sentinel (code span, `[[...]]`,
+                to resolve a `\\x01WKn\\x01` sentinel (code span, `[[...]]`,
                 or single-bracket link body) back to real text before
                 slugifying -- the global restore pass that undoes stashing
                 for everything else only runs once, after the whole document
@@ -2056,7 +2095,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
             _restore_bracket_syntax(text, self._placeholders)
         )
         self._placeholders.append(markup)
-        return f"\x00WK{len(self._placeholders) - 1}\x00"
+        return stash_placeholder(len(self._placeholders) - 1)
 
     def inline_math(self, text: str) -> str:
         """Render inline math from a flavour's math rule (#216).
@@ -2641,8 +2680,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
             return None
         attrs = token.get("attrs") or {}
         url = attrs.get("url", "")
-        image = children[0]
-        image_attrs = image.get("attrs") or {}
+        image = _restore_link_attrs(children[0], self._placeholders)
+        image_attrs = image["attrs"]
         if (
             not _link_is_bracket(url)
             or _macro_value(image_attrs.get("url", "")) is None
@@ -2808,6 +2847,9 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # Get the token type
         token_type: str = token.get("type") or ""
         func = self._get_method(token_type)
+        # Before anything reads a url or title (ticket #336).
+        if token_type in ("link", "image"):
+            token = _restore_link_attrs(token, self._placeholders)
         attrs = token.get("attrs")
 
         if token_type == "link":
@@ -3369,10 +3411,11 @@ def _render_markdown(
     result = re.sub(r"\n{3,}", "\n\n", result)
     result = result.rstrip("\n")
 
-    if "\x00" in result:
+    if "\x00" in result or "\x01WK" in result:
         raise ValueError(
             "markdown_to_tracwiki: unrestored placeholder sentinel (NUL "
-            "byte) survived to converter output -- a stash/restore pass "
+            "byte or `\\x01WK`) survived to converter output -- a "
+            "stash/restore pass "
             "has a bug; failing loudly instead of emitting corrupted "
             "content (see ticket #51)"
         )
