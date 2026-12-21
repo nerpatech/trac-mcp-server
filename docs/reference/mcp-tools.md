@@ -3377,7 +3377,7 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
   ```json
   {
     "type": "text",
-    "text": "Error (validation_error): [timeline-window-too-wide max_daysback=90] the requested window is 400 days; this Trac's [timeline] max_daysback allows at most max_daysback + 1 days (91), the span Trac's own /timeline shows. Narrow start/stop, or page through the range in windows of at most 90 days.\n\nAction: This Trac allows a window of at most 90 days. Narrow start/stop, or page through the range in windows of at most 90 days."
+    "text": "Error (validation_error): [timeline-window-too-wide max_daysback=90] the requested window is 400 days; this Trac's [timeline] max_daysback allows at most max_daysback + 1 days (91), the span Trac's own /timeline shows. Narrow start/stop, or page through the range in windows of at most 90 days.\n\nAction: This Trac allows a window of at most 91 days (max_daysback 90 + 1). Narrow start/stop, or page through the range in windows of at most 90 days."
   }
   ```
 

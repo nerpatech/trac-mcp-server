@@ -286,8 +286,11 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         self.assertIn("Error (validation_error)", text)
         self.assertIn(message, text)
         self.assertNotIn("while executing", text)
-        self.assertIn("90", text.split("Action:")[1])
-        self.assertIn("Narrow start/stop", text.split("Action:")[1])
+        action = text.split("Action:")[1]
+        self.assertIn("at most 91 days", action)
+        self.assertIn("windows of at most 90 days", action)
+        self.assertNotIn("allows a window of at most 90 days", action)
+        self.assertIn("Narrow start/stop", action)
 
     def test_the_bare_token_in_other_text_is_not_the_marker(self):
         client = MagicMock()
