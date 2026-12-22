@@ -15,7 +15,7 @@ import asyncio
 import functools
 import logging
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
@@ -563,6 +563,37 @@ def _in_request_context(
     return wrapped
 
 
+# asyncio holds only weak references to tasks, and ``_run_stdio`` waits
+# for these.
+_running_calls: set[asyncio.Task] = set()
+
+
+async def _run_to_the_end(
+    ctx: ServerRequestContext,
+    name: str,
+    call: Coroutine[Any, Any, types.CallToolResult],
+) -> types.CallToolResult:
+    """``call``, not cancelled when the connection closes under it, so a
+    batch is not left half stored. ``notifications/cancelled`` stops it."""
+    task = asyncio.ensure_future(call)
+    _running_calls.add(task)
+    task.add_done_callback(_running_calls.discard)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # The SDK sets this before cancelling for that notification only.
+        # No public accessor; test_call_outlives_connection.py pins it.
+        if ctx.session._request_outbound.cancel_requested.is_set():  # pyright: ignore[reportAttributeAccessIssue]
+            task.cancel()
+        elif not task.done():
+            logger.info(
+                "The client of a running %s call went away; "
+                "the call runs to its end",
+                name,
+            )
+        raise
+
+
 async def _on_call_tool(
     ctx: ServerRequestContext, params: types.CallToolRequestParams
 ) -> types.CallToolResult:
@@ -578,7 +609,9 @@ async def _on_call_tool(
                 return _tool_error(
                     f"Input validation error: {e.message}"
                 )
-        return await handle_call_tool(params.name, arguments)
+        return await _run_to_the_end(
+            ctx, params.name, handle_call_tool(params.name, arguments)
+        )
     except Exception as e:
         return _tool_error(str(e))
 
@@ -951,6 +984,9 @@ async def _run_stdio() -> None:
             init_options,
             {_STDIO_STATE: True},
         )
+        # Calls still running at EOF; the process must not end under them.
+        if _running_calls:
+            await asyncio.wait(set(_running_calls))
 
 
 def build_parser() -> argparse.ArgumentParser:
