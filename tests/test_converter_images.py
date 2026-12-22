@@ -9,12 +9,18 @@ holds a `"`) and there is no escape; a quoted `link=` value drops the link,
 so `link=` is never quoted and a comma in an http target is `%2C`.
 """
 
+import itertools
+import random
 import re
+import string
 
+import mistune
 import pytest
+from mistune.helpers import parse_link
 from mistune.util import escape_url
 
 from trac_mcp_server.converters import markdown_to_tracwiki as mod
+from trac_mcp_server.converters.common import Stash
 from trac_mcp_server.converters.markdown_to_tracwiki import (
     convert_with_warnings,
     find_list_item_splits,
@@ -145,8 +151,9 @@ def test_a_link_with_an_image_and_text_is_still_a_text_link():
 # `_stash_bracket_syntax` put NUL placeholders inside a link's title or
 # `<...>` destination, and mistune refuses a NUL there, so the link read as
 # plain text and went through unconverted, with no warning. The
-# placeholder is `\x01WKn\x01` now, and the renderer restores it in the
-# token's title and url.
+# placeholder is `\x01WK<tag>n\x01` now, and a tail that holds one is
+# parsed again from the text as typed: the link stands only if that parse
+# takes the same whole tail.
 
 
 def _link_note(title):
@@ -335,10 +342,10 @@ def test_math_in_a_title_leaves_no_sentinel(markdown):
     result = convert_with_warnings(markdown, flavor="chatgpt")
     _assert_no_sentinel(result)
     if markdown.startswith("!"):
-        assert result.text == "[[Image(a.png, alt=a, title=`x`)]]"
+        assert result.text == "[[Image(a.png, alt=a, title=( x ))]]"
     else:
         assert result.text == "[https://e.com l]"
-        assert result.warnings == [_link_note("`x`")]
+        assert result.warnings == [_link_note("( x )")]
 
 
 def test_a_lone_control_character_passes_through():
@@ -350,83 +357,103 @@ def test_a_lone_control_character_passes_through():
 
 
 def test_a_surviving_placeholder_is_refused(monkeypatch):
-    # As a stash/restore bug would leave it; typed input is refused
-    # earlier.
+    # As a stash/restore bug would leave it.
+    stash = Stash("a")
     monkeypatch.setattr(
         mod,
         "_stash_for_flavor",
-        lambda text, flavor: ("a \x01WK b", []),
+        lambda text, flavor: (f"a \x01WK{stash.tag} b", stash),
     )
     with pytest.raises(ValueError, match="unrestored placeholder"):
         markdown_to_tracwiki("a")
 
 
-# The stash hides the character that would end the link from mistune, so
-# it is deliberate that these become links: the title or destination reads
-# as the author wrote it.
-@pytest.mark.parametrize(
-    "markdown, expected, warnings",
-    [
-        ('[a](u "t `"` z")', "[wiki:u a]", [_link_note('t `"` z')]),
-        ('[a](u "t `)` z")', "[wiki:u a]", [_link_note("t `)` z")]),
-        ('[a](u "[[x\\"]]")', "[wiki:u a]", [_link_note('[[x\\"]]')]),
-        (
-            '[a](u "x [[a "b]]")',
-            "[wiki:u a]",
-            [_link_note('x [[a "b]]')],
-        ),
-    ],
-)
-def test_a_hidden_closing_character_in_a_title(
-    markdown, expected, warnings
-):
-    result = convert_with_warnings(markdown)
-    assert result.text == expected
-    assert result.warnings == warnings
+def test_the_tag_is_derived_from_the_document():
+    assert re.fullmatch(r"\d{12}", Stash("a").tag)
+    assert Stash("a").tag == Stash("a").tag != Stash("b").tag
 
 
-def test_a_hidden_closing_character_in_a_destination():
-    assert (
-        markdown_to_tracwiki("[a](<https://e.com/`a>b`/y>)")
-        == "[https://e.com/%60a%3Eb%60/y a]"
-    )
-
-
-# -- A sentinel typed in the input is refused (#336) ------------------------
+# -- Only this document's placeholders are placeholders (#336) --------------
 #
-# Restoring one raised IndexError or never ended. `no_stash` fails such a
-# test at once if the refusal regresses, so none can hang.
+# Literal output of the converter before #336.
+_TYPED = [
+    ("`q` \x01<!--x-->WK9\x01", "`q` \x01WK9\x01"),
+    ("`q` \x01<!--x-->WK0\x01", "`q` \x01WK0\x01"),
+    ("![\x01*WK9*\x01](a.png)", "[[Image(a.png, alt=\x01WK9\x01)]]"),
+    ("![\x01`WK9\x01`](a.png)", "[[Image(a.png, alt=\x01WK9\x01)]]"),
+    (
+        "`q` ![\x01*WK0*\x01](a.png)",
+        "`q` [[Image(a.png, alt=\x01WK0\x01)]]",
+    ),
+    (
+        "`q` [l](https://e.com/%01WK0%01)",
+        "`q` [https://e.com/%01WK0%01 l]",
+    ),
+    (
+        "[l](%01WK0%01) [[PageOutline]]",
+        "[wiki:%01WK0%01 l] [[PageOutline]]",
+    ),
+    ("a \x01WK0\x01 b", "a \x01WK0\x01 b"),
+    ("`\x01WK0\x01`", "`\x01WK0\x01`"),
+    ('[l](u "\x01WK0\x01")', "[wiki:u l]"),
+    ("a \x01WK9\x01 b", "a \x01WK9\x01 b"),
+    ("a \x01WK b", "a \x01WK b"),
+    ("`q` \x01&#87;K9\x01", "`q` \x01WK9\x01"),
+    (
+        "`q` ![\x01&#87;K9\x01](a.png)",
+        "`q` [[Image(a.png, alt=\x01WK9\x01)]]",
+    ),
+    ("`q` [a](<\x01&#1;WK0\x01>)", "`q` [wiki:%01WK0%01 a]"),
+    ("```\x01&#1;WK9\x01\nx\n```", "{{{#!text\nx\n}}}"),
+    ("a &#1;WK0&#1; b", "a &#1;WK0&#1; b"),
+    ("a \x01 WK b", "a \x01 WK b"),
+    ("a \x01MT0\x01 b", "a \x01MT0\x01 b"),
+]
 
-_TYPED = {
-    "prose": "a \x01WK0\x01 b",
-    "code-span": "`\x01WK0\x01`",
-    "title": '[l](u "\x01WK0\x01")',
-    "out-of-range": "a \x01WK9\x01 b",
-    "no-closer": "a \x01WK b",
-    "nul-wk": "`\x00WK0\x00`",
-    "nul-mt": "a \x00MT0\x00 b",
-    "nul-mt-code": "`\x00MT0\x00`",
-    # a reference that spells the letters
-    "ref-letter": "`q` \x01&#87;K9\x01",
-    "ref-hex-nul": "`q` \x00M&#x54;0\x00",
-    "ref-in-alt": "`q` ![\x01&#87;K9\x01](a.png)",
-    # a reference that the url and fence info decoding removes
-    "ref-removed-url": "`q` [a](<\x01&#1;WK0\x01>)",
-    "ref-removed-fence": "```\x01&#1;WK9\x01\nx\n```",
-}
+
+@pytest.fixture
+def bounded_restore(monkeypatch):
+    # A restore that stops terminating fails here instead of hanging.
+    reads = []
+
+    def read(self, index):
+        reads.append(index)
+        assert len(reads) < 1000, "the restore loop does not end"
+        return list.__getitem__(self, index)
+
+    monkeypatch.setattr(Stash, "__getitem__", read)
+
+
+@pytest.mark.parametrize("flavor", ["commonmark", "chatgpt"])
+@pytest.mark.parametrize("markdown, expected", _TYPED)
+def test_a_typed_sentinel_is_ordinary_text(
+    bounded_restore, markdown, expected, flavor
+):
+    assert markdown_to_tracwiki(markdown, flavor=flavor) == expected
+    assert (
+        convert_with_warnings(markdown, flavor=flavor).text == expected
+    )
+    find_list_item_splits(markdown, flavor=flavor)
 
 
 @pytest.fixture
 def no_stash(monkeypatch):
-    def fail(text):
-        raise AssertionError("a typed sentinel reached the stash")
+    def fail(*args):
+        raise AssertionError("a NUL reached the stash")
 
     monkeypatch.setattr(mod, "_stash_bracket_syntax", fail)
 
 
 @pytest.mark.parametrize("flavor", ["commonmark", "chatgpt"])
 @pytest.mark.parametrize(
-    "markdown", list(_TYPED.values()), ids=list(_TYPED)
+    "markdown",
+    [
+        "a \x00 b",
+        "`\x00WK0\x00`",
+        "a \x00MT0\x00 b",
+        "`\x00MT0\x00`",
+        '[l](u "\x00")',
+    ],
 )
 @pytest.mark.parametrize(
     "convert",
@@ -436,34 +463,298 @@ def no_stash(monkeypatch):
         find_list_item_splits,
     ],
 )
-def test_a_typed_sentinel_is_refused(
-    no_stash, convert, markdown, flavor
-):
-    with pytest.raises(ValueError, match="remove") as exc:
+def test_a_nul_is_refused(no_stash, convert, markdown, flavor):
+    with pytest.raises(ValueError, match="NUL") as exc:
         convert(markdown, flavor=flavor)
-    message = str(exc.value)
-    assert "U+0001" in message
-    assert "\x00" not in message
-    assert "\x01" not in message
+    assert "\x00" not in str(exc.value)
 
 
-def test_the_refusal_names_the_line():
+def test_the_nul_refusal_names_the_line():
     with pytest.raises(ValueError, match="line 3"):
-        markdown_to_tracwiki("a\n\nb \x01WK c")
+        markdown_to_tracwiki("a &#10;\r\n\r\nb \x00 c")
 
 
-@pytest.mark.parametrize("flavor", ["commonmark", "chatgpt"])
+# -- A tail the stash would stretch or cut (#336) ---------------------------
+#
+# Literal output of the converter before #336: the text stays.
+_AS_BEFORE = [
+    *(
+        (md, md)
+        for md in [
+            'See [a](u "the ` key") and [b](v "the ` key") end',
+            '![a](a.png "5` x") text ![b](b.png "6` y")',
+            "[a](<u`v>) text [b](<w`x>) end",
+            '![a](a.png "5` x") text [b](v "6` y") end',
+            '[a](u "the ` key") text ![b](b.png "the ` key") end',
+            'See [a](u "x [[ y") z]] end',
+            'See [a](u "x [wiki:y") z] end',
+            '[a](u "t `"` z")',
+            "[a](<https://e.com/`a>b`/y>)",
+            '[a](u "x [[a "b]]")',
+        ]
+    ),
+    (
+        '[a](u "` 1") b [c](v "2 `") d [e](w "3 ` 4") f',
+        '[a](u "` 1") b [c](v "2 `") d [wiki:w e] f',
+    ),
+    (
+        'See [a](u "the [[ key") and [b](v "the ]] key") end',
+        "See [wiki:u a] and [wiki:v b] end",
+    ),
+    (
+        'See [a](u "the [wiki: key") and [b](v "the ] key") end',
+        "See [wiki:u a] and [wiki:v b] end",
+    ),
+    (
+        "[a](<u[[v>) text [b](<w]]x>) end",
+        "[wiki:u%5B%5Bv a] text [wiki:w%5D%5Dx b] end",
+    ),
+    (
+        "[a](<u[wiki:v>) text [b](<w]x>) end",
+        "[a](u%5Bwiki:v) text [wiki:w%5Dx b] end",
+    ),
+    (
+        '[r]: u\n"has `x`" junk\n\n[a][r]',
+        '"has `x`" junk\n\n[wiki:u a]',
+    ),
+]
+
+
+@pytest.mark.parametrize("markdown, expected", _AS_BEFORE)
+def test_a_tail_that_is_no_link_as_typed_stays(markdown, expected):
+    assert markdown_to_tracwiki(markdown) == expected
+
+
+# Links as typed: the `)` is inside the quotes, and the quote is escaped.
+@pytest.mark.parametrize("title", ["t `)` z", '[[x\\"]]'])
+def test_a_title_that_only_the_stash_made_unreadable(title):
+    result = convert_with_warnings(f'[a](u "{title}")')
+    assert result.text == "[wiki:u a]"
+    assert result.warnings == [_link_note(title.replace("\\", ""))]
+
+
 @pytest.mark.parametrize(
     "markdown",
+    ['["a"](u "t `"` z")', '["a"](u "the ` x") [b](v "` y")'],
+)
+def test_the_bracket_rules_agree_about_a_rejected_tail(markdown):
+    assert markdown_to_tracwiki(markdown) == "!" + markdown
+
+
+# -- The url and title are mistune's own for the typed text (#336) ----------
+
+_DEST = "https://e.com/"
+_RAW_DESTINATIONS = [
+    "`x`",
+    "`a\\_b`",
+    "`x\\`",
+    "`x\\\\`",
+    "`x\\\\\\`",
+    "`` x\\ ``",
+    "\\[[BR]]",
+    "\\\\[[BR]]",
+    "\\[wiki:Foo]",
+    "%5C[[BR]]",
+    "%5C`x`",
+    "%01WK0%01`x`",
+    "&amp;`x`",
+    "`&amp;`",
+    "`\\[[BR]]`",
+    "[[a `b\\_c` d]]",
+    "\\`x`",
+]
+_RAW_TITLES = [
+    "x `a\\_b` y",
+    "x `a\\` y",
+    "x `a\\\\` y",
+    "x \\[[BR]] y",
+    "x \\\\[[BR]] y",
+    "x \\[wiki:Foo]",
+    "[[a `b\\_c`]]",
+    "100\\% `x`",
+    "%5C`x`",
+    "\\`x` y",
+    "`` a\\ ``",
+]
+_RAW_TAILS = [f'<{_DEST}{d}> "t"' for d in _RAW_DESTINATIONS] + [
+    f'{_DEST} "{t}"' for t in _RAW_TITLES
+]
+
+
+@pytest.mark.parametrize(
+    "markdown", ["[l]({})", "[l][r]\n\n[r]: {}"], ids=["inline", "ref"]
+)
+@pytest.mark.parametrize("tail", _RAW_TAILS)
+def test_url_and_title_equal_mistunes_on_the_typed_text(markdown, tail):
+    attrs, end = parse_link(tail + ")", 0)
+    assert end == len(tail) + 1
+    result = convert_with_warnings(markdown.format(tail))
+    assert result.text == f"[{attrs['url']} l]"
+    # `<https://...` also reads as an HTML tag to that check.
+    assert [
+        w for w in result.warnings if not w.startswith("HTML tags")
+    ] == [_link_note(attrs["title"])]
+
+
+@pytest.mark.parametrize(
+    "markdown, expected",
     [
-        # no reference decodes to U+0001, so this forms no sentinel
-        "a &#1;WK0&#1; b",
-        "a \x01 WK b",
-        "a \x01MT0\x01 b",
+        (
+            '![a](a.png "x `a\\_b` y")',
+            "[[Image(a.png, alt=a, title=x `a_b` y)]]",
+        ),
+        ("[l](<`x\\`>)", "[wiki:%60x%60 l]"),
+        (
+            "[l](<https://e.com/\\[[BR]]/y>)",
+            "[https://e.com/%5B%5BBR%5D%5D/y l]",
+        ),
     ],
 )
-def test_what_is_no_sentinel_passes_through(markdown, flavor):
-    assert markdown_to_tracwiki(markdown, flavor=flavor) == markdown
+def test_escapes_at_the_edge_of_a_stashed_span(markdown, expected):
+    assert markdown_to_tracwiki(markdown) == expected
+
+
+@pytest.mark.parametrize(
+    "markdown, expected",
+    [
+        (
+            "[l](<https://en.wikipedia.org/wiki/Foo_\\(bar\\)>)",
+            "[https://en.wikipedia.org/wiki/Foo_(bar) l]",
+        ),
+        (
+            "[l][r]\n\n[r]: <https://e.com/Foo_\\(bar\\)>",
+            "[https://e.com/Foo_(bar) l]",
+        ),
+        (
+            "![a](<Foo_\\(bar\\).png>)",
+            "[[Image(Foo_(bar).png, alt=a)]]",
+        ),
+        (
+            "[l](<https://e.com/[[x \\(y\\)>) \\(z\\)",
+            "[https://e.com/%5B%5Bx%20(y) l] `z`",
+        ),
+    ],
+)
+def test_a_formula_in_a_destination_is_the_typed_text(
+    markdown, expected
+):
+    assert markdown_to_tracwiki(markdown, flavor="chatgpt") == expected
+
+
+# -- No text is lost, over generated input (#336) ---------------------------
+
+_NOISE = [
+    "`",
+    "`",
+    "`",
+    "[[",
+    "]]",
+    "[wiki:",
+    "]",
+    '"',
+    '"',
+    "'",
+    "\\",
+    "<",
+    ">",
+    "(",
+    ")",
+    " ",
+    " ",
+    " ",
+]
+# (template, number of leading slots that are not written inside a title)
+_FRAGMENTS = [
+    ('[{}]({} "{}{}{}")', 2),
+    ('![{}]({} "{}{}{}")', 2),
+    ("[{}](<{}{}{}{}>)", 5),
+    ("[{}]({}{}{}{})", 5),
+    ("[{}][r{{use}}] {}{}{}{}", 5),
+    ('\n\n[r{{own}}]: {} "{}{}{}{}"\n\n', 1),
+    ("{}{}{}{}{}", 5),
+]
+
+
+def _generated_documents(count=3000, seed=336):
+    """`(markdown, words written inside a title)`, seeded."""
+    rng = random.Random(seed)
+    for _ in range(count):
+        supply = (f"zq{letter}j" for letter in string.ascii_lowercase)
+        parts = []
+        # One label per definition: of two with one label, mistune drops
+        # the second, words and all.
+        definitions = itertools.count()
+        titled = set()
+        for _ in range(rng.randint(2, 4)):
+            fragment, plain = rng.choice(_FRAGMENTS)
+            words = [next(supply) for _ in range(fragment.count("{}"))]
+            titled.update(words[plain:])
+            slots = [
+                w + (rng.choice(_NOISE) if rng.random() < 0.6 else "")
+                for w in words
+            ]
+            if "{{own}}" in fragment:
+                fragment = fragment.replace(
+                    "{{own}}", str(next(definitions))
+                )
+            fragment = fragment.replace(
+                "{{use}}", str(rng.randrange(2))
+            )
+            parts.append(fragment.format(*slots))
+        yield rng.choice([" ", " x ", "\n"]).join(parts), titled
+
+
+def _words_mistune_may_drop(markdown):
+    """Words that mistune, reading the typed text, puts where nothing
+    shows them as text: a title, a reference definition or label, the url
+    of a link inside an image's alt."""
+    env_tokens, state = mistune.create_markdown(renderer=None).parse(
+        markdown
+    )
+    hidden = []
+
+    def walk(tokens, in_alt=False):
+        for token in tokens:
+            attrs = token.get("attrs") or {}
+            hidden.append(attrs.get("title") or "")
+            hidden.append(token.get("label") or "")
+            if in_alt:
+                hidden.append(attrs.get("url") or "")
+            walk(
+                token.get("children") or [],
+                in_alt or token.get("type") == "image",
+            )
+
+    walk(env_tokens)
+    for ref in state.env["ref_links"].values():
+        hidden += [ref["url"], ref["label"], ref.get("title") or ""]
+    return set(re.findall(r"zq[a-z]j", " ".join(hidden)))
+
+
+def test_no_word_is_lost():
+    lost = []
+    for markdown, titled in _generated_documents():
+        result = convert_with_warnings(markdown)
+        kept = " ".join(
+            [result.text]
+            + [w for w in result.warnings if w.startswith("Image")]
+        )
+        if "[[Image(" in result.text:
+            # An image's alt is plain text: a link in it drops its url.
+            for opened in re.finditer(r"\]\(", markdown):
+                attrs = parse_link(markdown, opened.end())[0] or {}
+                titled |= set(
+                    re.findall(r"zq[a-z]j", attrs.get("url", ""))
+                )
+        missing = (
+            set(re.findall(r"zq[a-z]j", markdown))
+            - set(re.findall(r"zq[a-z]j", kept))
+            - _words_mistune_may_drop(markdown)
+            - titled
+        )
+        if missing:
+            lost.append((markdown, result.text, sorted(missing)))
+    assert not lost, (len(lost), lost[:5])
 
 
 # -- The stash still protects, and no false link appears (#336 review) ------

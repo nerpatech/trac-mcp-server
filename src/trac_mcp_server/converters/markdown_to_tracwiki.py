@@ -4,19 +4,22 @@ import bisect
 import html.entities
 import re
 from collections.abc import Callable, Mapping
+from types import FunctionType
 from typing import Any, Literal, cast
 
 import mistune
-from mistune.helpers import parse_link, parse_link_label, unescape_char
-from mistune.util import escape_url, unikey
+from mistune._inline import links as mistune_links
+from mistune.helpers import parse_link, parse_link_label
+from mistune.plugins import Plugin
+from mistune.util import unikey
 
 from .common import (
     _LIST_MARKER_RE,
     SCHEME_RE,
     TRACLINK_SCHEMES,
     ConversionResult,
+    Stash,
     fence_processor,
-    stash_placeholder,
     trac_continuation_bound,
 )
 from .flavors import (
@@ -184,13 +187,6 @@ def _fence_body_depth_problem(code: str) -> tuple[str, int, str] | None:
         return ("unclosed", number, line)
     return None
 
-
-# Sentinel used by `_stash_bracket_syntax`/`_restore_bracket_syntax`
-# (`common.stash_placeholder`). `\x01`, not NUL: mistune refuses a NUL in a
-# link title or `<...>` destination (ticket #336).
-_PLACEHOLDER_RE = re.compile(r"\x01WK(\d+)\x01")
-# The same sentinel as mistune's `escape_url` leaves it in a link's url.
-_URL_PLACEHOLDER_RE = re.compile(r"%01WK(\d+)%01")
 
 # Bare inline code span (`` `...` ``) typed directly in the Markdown
 # source. Stashed the same way `[[...]]` is below -- must run on the raw
@@ -588,7 +584,7 @@ def _unescape_camelcase(text: str) -> str:
     return _CAMELCASE_ESCAPE_RE.sub("", text)
 
 
-def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
+def _stash_bracket_syntax(markdown_text: str) -> tuple[str, Stash]:
     """Replace `[[...]]` spans with sentinel placeholders.
 
     Must run on the *raw* Markdown source, before mistune parses it.
@@ -611,11 +607,10 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
     so a double-bracket span never has its own outer brackets mistaken for
     the single-bracket form's opening/closing pair.
     """
-    placeholders: list[str] = []
+    placeholders = Stash(markdown_text)
 
     def stash_literal(m: re.Match[str]) -> str:
-        placeholders.append(m.group(0))
-        return stash_placeholder(len(placeholders) - 1)
+        return placeholders.add(m.group(0))
 
     def stash_code_span(m: re.Match[str]) -> str:
         # Only the body is hidden; the backtick runs (and, for N > 1, the
@@ -631,8 +626,7 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
             and body.strip(" ")
         ):
             lead, trail, body = " ", " ", body[1:-1]
-        placeholders.append(body)
-        hidden = stash_placeholder(len(placeholders) - 1)
+        hidden = placeholders.add(body)
         return f"{ticks}{lead}{hidden}{trail}{ticks}"
 
     text = _CODE_SPAN_RE.sub(stash_code_span, markdown_text)
@@ -641,113 +635,149 @@ def _stash_bracket_syntax(markdown_text: str) -> tuple[str, list[str]]:
     return text, placeholders
 
 
-# A placeholder of this converter's own, or of the flavour's math pass
-# (`flavors._protect_math`), as far as it can be told from its first bytes.
-_TYPED_SENTINEL_RE = re.compile(r"\x01WK|\x00(?:WK|MT)")
-
-
-def _reject_typed_sentinel(markdown_text: str) -> None:
-    """Raise ValueError for input that holds a placeholder-shaped sentinel
-    (ticket #336): restoring one raised IndexError or never ended.
-
-    The text is also read with its character references decoded, since a
-    reference can spell the letters (`text()`, an image's alt: the decoder
-    of `_choose_sentinels`), and since `html.unescape`, which mistune runs
-    on a url and a fence's info string, drops a reference to a control
-    character and so joins what stood around it."""
-    views = [markdown_text]
-    if "&" in markdown_text:
-        views.append(_CHAR_REF_RE.sub(_decode_char_ref, markdown_text))
-        views.append(html.unescape(markdown_text))
-    for view in views:
-        found = _TYPED_SENTINEL_RE.search(view)
-        if found:
-            line = view.count("\n", 0, found.start()) + 1
-            raise ValueError(
-                "markdown_to_tracwiki: the input holds a control "
-                f"character (U+{ord(found.group(0)[0]):04X}) right before "
-                f"'{found.group(0)[1:]}' on line {line}, as typed or once "
-                "character references are decoded. The converter uses "
-                "U+0001 and U+0000 there for its own placeholders: remove "
-                "the control character."
-            )
+def _reject_nul(markdown_text: str) -> None:
+    """Raise ValueError for input holding U+0000 (ticket #336): Trac
+    cannot store it, and the flavour's math pass uses it for its own
+    placeholders (`flavors._protect_math`)."""
+    at = markdown_text.find("\x00")
+    if at != -1:
+        line = len(re.findall(r"\r\n|\r|\n", markdown_text[:at])) + 1
+        raise ValueError(
+            "markdown_to_tracwiki: the input holds a NUL character "
+            f"(U+0000) on line {line}, which Trac cannot store; remove it."
+        )
 
 
 def _stash_for_flavor(
     markdown_text: str, flavor: str
-) -> tuple[str, list[str]]:
+) -> tuple[str, Stash]:
     """`_stash_bracket_syntax`, with the flavour's own syntax (ChatGPT's
     math) kept out of its reach: protected first, put back after, so the
     parser's flavour rules see it whole (#216). For the default flavour
-    this is `_stash_bracket_syntax`. Raises ValueError for a typed
-    sentinel (`_reject_typed_sentinel`)."""
-    _reject_typed_sentinel(markdown_text)
+    this is `_stash_bracket_syntax`. Raises ValueError for a NUL."""
+    _reject_nul(markdown_text)
     protected, saved = protect_syntax(markdown_text, flavor)
     stashed, placeholders = _stash_bracket_syntax(protected)
     if saved:
         # A stashed span holds the math as written; the text proper gets
         # an inline formula hidden as one more placeholder (#216).
-        placeholders = [restore_syntax(p, saved) for p in placeholders]
+        placeholders[:] = [
+            restore_syntax(p, saved) for p in placeholders
+        ]
         stashed = restore_syntax(stashed, saved, hide=placeholders)
     return stashed, placeholders
 
 
-def _restore_bracket_syntax(text: str, placeholders: list[str]) -> str:
-    """Restore sentinels stashed by `_stash_bracket_syntax` after rendering.
-
-    A placeholder's own stored text can itself contain another sentinel:
-    `_stash_bracket_syntax` stashes code spans before `[[...]]` and
-    single-bracket links, so a code span quoted *inside* one of those
-    (e.g. ``[[html(<code>`{{{-}}}`)]]``) is already a placeholder by the
-    time the outer span is stashed, and that inner sentinel becomes part
-    of the outer span's own stored text. A single non-recursive
-    substitution pass leaves it behind -- a raw sentinel in the final
-    output (ticket #91). Looping until no sentinel remains resolves any
-    nesting depth; a stashed span can only ever contain a placeholder
-    from an *earlier* pass (never itself or a later one), so each pass
-    strictly reduces what is left and this always terminates.
-    """
-
-    def restore(m: re.Match[str]) -> str:
-        return placeholders[int(m.group(1))]
-
-    while _PLACEHOLDER_RE.search(text):
-        text = _PLACEHOLDER_RE.sub(restore, text)
-    return text
+def _restore_bracket_syntax(text: str, placeholders: Stash) -> str:
+    """Restore sentinels stashed by `_stash_bracket_syntax` after rendering
+    (`Stash.restore`)."""
+    return placeholders.restore(text)
 
 
-def _restore_link_attrs(
-    token: dict[str, Any], placeholders: list[str]
-) -> dict[str, Any]:
-    """A copy of a `link` or `image` token with the stashed text put back
-    in its title and url, so that everything reading them sees what was
-    written (ticket #336).
+# -- Ticket #336: a link's `(...)` tail and a reference definition are
+# parsed from the stashed text, where a stashed span hides whatever it
+# holds: two unpaired backticks hide the quote that ends a title, and the
+# link ran on over the text behind it. So one that holds a placeholder is
+# parsed again from the text as typed, with mistune's own parser: it stands
+# only if that takes the same whole span, and its url and title are those
+# of the second parse. Only the span is restored, so the cost stays linear.
 
-    A title holds the sentinel as is. A url holds it percent-encoded by
-    mistune's `escape_url`; each is replaced by the stashed text put
-    through what mistune does to a destination, so the url is the one
-    mistune gives for the raw text. A `%01WK<n>%01` with no stash entry
-    was typed, and is left alone."""
-    attrs = dict(token.get("attrs") or {})
 
-    def restore_url(m: re.Match[str]) -> str:
-        # A typed `%01WK<n>%01` with n inside the table is replaced too.
-        if int(m.group(1)) >= len(placeholders):
-            return m.group(0)
-        original = _restore_bracket_syntax(
-            stash_placeholder(int(m.group(1))), placeholders
+def _typed_parse_link(placeholders: Stash) -> Callable[..., Any]:
+    """mistune's `helpers.parse_link` (the tail after a `](`), checked
+    against the typed text."""
+
+    def parse(src: str, pos: int, **kwargs: Any) -> Any:
+        attrs, end = parse_link(src, pos, **kwargs)
+        if end is None or not placeholders.pattern.search(
+            src, pos, end
+        ):
+            return attrs, end
+        typed = placeholders.restore(src[pos:end], as_typed=True)
+        attrs, typed_end = parse_link(typed, 0, **kwargs)
+        if typed_end != len(typed):
+            return None, None
+        return attrs, end
+
+    return parse
+
+
+def _link_close_with(parse: Callable[..., Any]) -> Callable[..., int]:
+    """mistune's `link_close` rule with `parse` as its `parse_link`. The
+    rule reads that name from its module, so its two functions are rebuilt
+    over a copy of the module's globals; the module itself is untouched."""
+    scope = dict(vars(mistune_links), parse_link=parse)
+    for name in ("_close_bracket", "parse_link_close"):
+        function = getattr(mistune_links, name)
+        scope[name] = FunctionType(
+            function.__code__, scope, name, function.__defaults__
         )
-        return escape_url(unescape_char(original))
+    return cast("Callable[..., int]", scope["parse_link_close"])
 
-    if "url" in attrs:
-        attrs["url"] = _URL_PLACEHOLDER_RE.sub(
-            restore_url, attrs["url"]
+
+def _typed_ref_link(
+    placeholders: Stash,
+) -> Callable[[Any, re.Match[str], Any], int | None]:
+    """mistune's `ref_link` rule (a reference definition), checked against
+    the typed text. One that is none as typed is read with a NUL for each
+    placeholder, which mistune refuses in a title or destination: the
+    definition without its title, or no definition."""
+
+    def rule(block: Any, m: re.Match[str], state: Any) -> int | None:
+        last = state.last_token()
+        if last and last["type"] == "paragraph":
+            # A paragraph's next line, not a definition.
+            return block.parse_ref_link(m, state)
+        refs = state.env["ref_links"]
+        key = unikey(m.group("reflink_1"))
+        known = key in refs
+        end = block.parse_ref_link(m, state)
+        if end is None or not placeholders.pattern.search(
+            state.src, m.end(), end
+        ):
+            return end
+        if not known:
+            refs.pop(key, None)
+        head = state.src[m.start() : m.end()]
+        tail = state.src[m.end() : end]
+        for typed, whole in (
+            (placeholders.restore(tail, as_typed=True), True),
+            (placeholders.pattern.sub("\x00", tail), False),
+        ):
+            probe = block.state_cls()
+            probe.process(head + typed)
+            match = block.compile_sc(["ref_link"]).match(probe.src)
+            probe_end = block.parse_ref_link(match, probe)
+            if probe_end is None or (
+                whole and probe_end != len(probe.src)
+            ):
+                continue
+            data = probe.env["ref_links"].get(key)
+            if data is not None and not known:
+                refs[key] = data
+            return end if whole else m.start() + probe_end
+        return None
+
+    return rule
+
+
+def _typed_tails(placeholders: Stash) -> Plugin:
+    """mistune plugin: the two checks above for one document's stash."""
+    parse = _typed_parse_link(placeholders)
+
+    def plugin(md: Any) -> None:
+        md.inline.register("link_close", None, _link_close_with(parse))
+        md.block.register(
+            "ref_link", None, _typed_ref_link(placeholders)
         )
-    if attrs.get("title"):
-        attrs["title"] = _restore_bracket_syntax(
-            attrs["title"], placeholders
+        # For `_link_forms_at`, which has only the inline state.
+        md.before_parse_hooks.append(
+            lambda md, state: state.env.update(
+                tracwiki_parse_link=parse
+            )
         )
-    return {**token, "attrs": attrs}
+
+    return plugin
 
 
 # The TracLink resolver allowlist and `scheme:target` pattern live in
@@ -980,10 +1010,8 @@ def _link_forms_at_uncached(
         if close is None:
             return False
         label, end = None, close + 1
-    if (
-        src.startswith("(", end)
-        and parse_link(src, end + 1)[1] is not None
-    ):
+    parse = state.env.get("tracwiki_parse_link", parse_link)
+    if src.startswith("(", end) and parse(src, end + 1)[1] is not None:
         return True
     refs = state.env.get("ref_links")
     if not refs:
@@ -1740,7 +1768,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
     def __init__(
         self,
         heading_anchors: bool = False,
-        placeholders: list[str] | None = None,
+        placeholders: Stash | None = None,
         sentinels: str = _DEFAULT_SENTINELS,
     ):
         """Initialize renderer with state tracking for table rendering.
@@ -1754,7 +1782,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
                 reference.
             placeholders: The sentinel table built by `_stash_bracket_syntax`
                 for the document being rendered, if any. `heading()` needs it
-                to resolve a `\\x01WKn\\x01` sentinel (code span, `[[...]]`,
+                to resolve a `\\x01WK<tag>n\\x01` sentinel (code span, `[[...]]`,
                 or single-bracket link body) back to real text before
                 slugifying -- the global restore pass that undoes stashing
                 for everything else only runs once, after the whole document
@@ -1770,7 +1798,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         self.notes: "list[str]" = []
         self._heading_anchors = heading_anchors
         self._placeholders = (
-            placeholders if placeholders is not None else []
+            placeholders if placeholders is not None else Stash()
         )
         # Track column alignments for current table
         self._table_alignments: list[str | None] = []
@@ -2129,8 +2157,7 @@ class TracWikiRenderer(mistune.BaseRenderer):
         markup = code_span_markup(
             _restore_bracket_syntax(text, self._placeholders)
         )
-        self._placeholders.append(markup)
-        return stash_placeholder(len(self._placeholders) - 1)
+        return self._placeholders.add(markup)
 
     def inline_math(self, text: str) -> str:
         """Render inline math from a flavour's math rule (#216).
@@ -2715,8 +2742,8 @@ class TracWikiRenderer(mistune.BaseRenderer):
             return None
         attrs = token.get("attrs") or {}
         url = attrs.get("url", "")
-        image = _restore_link_attrs(children[0], self._placeholders)
-        image_attrs = image["attrs"]
+        image = children[0]
+        image_attrs = image.get("attrs") or {}
         if (
             not _link_is_bracket(url)
             or _macro_value(image_attrs.get("url", "")) is None
@@ -2882,9 +2909,6 @@ class TracWikiRenderer(mistune.BaseRenderer):
         # Get the token type
         token_type: str = token.get("type") or ""
         func = self._get_method(token_type)
-        # Before anything reads a url or title (ticket #336).
-        if token_type in ("link", "image"):
-            token = _restore_link_attrs(token, self._placeholders)
         attrs = token.get("attrs")
 
         if token_type == "link":
@@ -3418,7 +3442,11 @@ def _render_markdown(
     )
     markdown = mistune.create_markdown(
         renderer=renderer,
-        plugins=[*_MISTUNE_PLUGINS, *flavor_plugins(flavor)],
+        plugins=[
+            *_MISTUNE_PLUGINS,
+            *flavor_plugins(flavor),
+            _typed_tails(placeholders),
+        ],
     )
 
     # Parse and render
@@ -3446,11 +3474,10 @@ def _render_markdown(
     result = re.sub(r"\n{3,}", "\n\n", result)
     result = result.rstrip("\n")
 
-    if "\x00" in result or "\x01WK" in result:
+    if "\x00" in result or f"\x01WK{placeholders.tag}" in result:
         raise ValueError(
-            "markdown_to_tracwiki: unrestored placeholder sentinel (NUL "
-            "byte or `\\x01WK`) survived to converter output -- a "
-            "stash/restore pass "
+            "markdown_to_tracwiki: unrestored placeholder sentinel "
+            "survived to converter output -- a stash/restore pass "
             "has a bug; failing loudly instead of emitting corrupted "
             "content (see ticket #51)"
         )
@@ -3717,7 +3744,11 @@ def find_list_item_splits(
     stashed, placeholders = _stash_for_flavor(markdown_text, flavor)
     parse = mistune.create_markdown(
         renderer=None,
-        plugins=[*_MISTUNE_PLUGINS, *flavor_plugins(flavor)],
+        plugins=[
+            *_MISTUNE_PLUGINS,
+            *flavor_plugins(flavor),
+            _typed_tails(placeholders),
+        ],
     )
     # renderer=None makes mistune return its AST: a list of token dicts.
     tokens = cast("list[dict[str, Any]]", parse(stashed))
