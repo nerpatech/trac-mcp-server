@@ -1685,20 +1685,58 @@ def test_271_batch_update_attachment_lookup_goes_through_run_sync_limited():
     client.list_ticket_attachments.assert_not_called()
 
 
-def test_271_two_items_on_one_ticket_do_not_refuse_the_second_comment_ref():
-    """Each item reads the changelog before either writes, and every
-    `ticket.update` consumes a comment number, so with two items on a
-    ticket holding 3 comments the second item may be comment 5."""
-    client = _client("<p>\nSee comment:5 for context.\n</p>\n")
-    client.get_ticket_changelog = MagicMock(
-        return_value=_three_comment_changelog()
-    )
+def test_308_two_items_on_one_ticket_each_see_the_writes_before_them():
+    """Items for one ticket run in order (ticket #308), so each reads the
+    changelog after the previous write: on a ticket holding 3 comments,
+    the second item may cite the first's comment:4, and the first may
+    not cite the second's comment:5."""
 
-    result = _batch_update_on_one_ticket(
-        client, [(5, "A"), (5, "See comment:5 for context.")]
-    )
+    def run_batch(comments):
+        client = _client()
+        changelog = _three_comment_changelog()
+        client.get_ticket_changelog = MagicMock(
+            side_effect=lambda _tid: list(changelog)
+        )
+        client.wiki_to_html.side_effect = lambda content: (
+            f"<p>\n{content}\n</p>\n"
+        )
+        lookups = _lookups_then(client, None)
 
+        def run(fn, *args, **kwargs):
+            if fn is client.update_ticket:
+                changelog.append(
+                    [
+                        "2026-09-02 00:00:00",
+                        "alice",
+                        "comment",
+                        str(len(changelog) + 1),
+                        args[1],
+                    ]
+                )
+            return lookups(fn, *args, **kwargs)
+
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_batch.run_sync_limited"
+        ) as run_sync:
+            run_sync.side_effect = run
+            return asyncio.run(
+                _handle_batch_update(
+                    client,
+                    {
+                        "updates": [
+                            {"ticket_id": 5, "comment": c}
+                            for c in comments
+                        ]
+                    },
+                )
+            )
+
+    result = run_batch(["A", "See comment:4 for context."])
     assert "2/2 succeeded" in _text(result), _text(result)
+
+    result = run_batch(["See comment:5 for context.", "B"])
+    assert "1/2 succeeded" in _text(result), _text(result)
+    assert "dangling_comment_ref" in _text(result)
 
 
 def test_271_one_item_on_a_ticket_still_refuses_the_number_after_its_own():
@@ -1732,7 +1770,7 @@ def test_271_an_item_without_a_ticket_id_is_not_counted_as_a_write():
     ]
 
 
-def test_271_known_comment_numbers_counts_pending_writes():
+def test_271_known_comment_numbers_adds_exactly_the_next_number():
     from trac_mcp_server.mcp.tools.write_gate import (
         known_comment_numbers,
     )
@@ -1744,9 +1782,6 @@ def test_271_known_comment_numbers_counts_pending_writes():
     assert asyncio.run(known_comment_numbers(client, 1)) == frozenset(
         {1, 2, 3}
     )
-    assert asyncio.run(
-        known_comment_numbers(client, 1, pending_writes=3)
-    ) == frozenset({1, 2, 3, 4, 5})
 
 
 # ---------------------------------------------------------------------

@@ -1384,12 +1384,11 @@ class TracClient:
                 write if the ticket was touched since ``base_ts`` was read
                 (see ``TicketUpdateConflict`` below). When omitted, this
                 method mints its own token from a fresh ``ticket.get``
-                immediately before writing, which *cannot* fail the check
-                -- it matches by construction and only guards against a
-                change landing in the instant between that read and the
-                write, not anything since the caller's own read (ticket
-                #50). Kept for backward compatibility; prefer passing
-                ``base_ts``.
+                immediately before writing, which only guards against a
+                change landing between that read and the write (Trac then
+                refuses it), not anything since the caller's own read
+                (ticket #50). Kept for backward compatibility; prefer
+                passing ``base_ts``.
 
         Returns:
             Updated ticket data [id, created, modified, attributes]
@@ -1419,7 +1418,8 @@ class TracClient:
             update_attrs["_ts"] = str(base_ts)
         else:
             # Legacy fallback: mint a token immediately before writing.
-            # This can never trip the lock -- see the docstring.
+            # It trips the lock only if another write lands between
+            # this read and the update -- see the docstring.
             ticket_data = self._rpc_request("ticket", "get", ticket_id)
             if (
                 not isinstance(ticket_data, list)

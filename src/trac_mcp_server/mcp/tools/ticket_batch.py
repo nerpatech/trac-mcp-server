@@ -8,7 +8,6 @@ infrastructure.
 """
 
 import logging
-from collections import Counter
 from typing import Any
 
 import mcp.types as types
@@ -102,7 +101,7 @@ TICKET_BATCH_TOOLS = [
     ),
     types.Tool(
         name="ticket_batch_update",
-        description="Update multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Comments are TracWiki and are stored byte-for-byte. A status change needs `action` per item, like ticket_update (e.g. action='resolve' with resolution='fixed', or action='reopen'): an item with a status, a non-empty resolution or action_* keys but no action is refused, and nothing is written for it (resolution=\"\" alone is allowed and clears a stale resolution).",
+        description="Update multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Items for the same ticket are applied one after another in the order given. Comments are TracWiki and are stored byte-for-byte. A status change needs `action` per item, like ticket_update (e.g. action='resolve' with resolution='fixed', or action='reopen'): an item with a status, a non-empty resolution or action_* keys but no action is refused, and nothing is written for it (resolution=\"\" alone is allowed and clears a stale resolution).",
         annotations=types.ToolAnnotations(
             readOnlyHint=False,
             destructiveHint=False,
@@ -453,14 +452,6 @@ async def _handle_batch_update(
     if format_error is not None:
         return format_error
 
-    # Ticket #271: every ticket.update consumes a comment number, and the
-    # items run concurrently in an undefined order, so an item may be
-    # any of the Nth writes to its ticket. Items without a ticket_id
-    # write nothing and are not counted.
-    writes_per_ticket = Counter(
-        u.get("ticket_id") for u in updates if u.get("ticket_id")
-    )
-
     async def _update_one(update_data: dict) -> dict[str, Any]:
         ticket_id = update_data.get("ticket_id")
         if not ticket_id:
@@ -486,7 +477,6 @@ async def _handle_batch_update(
             args,
             recheck_with="ticket_render_check",
             ticket_id=ticket_id,
-            pending_writes=writes_per_ticket[ticket_id],
             runner=run_sync_limited,
         )
         if gated.refused:
@@ -542,7 +532,32 @@ async def _handle_batch_update(
                 "error": str(e),
             }
 
-    results = await gather_limited([_update_one(u) for u in updates])
+    # Items for one ticket run one after another in the order given;
+    # different tickets run in parallel. Two concurrent writes to a
+    # ticket read the same `_ts`, and Trac refuses the second as a
+    # mid-air collision (Trac #308). An item without a ticket_id writes
+    # nothing and is its own group.
+    groups: dict[Any, list[int]] = {}
+    for index, update in enumerate(updates):
+        key = update.get("ticket_id") or ("no id", index)
+        groups.setdefault(key, []).append(index)
+
+    results: list[dict[str, Any]] = [{}] * len(updates)
+
+    async def _update_group(indices: list[int]) -> None:
+        # Every item is attempted: _update_one can raise out of the
+        # gate, so the first such error waits until the group is done.
+        first_error: Exception | None = None
+        for index in indices:
+            try:
+                results[index] = await _update_one(updates[index])
+            except Exception as e:
+                if first_error is None:
+                    first_error = e
+        if first_error is not None:
+            raise first_error
+
+    await gather_limited([_update_group(g) for g in groups.values()])
 
     updated = [r for r in results if "error" not in r]
     failed = [r for r in results if "error" in r]
