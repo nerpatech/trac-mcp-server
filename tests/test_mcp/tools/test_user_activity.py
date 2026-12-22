@@ -695,6 +695,41 @@ def test_a_name_in_the_wrong_case_names_the_stored_one():
     assert out["other_case_usernames"] == ["alice"]
 
 
+def test_a_signed_in_name_in_another_case_names_the_stored_one():
+    """With [trac] ignore_auth_case Trac stores the claim's Alice as alice."""
+    client = FakeClient(
+        bearer_token=jwt({"preferred_username": "Alice"})
+    )
+    out = call(
+        client, date_from="2026-11-05", time_zone="Europe/Berlin"
+    )
+    assert out["username"] == "Alice" and out["total"] == 0
+    assert out["other_case_usernames"] == ["alice"]
+
+
+@pytest.mark.parametrize(
+    ("name", "complete"), [("alice", False), ("Alice", True)]
+)
+def test_unreadable_creation_time_counts_for_the_exact_name_only(
+    name, complete
+):
+    client = FakeClient()
+    client.logs = {}
+    client.search_tickets = lambda query: (
+        [11] if query.startswith("reporter=") else []
+    )
+    client.get_tickets = lambda ids: {
+        i: [i, "garbage", "garbage", {"reporter": "alice"}] for i in ids
+    }
+    out = call(
+        client,
+        date_from="2026-11-05",
+        username=name,
+        include_wiki=False,
+    )
+    assert out["total"] == 0 and out["complete"] is complete
+
+
 def test_no_other_case_names_is_an_empty_list():
     out = call(
         FakeClient(),

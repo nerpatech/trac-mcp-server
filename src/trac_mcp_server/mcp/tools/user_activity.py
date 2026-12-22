@@ -98,7 +98,9 @@ USER_ACTIVITY_TOOLS = [
             "include_wiki=false, or the call is refused with "
             "permission_denied. User names are compared exactly; "
             "other_case_usernames lists names differing only by case that "
-            "have entries in the period."
+            "have entries in the period. If one of them is the account "
+            "meant (Trac may store the signed-in name in lower case), "
+            "call again with it as username."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
