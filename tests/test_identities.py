@@ -7,18 +7,18 @@ test_instances.py, next to the rest of the registry's behaviour.
 """
 
 from contextlib import contextmanager
-from types import SimpleNamespace
 
 import pytest
-from mcp.server.lowlevel.server import request_ctx
 from starlette.applications import Starlette
 from starlette.requests import Request
 
 from trac_mcp_server.instances import (
     IDENTITIES_CONFIGURED_STATE,
+    MISSING_REQUEST,
     Identity,
     IdentityRequiredError,
     caller_identity,
+    current_request,
     load_identities,
 )
 
@@ -214,16 +214,14 @@ class TestLoadIdentities:
 
 class TestCallerIdentity:
     def test_outside_a_request_returns_none(self):
-        """No request_ctx has ever been set in this process/thread --
-        request_ctx.get() raises LookupError, which must be swallowed."""
+        """``current_request`` has never been set here: its default."""
         assert caller_identity() is None
 
 
 @contextmanager
 def _in_request(*, identities_configured: bool | None, **scope_extra):
-    """Run with ``request_ctx`` set the way the mcp SDK sets it over http:
-    ``context.request`` is the Starlette ``Request`` for the in-flight
-    message, whose scope carries the app and whatever the auth
+    """Run with ``current_request`` set the way the server sets it over
+    http: the Starlette ``Request`` for the in-flight message, whose scope carries the app and whatever the auth
     middleware stashed. ``identities_configured=None`` leaves the app's
     state untouched (an app that never declared the flag)."""
     app = Starlette()
@@ -234,11 +232,11 @@ def _in_request(*, identities_configured: bool | None, **scope_extra):
             identities_configured,
         )
     scope = {"type": "http", "headers": [], "app": app, **scope_extra}
-    token = request_ctx.set(SimpleNamespace(request=Request(scope)))  # type: ignore[arg-type]
+    token = current_request.set(Request(scope))
     try:
         yield
     finally:
-        request_ctx.reset(token)
+        current_request.reset(token)
 
 
 _ALICE = Identity(name="alice", username="a", password="a-pw")
@@ -289,11 +287,20 @@ class TestCallerIdentityRequiresAuthMark:
             assert caller_identity() is None
 
     def test_stdio_request_is_none_returns_none(self):
-        token = request_ctx.set(SimpleNamespace(request=None))  # type: ignore[arg-type]
+        token = current_request.set(None)
         try:
             assert caller_identity() is None
         finally:
-            request_ctx.reset(token)
+            current_request.reset(token)
+
+    def test_a_request_without_its_request_object_raises(self):
+        """Not stdio and no request object: no default credentials."""
+        token = current_request.set(MISSING_REQUEST)
+        try:
+            with pytest.raises(IdentityRequiredError):
+                caller_identity()
+        finally:
+            current_request.reset(token)
 
     def test_refusal_is_logged_without_any_token(self, caplog):
         with _in_request(

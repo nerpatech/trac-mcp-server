@@ -1,8 +1,8 @@
 """Tests for OIDC per-user auth wiring in mcp/server.py -- _resolve_client()
 and its effect on handle_call_tool()/handle_read_resource().
 
-These run outside a real ASGI request, so server.request_context.request
-raises LookupError exactly like a stdio call would -- that's the same
+These run outside a real ASGI request, so ``current_request`` is None,
+exactly as in a stdio call -- that's the same
 "no token available" case as a genuinely missing Authorization header, and
 it must fail the same way: no fallback to any shared identity. The
 "header present" path is covered end-to-end in

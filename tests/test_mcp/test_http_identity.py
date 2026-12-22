@@ -5,7 +5,7 @@ against the real substrate, not a mock that can only fail in ways its
 author already imagined.
 
 Hermetic section: a real uvicorn server on an ephemeral port, driven by
-the SDK's real ``streamablehttp_client`` + ``ClientSession`` -- no
+the SDK's real ``streamable_http_client`` + ``ClientSession`` -- no
 Starlette ``TestClient``, no ``AsyncMock`` on the transport. Proves that
 concurrent sessions authenticated with different bearer tokens never
 observe each other's identity, that the legacy static token still
@@ -18,7 +18,6 @@ production ``trac_mcp_server.mcp.server.server`` (every real tool) against
 """
 
 import asyncio
-import json
 import os
 import socket
 import threading
@@ -27,13 +26,13 @@ import uuid
 from contextlib import asynccontextmanager, contextmanager
 
 import anyio
-import httpx
+import httpx2
 import pytest
 import uvicorn
 from mcp import types
 from mcp.client.session import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.server import Server
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server import Server, ServerRequestContext
 
 from trac_mcp_server import __version__
 from trac_mcp_server.config import Config
@@ -42,6 +41,8 @@ from trac_mcp_server.instances import Identity, IdentityRequiredError
 from trac_mcp_server.mcp import http_app
 from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.http_app import build_http_app
+
+from .wire_harness import http_request, open_session, rpc
 
 # ---------------------------------------------------------------------------
 # Shared harness: a real uvicorn server on an ephemeral port
@@ -119,13 +120,24 @@ def _running_app(mcp_server: Server, server_config: ServerConfig):
 async def _call_tool(base_url, token, tool_name, arguments):
     """One MCP session: connect, initialize, call one tool, return the
     text of its first content block."""
-    headers = {"Authorization": f"Bearer {token}"} if token else None
-    async with streamablehttp_client(
-        f"{base_url}/mcp", headers=headers
-    ) as (read, write, _get_session_id):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            return await session.call_tool(tool_name, arguments)
+    async with _client_session(base_url, token) as session:
+        return await session.call_tool(tool_name, arguments)
+
+
+@asynccontextmanager
+async def _client_session(base_url, token):
+    """One initialised SDK session sending ``token`` as its bearer."""
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    async with httpx2.AsyncClient(
+        headers=headers,
+        timeout=httpx2.Timeout(30.0, read=300.0),
+    ) as http:
+        async with streamable_http_client(
+            f"{base_url}/mcp", http_client=http
+        ) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                yield session
 
 
 # ---------------------------------------------------------------------------
@@ -135,34 +147,44 @@ async def _call_tool(base_url, token, tool_name, arguments):
 
 
 def _make_identity_probe_server() -> Server:
-    probe = Server("identity-probe", version=__version__)
 
-    @probe.list_tools()
-    async def _list_tools() -> list[types.Tool]:
-        return [
-            types.Tool(
-                name="whoami",
-                description="Return the in-flight request's resolved "
-                "caller identity name, or 'none'.",
-                input_schema={"type": "object", "properties": {}},
-            )
-        ]
+    async def _list_tools(
+        ctx: ServerRequestContext,
+        params: types.PaginatedRequestParams | None,
+    ) -> types.ListToolsResult:
+        return types.ListToolsResult(
+            tools=[
+                types.Tool(
+                    name="whoami",
+                    description="Return the in-flight request's "
+                    "resolved caller identity name, or 'none'.",
+                    input_schema={"type": "object", "properties": {}},
+                )
+            ]
+        )
 
-    @probe.call_tool()
     async def _whoami(
-        name: str, arguments: dict
-    ) -> list[types.TextContent]:
+        ctx: ServerRequestContext, params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
         # Read through the module, not a bound-at-import-time reference,
         # so the seeded-defect test below (which monkeypatches the
         # module attribute) actually changes what this handler sees.
         try:
             identity = server_module._caller_identity()
         except IdentityRequiredError:
-            return [types.TextContent(type="text", text="refused")]
-        text = identity.name if identity is not None else "none"
-        return [types.TextContent(type="text", text=text)]
+            text = "refused"
+        else:
+            text = identity.name if identity is not None else "none"
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=text)]
+        )
 
-    return probe
+    return Server(
+        "identity-probe",
+        version=__version__,
+        on_list_tools=server_module._in_request_context(_list_tools),
+        on_call_tool=server_module._in_request_context(_whoami),
+    )
 
 
 _TOKEN_A = "hermetic-token-alice"
@@ -202,15 +224,10 @@ async def _collect_two_sessions(
 
     async def _session(token: str, name: str) -> None:
         seen: list[str] = []
-        headers = {"Authorization": f"Bearer {token}"}
-        async with streamablehttp_client(
-            f"{base_url}/mcp", headers=headers
-        ) as (read, write, _get_session_id):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                for _ in range(calls_per_session):
-                    result = await session.call_tool("whoami", {})
-                    seen.append(result.content[0].text)
+        async with _client_session(base_url, token) as session:
+            for _ in range(calls_per_session):
+                result = await session.call_tool("whoami", {})
+                seen.append(result.content[0].text)
         results[name] = seen
 
     results: dict[str, list[str]] = {}
@@ -309,73 +326,30 @@ class TestConcurrentSessionsHermetic:
         Authorization header resolves to B, not A -- identity is read
         per REQUEST, not cached on the session."""
 
-        async def _body():
-            port = _free_port()
-            with _running_app(
-                _make_identity_probe_server(),
-                _probe_server_config(port),
-            ) as base_url:
-                async with streamablehttp_client(
-                    f"{base_url}/mcp",
-                    headers={"Authorization": f"Bearer {_TOKEN_A}"},
-                ) as (read, write, get_session_id):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        # Confirm the session is actually alice's before
-                        # trying to hijack it.
-                        own_result = await session.call_tool(
-                            "whoami", {}
-                        )
-                        assert own_result.content[0].text == "alice"
-                        session_id = get_session_id()
-                        assert session_id
+        def _text(port, token, session, request_id):
+            _, _, answer = http_request(
+                port,
+                rpc(
+                    "tools/call",
+                    {"name": "whoami", "arguments": {}},
+                    request_id,
+                ),
+                {**session, "Authorization": f"Bearer {token}"},
+            )
+            return answer["result"]["content"][0]["text"]
 
-                        # A raw request reusing alice's mcp-session-id,
-                        # while her ClientSession is still open
-                        # (streamablehttp_client terminates the session
-                        # with a DELETE on __aexit__, so this must happen
-                        # before that, not after). Authenticated as bob.
-                        # json_response=False (build_http_app's default)
-                        # means the response body is SSE-framed even for
-                        # a single request/response -- scan for the
-                        # "data:" line.
-                        payload = {
-                            "jsonrpc": "2.0",
-                            "id": 1,
-                            "method": "tools/call",
-                            "params": {
-                                "name": "whoami",
-                                "arguments": {},
-                            },
-                        }
-                        headers = {
-                            "Content-Type": "application/json",
-                            "Accept": "application/json, text/event-stream",
-                            "Authorization": f"Bearer {_TOKEN_B}",
-                            "mcp-session-id": session_id,
-                        }
-                        async with httpx.AsyncClient() as client:
-                            async with client.stream(
-                                "POST",
-                                f"{base_url}/mcp",
-                                json=payload,
-                                headers=headers,
-                            ) as response:
-                                response.raise_for_status()
-                                data_line = None
-                                async for (
-                                    line
-                                ) in response.aiter_lines():
-                                    if line.startswith("data:"):
-                                        data_line = line[
-                                            len("data:") :
-                                        ].strip()
-                assert data_line is not None
-                body = json.loads(data_line)
-                text = body["result"]["content"][0]["text"]
-                assert text == "bob"
-
-        anyio.run(_body)
+        port = _free_port()
+        with _running_app(
+            _make_identity_probe_server(), _probe_server_config(port)
+        ):
+            _, session = open_session(
+                port,
+                headers={"Authorization": f"Bearer {_TOKEN_A}"},
+            )
+            # Confirm the session is actually alice's before trying to
+            # hijack it, authenticated as bob.
+            assert _text(port, _TOKEN_A, session, 1) == "alice"
+            assert _text(port, _TOKEN_B, session, 2) == "bob"
 
 
 class TestAuthMarkOverRealApp:
@@ -545,32 +519,27 @@ async def _write_and_verify_author(
         "because that is TracWiki ticket-link syntax and /trac_test "
         "has no matching ticket for it to resolve to."
     )
-    async with streamablehttp_client(
-        f"{base_url}/mcp", headers={"Authorization": f"Bearer {token}"}
-    ) as (read, write, _get_session_id):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
+    async with _client_session(base_url, token) as session:
+        create_result = await session.call_tool(
+            "wiki_create",
+            {
+                "page_name": page_name,
+                "content": content,
+                "instance": "/trac_test",
+            },
+        )
+        assert not create_result.is_error, create_result.content
 
-            create_result = await session.call_tool(
-                "wiki_create",
-                {
-                    "page_name": page_name,
-                    "content": content,
-                    "instance": "/trac_test",
-                },
-            )
-            assert not create_result.is_error, create_result.content
-
-            get_result = await session.call_tool(
-                "wiki_get",
-                {"page_name": page_name, "instance": "/trac_test"},
-            )
-            assert not get_result.is_error, get_result.content
-            author = get_result.structured_content["author"]
-            assert author == expected_username, (
-                f"{page_name}: expected author {expected_username!r}, "
-                f"got {author!r}"
-            )
+        get_result = await session.call_tool(
+            "wiki_get",
+            {"page_name": page_name, "instance": "/trac_test"},
+        )
+        assert not get_result.is_error, get_result.content
+        author = get_result.structured_content["author"]
+        assert author == expected_username, (
+            f"{page_name}: expected author {expected_username!r}, "
+            f"got {author!r}"
+        )
 
 
 @pytest.mark.live

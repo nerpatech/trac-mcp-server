@@ -12,9 +12,11 @@ Note: Resources capability enables wiki page access via MCP resource protocol.
 
 import argparse
 import asyncio
+import functools
 import logging
 import sys
-from typing import TYPE_CHECKING, Annotated, cast
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import jsonschema
@@ -22,6 +24,7 @@ import mcp.server.stdio
 import mcp.types as types
 from mcp.server import NotificationOptions, Server, ServerRequestContext
 from mcp.server.models import InitializationOptions
+from mcp.server.runner import serve_loop
 from mcp.shared.exceptions import MCPError
 from pydantic import AnyUrl, TypeAdapter, UrlConstraints
 from pydantic_core import Url
@@ -35,10 +38,12 @@ from ..config_schema import ServerConfig
 from ..core.async_utils import run_local
 from ..core.client import TracClient
 from ..instances import (
+    MISSING_REQUEST,
     IdentityRequiredError,
     InstanceNotAllowedError,
     InstanceRegistry,
     UnknownInstanceError,
+    current_request,
     load_declared_instances,
 )
 from ..instances import caller_identity as _caller_identity
@@ -94,14 +99,6 @@ _registry: ToolRegistry | None = None
 # "OIDC per-user mode is not active" -- the normal InstanceRegistry path is
 # used unconditionally in that case, same as before this mode existed.
 _oidc_cache: OidcClientCache | None = None
-# Ticket #102: `_caller_identity` (imported above as an alias for
-# `instances.caller_identity`) is called at the two dispatch sites below
-# to resolve the in-flight HTTP request's bearer-token identity, if any.
-# It depends on the mcp SDK setting `request_context.request` for every
-# message -- see its docstring for the exact mechanism and the note to
-# re-verify this on any `mcp` version bump.
-
-
 # ---------------------------------------------------------------------------
 # Ping tool (always available, no Trac permission required)
 # ---------------------------------------------------------------------------
@@ -268,14 +265,13 @@ async def _resolve_client(instance: str | None) -> TracClient:
                 "per-user authentication is configured -- this deployment "
                 "serves only its single configured Trac endpoint."
             )
-        try:
-            # The SDK types the request as a bare TypeVar; over HTTP it is
-            # the Starlette request, and over stdio it is None.
-            request = cast(
-                "Request | None", server.request_context.request
+        request = current_request.get()
+        if request is MISSING_REQUEST:
+            raise IdentityRequiredError(
+                "This request's HTTP request is not available, so its "
+                "access token cannot be read."
             )
-        except LookupError:
-            request = None
+        request = cast("Request | None", request)
         auth_header = (
             request.headers.get("authorization") if request else None
         )
@@ -534,6 +530,39 @@ def _served_input_schema(name: str) -> dict | None:
     return None
 
 
+# Marks the lifespan state ``_run_stdio`` serves with. Anything without
+# the mark is taken for HTTP, so a missing request object fails closed.
+_STDIO_STATE = "trac_stdio"
+
+
+def _in_request_context(
+    handler: Callable[[ServerRequestContext, Any], Awaitable[Any]],
+) -> Callable[[ServerRequestContext, Any], Awaitable[Any]]:
+    """Make this request's HTTP request current while ``handler`` runs.
+
+    Every adapter below is registered through this: ``caller_identity``
+    and the OIDC client lookup read what it sets. It is the only place
+    that sets ``current_request``; see the comment there.
+    """
+
+    @functools.wraps(handler)
+    async def wrapped(ctx: ServerRequestContext, params: Any) -> Any:
+        request: Any = ctx.request
+        state = ctx.lifespan_context
+        if request is None and not (
+            isinstance(state, dict) and state.get(_STDIO_STATE)
+        ):
+            request = MISSING_REQUEST
+        token = current_request.set(request)
+        try:
+            return await handler(ctx, params)
+        finally:
+            current_request.reset(token)
+
+    wrapped.sets_current_request = True  # pyright: ignore[reportAttributeAccessIssue]
+    return wrapped
+
+
 async def _on_call_tool(
     ctx: ServerRequestContext, params: types.CallToolRequestParams
 ) -> types.CallToolResult:
@@ -611,11 +640,13 @@ async def _on_read_resource(
 server = Server(
     "trac-mcp-server",
     version=_SERVER_VERSION,
-    on_list_tools=_on_list_tools,
-    on_call_tool=_on_call_tool,
-    on_list_resources=_on_list_resources,
-    on_list_resource_templates=_on_list_resource_templates,
-    on_read_resource=_on_read_resource,
+    on_list_tools=_in_request_context(_on_list_tools),
+    on_call_tool=_in_request_context(_on_call_tool),
+    on_list_resources=_in_request_context(_on_list_resources),
+    on_list_resource_templates=_in_request_context(
+        _on_list_resource_templates
+    ),
+    on_read_resource=_in_request_context(_on_read_resource),
 )
 
 
@@ -912,7 +943,20 @@ async def _run_stdio() -> None:
                 experimental_capabilities={},
             ),
         )
-        await server.run(read_stream, write_stream, init_options)
+        # ``serve_loop``, not ``Server.run``: the latter's loop also
+        # speaks 2026-07-28 and locks onto the client's first request.
+        # The rest is what ``Server.run`` does around its loop.
+        async with server.lifespan(server) as state:
+            try:
+                await serve_loop(
+                    server,
+                    read_stream,
+                    write_stream,
+                    lifespan_state={**state, _STDIO_STATE: True},
+                    init_options=init_options,
+                )
+            finally:
+                await write_stream.aclose()
 
 
 def build_parser() -> argparse.ArgumentParser:

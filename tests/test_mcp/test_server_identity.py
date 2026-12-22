@@ -1,9 +1,8 @@
 """Ticket #102, gap 2 (comment:2 review): the two dispatch sites that read
 the caller's identity must not blow up when called outside an HTTP
 request -- e.g. every existing unit test that calls handle_call_tool()
-directly, the way test_server_wiki_tools.py does. ``server.request_context``
-raises ``LookupError`` in that shape, not just ``None``, so
-``_caller_identity()`` has to catch it specifically.
+directly, the way test_server_wiki_tools.py does. ``current_request`` is
+at its default there, and ``_caller_identity()`` answers None.
 
 The end-to-end "does the identity actually reach a real request" case is
 covered by tests/test_mcp/test_http_identity.py's real-uvicorn harness;

@@ -119,9 +119,9 @@ class BearerAuthMiddleware:
     no identity at all -- a caller using it gets the default instance's
     own configured credentials, exactly as before this ticket. A matched
     identity is stashed on ``scope["trac_identity"]`` for
-    ``mcp/server.py``'s ``_caller_identity()`` to read back out of the
+    ``instances.caller_identity`` to read back out of the
     in-flight request later in the dispatch (see that function's
-    docstring for the mechanism and its mcp-SDK-version caveat).
+    docstring).
 
     Trac /trac_mcp_server #268: while auth is active, every request this
     admits also carries ``scope["trac_auth"]``, ``"identity"`` or

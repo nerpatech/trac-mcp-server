@@ -9,17 +9,18 @@ around _resolve_client() would not show up in a test of _resolve_client().
 """
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 import requests
-from mcp.server.lowlevel.server import request_ctx
 from pydantic_core import Url
 from starlette.requests import Request
 
 from trac_mcp_server.config import Config
-from trac_mcp_server.instances import InstanceRegistry
+from trac_mcp_server.instances import (
+    InstanceRegistry,
+    current_request,
+)
 from trac_mcp_server.mcp.oidc import OidcClientCache
 from trac_mcp_server.mcp.server import (
     PING_SPEC,
@@ -80,23 +81,21 @@ def _oidc_server_with_a_shared_identity():
     set_instances(registry)
     set_instance_registry(registry)
     set_oidc_cache(OidcClientCache(base_config, RPC_URL))
-    token = request_ctx.set(
-        SimpleNamespace(
-            request=Request(
-                {
-                    "type": "http",
-                    "headers": [
-                        (
-                            b"authorization",
-                            f"Bearer {USER_TOKEN}".encode(),
-                        )
-                    ],
-                }
-            )
+    token = current_request.set(
+        Request(
+            {
+                "type": "http",
+                "headers": [
+                    (
+                        b"authorization",
+                        f"Bearer {USER_TOKEN}".encode(),
+                    )
+                ],
+            }
         )
     )
     yield
-    request_ctx.reset(token)
+    current_request.reset(token)
     set_oidc_cache(None)
     set_instance_registry(None)
     set_instances(None)
@@ -297,10 +296,8 @@ def test_unknown_tool_without_authorization_header_is_unknown_tool(
 ):
     """A name the registry does not serve is unknown_tool before anything
     asks for the caller's token or the `instance` argument."""
-    token = request_ctx.set(
-        SimpleNamespace(
-            request=Request({"type": "http", "headers": []})
-        )
+    token = current_request.set(
+        Request({"type": "http", "headers": []})
     )
     try:
         arguments = {} if instance is None else {"instance": instance}
@@ -308,7 +305,7 @@ def test_unknown_tool_without_authorization_header_is_unknown_tool(
             handle_call_tool("no_such_tool", arguments)
         )
     finally:
-        request_ctx.reset(token)
+        current_request.reset(token)
 
     assert result.is_error
     text = result.content[0].text
@@ -335,16 +332,14 @@ def test_user_activity_takes_the_account_from_the_callers_token(
     bearer = f"e30.{payload}.sig"
     monkeypatch.setenv("TRAC_MCP_ACTIVITY_TIMELINE", "true")
     transport = _Transport(_EMPTY_ARRAY)
-    token = request_ctx.set(
-        SimpleNamespace(
-            request=Request(
-                {
-                    "type": "http",
-                    "headers": [
-                        (b"authorization", f"Bearer {bearer}".encode())
-                    ],
-                }
-            )
+    token = current_request.set(
+        Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"authorization", f"Bearer {bearer}".encode())
+                ],
+            }
         )
     )
     try:
@@ -361,7 +356,7 @@ def test_user_activity_takes_the_account_from_the_callers_token(
                 )
             )
     finally:
-        request_ctx.reset(token)
+        current_request.reset(token)
 
     assert result.structured_content["username"] == "alice"
     assert {authorization for _, authorization in transport.sent} == {
