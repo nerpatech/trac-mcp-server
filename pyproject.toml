@@ -70,10 +70,10 @@ trac-convert = "trac_mcp_server.cli.convert:run"
 trac-mcp = "trac_mcp_server.cli.client:run"
 
 [project.urls]
-Homepage = "https://github.com/nerpa-tech/trac-mcp-server"
-Repository = "https://github.com/nerpa-tech/trac-mcp-server"
-Issues = "https://github.com/nerpa-tech/trac-mcp-server/issues"
-Changelog = "https://github.com/nerpa-tech/trac-mcp-server/blob/master/CHANGELOG.md"
+Homepage = "https://github.com/nerpatech/trac-mcp-server"
+Repository = "https://github.com/nerpatech/trac-mcp-server"
+Issues = "https://github.com/nerpatech/trac-mcp-server/issues"
+Changelog = "https://github.com/nerpatech/trac-mcp-server/blob/master/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
