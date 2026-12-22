@@ -165,12 +165,12 @@ class TestSetupLogging:
 
     @patch("trac_mcp_server.logger.logging.basicConfig")
     def test_third_party_silenced(self, _mock_basic):
-        """Non-DEBUG mode silences urllib3/httpx/httpcore loggers."""
+        """Non-DEBUG mode silences urllib3/httpx2/httpcore2 loggers."""
         setup_logging(mode="cli")
 
         assert logging.getLogger("urllib3").level == logging.WARNING
-        assert logging.getLogger("httpx").level == logging.WARNING
-        assert logging.getLogger("httpcore").level == logging.WARNING
+        assert logging.getLogger("httpx2").level == logging.WARNING
+        assert logging.getLogger("httpcore2").level == logging.WARNING
 
     @patch("trac_mcp_server.logger.logging.basicConfig")
     def test_mcp_mode_default_log_file(self, mock_basic, monkeypatch):

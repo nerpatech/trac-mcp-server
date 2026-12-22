@@ -1714,7 +1714,7 @@ class TestExitSentOutcomeUnknown:
         after the calls answered."""
         import contextlib
 
-        import httpx
+        import httpx2
 
         calls: list[str] = []
 
@@ -1722,7 +1722,7 @@ class TestExitSentOutcomeUnknown:
             async def call_tool(self, name, arguments):
                 calls.append(name)
                 if name == fail_on:
-                    raise error or httpx.ReadError("connection reset")
+                    raise error or httpx2.ReadError("connection reset")
                 return SimpleNamespace(
                     is_error=False,
                     content=[
@@ -1737,10 +1737,10 @@ class TestExitSentOutcomeUnknown:
         @contextlib.asynccontextmanager
         async def _open(url, token):
             if fail_open:
-                raise httpx.ConnectError("refused")
+                raise httpx2.ConnectError("refused")
             yield _Session()
             if fail_on_exit:
-                raise httpx.ReadError("stream reset at teardown")
+                raise httpx2.ReadError("stream reset at teardown")
 
         monkeypatch.setattr(cli, "_mcp_session", _open)
         return calls
@@ -1850,12 +1850,12 @@ class TestExitSentOutcomeUnknown:
     def test_a_refused_write_request_stays_3(
         self, tmp_path, monkeypatch, status
     ):
-        import httpx
+        import httpx2
 
-        response = httpx.Response(
-            status, request=httpx.Request("POST", "http://x/mcp")
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "http://x/mcp")
         )
-        error = httpx.HTTPStatusError(
+        error = httpx2.HTTPStatusError(
             "refused", request=response.request, response=response
         )
         self._session(monkeypatch, fail_on="ticket_create", error=error)
@@ -1865,29 +1865,16 @@ class TestExitSentOutcomeUnknown:
     def test_a_proxy_error_after_the_send_is_5(
         self, tmp_path, monkeypatch, status
     ):
-        import httpx
+        import httpx2
 
-        response = httpx.Response(
-            status, request=httpx.Request("POST", "http://x/mcp")
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "http://x/mcp")
         )
-        error = httpx.HTTPStatusError(
+        error = httpx2.HTTPStatusError(
             "bad gateway", request=response.request, response=response
         )
         self._session(monkeypatch, fail_on="ticket_create", error=error)
         assert self._create(tmp_path) == cli.EXIT_SENT_OUTCOME_UNKNOWN
-
-    def test_the_sdks_session_terminated_stays_3(
-        self, tmp_path, monkeypatch
-    ):
-        # What the SDK raises for a 404 on a request.
-        from mcp.shared.exceptions import McpError
-        from mcp.types import ErrorData
-
-        error = McpError(
-            ErrorData(code=32600, message="Session terminated")
-        )
-        self._session(monkeypatch, fail_on="ticket_create", error=error)
-        assert self._create(tmp_path) == cli.EXIT_CONNECT_ERROR
 
     def test_a_failure_before_the_write_is_sent_stays_3(
         self, tmp_path, monkeypatch, capsys

@@ -57,6 +57,8 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    # starlette.testclient; the package itself uses httpx2.
+    "httpx>=0.28",
     "pyinstaller>=6.0.0",
     # The HTML -> Markdown self-check renders the emitted Markdown (#209).
     "markdown-it-py>=3.0",

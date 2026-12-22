@@ -712,25 +712,39 @@ def resolve_endpoint(
 # ---------------------------------------------------------------------------
 
 
+async def _raise_for_post_status(response) -> None:
+    """Raise a refused POST's HTTP status as ``httpx2.HTTPStatusError``.
+
+    The mcp 2.x client turns it into a JSON-RPC error without the status
+    ("Server returned an error response"). The status is what tells a
+    rejected token from a proxy failure, and a write that was refused from
+    one that may be stored (:func:`_refused_before_processing`)."""
+    if (
+        response.request.method == "POST"
+        and response.status_code >= 400
+    ):
+        response.raise_for_status()
+
+
 @contextlib.asynccontextmanager
 async def _mcp_session(url: str, token: str | None):
     """One initialised MCP session over streamable HTTP, for as many
     tool calls as the caller makes before leaving the block."""
-    import httpx
+    import httpx2
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         headers=headers,
-        timeout=httpx.Timeout(30.0, read=300.0),
-        follow_redirects=True,
+        timeout=httpx2.Timeout(30.0, read=300.0),
+        event_hooks={"response": [_raise_for_post_status]},
     ) as http:
-        async with streamable_http_client(url, http_client=http) as (
-            read,
-            write,
-            _get_session_id,
-        ):
+        # No event size limit: the SDK's 1 MiB default is below the
+        # server's own ``max_inline_bytes``.
+        async with streamable_http_client(
+            url, http_client=http, max_sse_event_size=None
+        ) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 yield session
@@ -2306,9 +2320,9 @@ def _root_cause(exc: BaseException) -> BaseException:
 
 
 def _describe(exc: BaseException) -> str:
-    import httpx
+    import httpx2
 
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         status = exc.response.status_code
         hint = {
             401: " -- the bearer token was missing or rejected",
@@ -2316,28 +2330,21 @@ def _describe(exc: BaseException) -> str:
             404: " -- wrong URL path? (the endpoint is usually /mcp)",
         }.get(status, "")
         return f"HTTP {status} {exc.response.reason_phrase}{hint}"
-    if isinstance(exc, httpx.ConnectError):
+    if isinstance(exc, httpx2.ConnectError):
         return f"cannot connect ({exc})"
     return f"{type(exc).__name__}: {exc}"
 
 
 def _refused_before_processing(exc: BaseException) -> bool:
     """Whether ``exc`` is the server or a proxy refusing a request
-    outright (HTTP 401, 403 or 404, which the SDK reports for a 404 as
-    a "Session terminated" error), so the request was not processed and
+    outright (HTTP 401, 403 or 404), so the request was not processed and
     nothing was stored. Any other failure, a 502 or 504 included, may
     follow the daemon having processed it."""
-    import httpx
-    from mcp.shared.exceptions import McpError
+    import httpx2
 
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in (401, 403, 404)
-    if isinstance(exc, McpError):
-        return (
-            exc.error.code == 32600
-            and exc.error.message == "Session terminated"
-        )
-    return False
+    return isinstance(
+        exc, httpx2.HTTPStatusError
+    ) and exc.response.status_code in (401, 403, 404)
 
 
 def main(

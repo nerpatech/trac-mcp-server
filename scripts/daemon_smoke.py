@@ -80,7 +80,7 @@ ExitCodeContractHasThreeStates``:
      malformed, an ``http://`` URL to a host that is not local or on a LAN
      was not allowed with ``--allow-http``, a write target other than /trac_test was not explicitly
      allowed, --expect-sha is not 7 to 40 lowercase hex characters, or a
-     module the checks need (httpx, the MCP SDK, this
+     module the checks need (httpx2, the MCP SDK, this
      checkout's trac_mcp_server) cannot be imported. Decided before any
      network call, and says so ("NOT RUN"). Also 2, after the attempt: the
      daemon cannot be reached at all -- check 1's GET /healthz is refused,
@@ -497,12 +497,12 @@ class Reporter:
 async def check_healthz(
     base: str, expect_sha: str | None = None
 ) -> str:
-    import httpx
+    import httpx2
 
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as http:
+        async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT) as http:
             response = await http.get(f"{base}/healthz")
-    except (httpx.ConnectError, httpx.TimeoutException) as exc:
+    except (httpx2.ConnectError, httpx2.TimeoutException) as exc:
         # ConnectError covers a refused connection and a DNS failure;
         # TimeoutException a connect, read or pool timeout. Any other
         # transport error means something answered, and stays a FAIL.
@@ -538,9 +538,9 @@ _INITIALIZE = {
 
 
 async def check_auth_enforced(base: str) -> str:
-    import httpx
+    import httpx2
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as http:
+    async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT) as http:
         response = await http.post(
             f"{base}/mcp",
             json=_INITIALIZE,
@@ -971,18 +971,18 @@ async def _session_checks(
 ) -> None:
     """Checks 3-6 on one MCP session, recording where they got to."""
     import anyio
-    import httpx
+    import httpx2
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
     headers = {"Authorization": f"Bearer {token}"}
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         headers=headers,
-        timeout=httpx.Timeout(30.0, read=CALL_TIMEOUT),
+        timeout=httpx2.Timeout(30.0, read=CALL_TIMEOUT),
     ) as http:
         async with streamable_http_client(
-            f"{base}/mcp", http_client=http
-        ) as (read, write, _session_id):
+            f"{base}/mcp", http_client=http, max_sse_event_size=None
+        ) as (read, write):
             async with ClientSession(read, write) as session:
 
                 async def tools():
@@ -1035,7 +1035,7 @@ async def run_smoke(
     reporter = Reporter(token, out)
     # The SDK logs transport failures, with tracebacks, straight to
     # stderr, bypassing scrub(). The verdict lines say what failed.
-    for noisy in ("mcp", "httpx", "httpcore"):
+    for noisy in ("mcp", "httpx2", "httpcore2"):
         logging.getLogger(noisy).setLevel(logging.CRITICAL)
 
     async def healthz():
@@ -1086,7 +1086,7 @@ async def run_smoke(
 
 
 _REQUIRED_MODULES = (
-    "httpx",
+    "httpx2",
     "anyio",
     "mcp.client.session",
     "mcp.client.streamable_http",

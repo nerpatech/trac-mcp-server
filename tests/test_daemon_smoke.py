@@ -896,17 +896,18 @@ def test_comment_plugin_fails_without_a_comment_number(trac):
 
 
 def _fake_daemon_server(trac, version="9.9.9"):
-    server = Server("trac-mcp-server", version=version)
+    async def _list_tools(ctx, params):
+        return types.ListToolsResult(tools=trac.tools())
 
-    @server.list_tools()
-    async def _list_tools():
-        return trac.tools()
+    async def _call(ctx, params):
+        return await trac.call(params.name, params.arguments or {})
 
-    @server.call_tool()
-    async def _call(name, arguments):
-        return await trac.call(name, arguments or {})
-
-    return server
+    return Server(
+        "trac-mcp-server",
+        version=version,
+        on_list_tools=_list_tools,
+        on_call_tool=_call,
+    )
 
 
 def _config(port):
@@ -1716,7 +1717,7 @@ def test_the_script_imports_its_own_checkouts_src(tmp_path):
 def test_a_missing_dependency_is_not_run_before_any_network_call(
     tmp_path, listener
 ):
-    # httpx is hidden from the interpreter; the token is set and the
+    # httpx2 is hidden from the interpreter; the token is set and the
     # daemon is listening. Importing it lazily inside check 1 turned this
     # into "FAIL 1 healthz", exit 1: a finding about a release that was
     # never reached.
@@ -1725,9 +1726,9 @@ def test_a_missing_dependency_is_not_run_before_any_network_call(
         "import runpy, sys\n"
         "class Hide:\n"
         "    def find_spec(self, name, path=None, target=None):\n"
-        "        if name.split('.')[0] == 'httpx':\n"
+        "        if name.split('.')[0] == 'httpx2':\n"
         "            raise ModuleNotFoundError(\n"
-        "                \"No module named 'httpx'\", name='httpx')\n"
+        "                \"No module named 'httpx2'\", name='httpx2')\n"
         "sys.meta_path.insert(0, Hide())\n"
         f"sys.argv = ['daemon_smoke.py', 'http://127.0.0.1:{port}']\n"
         f"runpy.run_path({str(SMOKE)!r}, run_name='__main__')\n"
@@ -1741,6 +1742,6 @@ def test_a_missing_dependency_is_not_run_before_any_network_call(
         timeout=60,
     )
     _assert_not_run(result)
-    assert "httpx" in result.stderr
+    assert "httpx2" in result.stderr
     assert TOKEN not in result.stdout + result.stderr
     assert not _was_connected_to(listener)
