@@ -575,6 +575,8 @@ class TracClient:
         # ``search_wiki_pages`` holds ``_wiki_refresh_lock`` and the MCP
         # handler holds ``wiki_search_turn`` (#311: waited for on the
         # event loop, holding no request slot) across read and apply.
+        # Either one also makes updates apply one at a time, in the
+        # order they were read, which ``wiki_search_index`` relies on.
         self._wiki_cache_lock = threading.Lock()
         self._wiki_refresh_lock = threading.Lock()
         self.wiki_search_turn = asyncio.Lock()
@@ -1739,6 +1741,11 @@ class TracClient:
         A cached page that is not listed is dropped, and so is a stale
         page that could not be read. The per-scope indexes are discarded
         only if something changed.
+
+        Updates must be applied one at a time, in the order they were
+        read: an older one applied over a newer cache drops pages created
+        since. The caller's ``wiki_search_turn`` (or, in
+        ``search_wiki_pages``, ``_wiki_refresh_lock``) guarantees that.
         """
         scope = prefix or ""
         pages: dict[str, _CachedWikiPage] = {}

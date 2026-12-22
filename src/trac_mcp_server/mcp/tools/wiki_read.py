@@ -8,6 +8,7 @@ automatic Markdown conversion, and structured error responses.
 import asyncio
 import base64
 import difflib
+import functools
 import json
 import time
 import xmlrpc.client
@@ -19,7 +20,7 @@ import mcp.types as types
 
 from ...core.async_utils import run_local, run_sync, run_sync_limited
 from ...core.client import TracClient
-from ...core.wiki_search import search_pages, tokenize
+from ...core.wiki_search import BM25, search_pages, tokenize
 from .errors import (
     build_error_response,
     compact_time,
@@ -358,6 +359,30 @@ async def _handle_get(
     )
 
 
+# The running cache refreshes: the event loop keeps only weak references
+# to its tasks, and a refresh may outlive the search that started it.
+_wiki_refreshes: set["asyncio.Task[BM25]"] = set()
+
+
+async def _refresh_wiki_index(
+    client: TracClient, prefix: str | None
+) -> BM25:
+    """Read from Trac, holding a request slot, then apply, holding none."""
+    update = await run_sync(client.read_wiki_search_updates)
+    return await run_local(client.wiki_search_index, update, prefix)
+
+
+def _wiki_refresh_done(
+    turn: asyncio.Lock, task: "asyncio.Task[BM25]"
+) -> None:
+    """Done callback of a refresh: give up the turn, and mark a failure
+    retrieved so that one no search awaits any more is not logged."""
+    turn.release()
+    _wiki_refreshes.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
 async def _search_wiki_pages(
     client: TracClient, query: str, prefix: str | None
 ) -> list[dict[str, Any]]:
@@ -368,16 +393,23 @@ async def _search_wiki_pages(
     waiting for another one's cache refresh holds neither a slot nor a
     thread, and searches on one cold client still fill the cache once.
 
-    A cancelled search gives up the turn while its thread may still run.
-    The next search then reads on its own, and because the cache is
-    replaced and never mutated, the worst case is one extra read or a
-    page that is read again at the next search.
+    A search cancelled while it waits for the turn sends nothing. Once it
+    has the turn, its refresh runs as a task of its own, which a
+    cancellation does not stop: it applies what it read and keeps the
+    turn until it ends, so a retry finds the cache warm and updates are
+    applied in the order they were read. This also holds for a refresh
+    that still waits for a slot when its search is cancelled: it will
+    make its read requests. There is at most one per client.
     """
-    async with client.wiki_search_turn:
-        update = await run_sync(client.read_wiki_search_updates)
-        index = await run_local(
-            client.wiki_search_index, update, prefix
-        )
+    turn = client.wiki_search_turn
+    await turn.acquire()
+    # No ``await`` until the callback is attached, so the turn cannot
+    # leak. The callback, not a ``finally`` in the coroutine, releases it:
+    # a task cancelled before its first step never runs its body.
+    task = asyncio.create_task(_refresh_wiki_index(client, prefix))
+    _wiki_refreshes.add(task)
+    task.add_done_callback(functools.partial(_wiki_refresh_done, turn))
+    index = await asyncio.shield(task)
     return await run_local(search_pages, index, query)
 
 

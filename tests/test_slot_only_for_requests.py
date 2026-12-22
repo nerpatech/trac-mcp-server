@@ -12,6 +12,7 @@ is no sleep, and every wait has a timeout.
 """
 
 import asyncio
+import gc
 import threading
 
 import pytest
@@ -188,23 +189,179 @@ async def test_concurrent_cold_searches_read_each_page_once(
 # -- cancellation and failure -------------------------------------------
 
 
-async def test_a_search_cancelled_in_its_request_blocks_no_later_one(
+async def settled(client, slots: int) -> None:
+    """Wait until nothing holds the turn or any of the ``slots``."""
+    await asyncio.wait_for(client.wiki_search_turn.acquire(), TIMEOUT)
+    client.wiki_search_turn.release()
+    semaphore = async_utils._semaphore
+    assert semaphore is not None
+    for _ in range(slots):
+        await asyncio.wait_for(semaphore.acquire(), TIMEOUT)
+    for _ in range(slots):
+        semaphore.release()
+
+
+async def cancel(task) -> None:
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await done(task)
+
+
+async def test_a_retry_after_a_cancel_reads_no_page_again(
     mock_config, wiki
 ):
-    init_semaphore(2)  # the cancelled thread keeps its slot
+    init_semaphore(2)
     gate = Gate()
-    gate_rpc(wiki, LISTING, gate)
+    gate_rpc(wiki, "system.multicall", gate)
     client = make_client(mock_config, wiki)
     first = search(client)
     try:
         await gate.wait_entered()
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await done(first)
-        assert await found(search(client)) == ALL
+        await cancel(first)
+        second = search(client)
+        await asyncio.sleep(0)
     finally:
         gate.release()
+    assert await found(second) == ALL
+    await settled(client, 2)
+    assert sorted(wiki.fetched) == ALL
+
+
+async def test_cancelled_searches_still_warm_the_cache(
+    mock_config, wiki
+):
+    init_semaphore(2)
+    client = make_client(mock_config, wiki)
+    gates: list[Gate] = []
+    real = wiki.rpc
+
+    def rpc(service, method, *params):
+        if f"{service}.{method}" == LISTING:
+            gates[-1].hit()
+        return real(service, method, *params)
+
+    client._rpc_request = rpc  # type: ignore[method-assign]
+    for _ in range(3):
+        gates.append(Gate())
+        task = search(client)
+        try:
+            await gates[-1].wait_entered()
+            await cancel(task)
+        finally:
+            gates[-1].release()
+        await settled(client, 2)
+    assert sorted(wiki.fetched) == ALL
+    assert sorted(client._wiki_cache) == ALL
+
+
+async def test_a_cancelled_refresh_never_overwrites_a_newer_one(
+    mock_config, wiki, monkeypatch
+):
+    init_semaphore(5)
+    gate = Gate()
+    monkeypatch.setattr(
+        client_module,
+        "split_sections",
+        gated(client_module.split_sections, gate),
+    )
+    client = make_client(mock_config, wiki)
+    real_read = client.read_wiki_search_updates
+    real_index = client.wiki_search_index
+    old_applied = threading.Event()
+
+    def index(update, prefix=None):
+        result = real_index(update, prefix)
+        if "N" not in update.listed:
+            old_applied.set()
+        return result
+
+    def read_then_open():
+        # Lets the cancelled search's update be applied, if it has not
+        # been, between this read and its apply.
+        update = real_read()
+        gate.release()
+        assert old_applied.wait(TIMEOUT)
+        return update
+
+    client.wiki_search_index = index  # type: ignore[method-assign]
+    first = search(client)
+    try:
+        await gate.wait_entered()
+        await cancel(first)
+        wiki.put("N", "new text\n")
+        second = search(client)
+        # It waits for the cancelled refresh. Should it not, let it
+        # finish first, so that the older update comes after it.
+        finished, _ = await asyncio.wait({second}, timeout=1)
+        client.read_wiki_search_updates = read_then_open  # type: ignore[method-assign]
+        if not finished:
+            gate.release()
+        assert "N" in await found(second)
+        assert "N" in await found(search(client))
+    finally:
+        gate.release()
+
+
+async def test_an_abandoned_refresh_that_fails_is_silent(
+    mock_config, wiki
+):
+    init_semaphore(2)
+    client = make_client(mock_config, wiki)
+    loop = asyncio.get_running_loop()
+    logged: list[dict] = []
+    loop.set_exception_handler(
+        lambda _, context: logged.append(context)
+    )
+    gate = Gate()
+    real = wiki.rpc
+    failed: list[int] = []
+
+    def rpc(service, method, *params):
+        if method == "multicall" and not failed:
+            failed.append(1)
+            gate.hit()
+            raise requests.ConnectionError("connection dropped")
+        return real(service, method, *params)
+
+    client._rpc_request = rpc  # type: ignore[method-assign]
+    first = search(client)
+    try:
+        await gate.wait_entered()
+        await cancel(first)
+        assert client.wiki_search_turn.locked()  # the refresh has it
+    finally:
+        gate.release()
+    await settled(client, 2)
     assert await found(search(client)) == ALL
+    del first
+    gc.collect()
+    assert logged == []
+
+
+async def test_waiting_for_an_abandoned_refresh_holds_no_slot(
+    mock_config, wiki, monkeypatch
+):
+    init_semaphore(1)
+    gate = Gate()
+    monkeypatch.setattr(
+        client_module,
+        "split_sections",
+        gated(client_module.split_sections, gate),
+    )
+    client = make_client(mock_config, wiki)
+    first = search(client)
+    try:
+        await gate.wait_entered()
+        await cancel(first)
+        second = search(client)
+        await asyncio.sleep(0)
+        assert client.wiki_search_turn.locked()
+        await unrelated_call_completes()
+        assert not second.done()
+        assert wiki.calls.count(LISTING) == 1
+    finally:
+        gate.release()
+    assert await found(second) == ALL
 
 
 async def test_a_search_cancelled_while_waiting_leaves_the_turn(
