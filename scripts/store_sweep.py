@@ -32,20 +32,26 @@ Usage:
 
 ``replay --json FILE`` writes the tallies for a mechanical diff against
 another run.
+
+Exit codes: 0 when the phase completed (``fetch``: every document cached
+and the number of distinct files this run wrote equals the document
+count), 1 when ``fetch`` is incomplete (a document could not be cached,
+documents overwrote one another on a filename collision, or the cache
+directory holds files this run did not write, left by an earlier fetch;
+those are reported, never deleted -- fetch into an empty ``--cache``). A caller trusting the exit code must
+not measure against an incomplete corpus. ``replay`` returns 0.
 """
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from trac_mcp_server.config import Config  # noqa: E402
+from trac_mcp_server.config_bootstrap import bootstrap_config  # noqa: E402
 from trac_mcp_server.core.client import TracClient  # noqa: E402
+from trac_mcp_server.instances import InstanceRegistry  # noqa: E402
 from trac_mcp_server.preview.checks import (  # noqa: E402
     build_warnings,
 )
@@ -58,45 +64,28 @@ from trac_mcp_server.preview.gate import is_blocking  # noqa: E402
 DEFAULT_INSTANCES = ("auto_pm", "trac_mcp_server")
 
 
-def _credentials() -> tuple[str, str, str]:
-    """Read TRAC_URL/USERNAME/PASSWORD, .env included.
-
-    The fetch phase is the only one that needs them, and it used to read
-    ``os.environ`` directly and die with a bare ``KeyError: 'TRAC_URL'``.
-    Sourcing .env from a shell is not a workaround: this project's .env
-    carries ``TRAC_URL= http://...`` with a leading space, which
-    python-dotenv strips and ``.  ./.env`` does not -- it assigns the
-    empty string and then tries to run the URL as a command.
-    """
-    load_dotenv()
-    missing = [
-        name
-        for name in ("TRAC_URL", "TRAC_USERNAME", "TRAC_PASSWORD")
-        if not os.environ.get(name)
-    ]
-    if missing:
-        raise SystemExit(
-            "store_sweep: live Trac credentials are not available. "
-            f"Missing: {', '.join(missing)}. Set them in .env (see "
-            ".env.example) or export them; the fetch phase cannot run "
-            "without them."
-        )
-    return (
-        os.environ["TRAC_URL"].strip().rstrip("/"),
-        os.environ["TRAC_USERNAME"].strip(),
-        os.environ["TRAC_PASSWORD"].strip(),
-    )
-
-
 def _client(instance: str) -> TracClient:
-    url, username, password = _credentials()
-    base = url.rsplit("/", 1)[0]
+    """A client for ``/<instance>`` on the default instance's host.
+
+    Built as ``scripts/probe_fence_languages.py`` builds its client:
+    ``bootstrap_config()`` for the credentials and
+    ``InstanceRegistry.resolve`` for the instance path. That gives the
+    server's own bounded ``.env`` search (cwd upward to the first ``.git``
+    or home, Trac /trac_mcp_server #276), ``TRAC_INSECURE`` and a
+    password that is not stripped (#268). The fetch phase is the only
+    one that needs them.
+    """
+    try:
+        config, _ = bootstrap_config()
+    except ValueError as exc:
+        raise SystemExit(
+            "store_sweep: live Trac credentials are not available "
+            f"({exc}) Set them in .env (see .env.example) or export "
+            "TRAC_URL, TRAC_USERNAME and TRAC_PASSWORD; the fetch phase "
+            "cannot run without them."
+        ) from exc
     return TracClient(
-        Config(
-            trac_url=f"{base}/{instance}",
-            username=username,
-            password=password,
-        )
+        InstanceRegistry(config, {}).resolve(f"/{instance}")
     )
 
 
@@ -113,11 +102,13 @@ def _render(client: TracClient, source: str) -> str | None:
     return client.wiki_to_html(source)
 
 
-def _write(cache: Path, instance: str, ref: str, doc: dict) -> None:
+def _write(cache: Path, instance: str, ref: str, doc: dict) -> str:
+    """Write one document; return the file name it landed in."""
     out = cache / instance
     out.mkdir(parents=True, exist_ok=True)
-    safe = ref.replace("/", "__")
-    (out / f"{safe}.json").write_text(json.dumps(doc))
+    name = f"{ref.replace('/', '__')}.json"
+    (out / name).write_text(json.dumps(doc))
+    return name
 
 
 def _store(
@@ -125,6 +116,7 @@ def _store(
     client: TracClient,
     instance: str,
     failed: list[str],
+    names: set[str],
     ref: str,
     kind: str,
     label: str,
@@ -137,29 +129,33 @@ def _store(
     except Exception as exc:  # noqa: BLE001
         failed.append(f"{label}: {exc}")
         return False
-    _write(
-        cache,
-        instance,
-        ref,
-        {
-            "kind": kind,
-            "ref": label,
-            "source": source,
-            "html": html,
-            # Ticket #86: the InterTrac dispatcher base this document
-            # was rendered against, so `replay` can tell a LOCAL
-            # dispatcher from a foreign one (trac.edgewall.org) without
-            # needing live credentials of its own -- the cache stays
-            # self-describing rather than replay depending on `.env`.
-            "instance_base": client.config.trac_url,
-        },
+    names.add(
+        _write(
+            cache,
+            instance,
+            ref,
+            {
+                "kind": kind,
+                "ref": label,
+                "source": source,
+                "html": html,
+                # Ticket #86: the InterTrac dispatcher base this document
+                # was rendered against, so `replay` can tell a LOCAL
+                # dispatcher from a foreign one (trac.edgewall.org) without
+                # needing live credentials of its own -- the cache stays
+                # self-describing rather than replay depending on `.env`.
+                "instance_base": client.config.trac_url,
+            },
+        )
     )
     return True
 
 
-def _fetch_instance(cache: Path, instance: str) -> None:
+def _fetch_instance(cache: Path, instance: str) -> bool:
+    """Cache one instance; True when it is complete (see module docstring)."""
     client = _client(instance)
     failed: list[str] = []
+    names: set[str] = set()
     count = 0
 
     for page in client.list_wiki_pages():
@@ -168,6 +164,7 @@ def _fetch_instance(cache: Path, instance: str) -> None:
             client,
             instance,
             failed,
+            names,
             f"wiki:{page}",
             "wiki",
             page,
@@ -184,6 +181,7 @@ def _fetch_instance(cache: Path, instance: str) -> None:
             client,
             instance,
             failed,
+            names,
             f"ticket:{tid}",
             "description",
             f"#{tid}",
@@ -211,6 +209,7 @@ def _fetch_instance(cache: Path, instance: str) -> None:
                 client,
                 instance,
                 failed,
+                names,
                 f"comment:{tid}:{num}",
                 "comment",
                 f"#{tid} comment {num}",
@@ -218,9 +217,11 @@ def _fetch_instance(cache: Path, instance: str) -> None:
             ):
                 count += 1
 
-    # Reported from the filesystem, not from the loop counter: the two
-    # agreeing is what proves no document was overwritten on its way in.
-    written = len(list((cache / instance).glob("*.json")))
+    # The file names THIS run wrote, not a glob of the directory: the
+    # directory may hold files from an earlier fetch, which would hide a
+    # same-run collision or fake one. `names` shorter than `count` is
+    # what proves a document was overwritten on its way in.
+    written = len(names)
     print(
         f"{instance}: cached {count} documents ({written} files)",
         file=sys.stderr,
@@ -231,6 +232,17 @@ def _fetch_instance(cache: Path, instance: str) -> None:
             "overwrote another; the corpus is not what it reports.",
             file=sys.stderr,
         )
+    # Files this run did not write are documents no longer on the store;
+    # `replay` would read them as part of the corpus. Reported, never
+    # deleted: the cache is the operator's.
+    present = {p.name for p in (cache / instance).glob("*.json")}
+    stale = len(present - names)
+    if stale:
+        print(
+            f"{instance}: {stale} stale file(s) from an earlier fetch "
+            "are not on the store; fetch into an empty --cache",
+            file=sys.stderr,
+        )
     if failed:
         print(
             f"{instance}: {len(failed)} NOT cached -- the gate is "
@@ -239,11 +251,17 @@ def _fetch_instance(cache: Path, instance: str) -> None:
         )
         for line in failed:
             print(f"  {line}", file=sys.stderr)
+    return not failed and written == count and not stale
 
 
-def fetch(cache: Path, instances: tuple[str, ...]) -> None:
-    for instance in instances:
-        _fetch_instance(cache, instance)
+def fetch(cache: Path, instances: tuple[str, ...]) -> int:
+    """Fetch every instance; 1 if any is incomplete, else 0."""
+    # A list, not a generator inside all(): every instance is fetched
+    # even after one proves incomplete.
+    results = [
+        _fetch_instance(cache, instance) for instance in instances
+    ]
+    return 0 if all(results) else 1
 
 
 # Whether a finding refuses a write is asked of `preview.gate`, never
@@ -381,8 +399,7 @@ def main() -> int:
     )
 
     if args.phase == "fetch":
-        fetch(args.cache, instances)
-        return 0
+        return fetch(args.cache, instances)
 
     report = replay(args.cache, instances)
     _print(report)

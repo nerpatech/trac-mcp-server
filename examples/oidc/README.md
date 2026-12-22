@@ -66,6 +66,10 @@ TRAC_MCP_OIDC_RPC_URL=http://localhost:8081/trac-api/login/xmlrpc \
 
 This log does not show everything: Apache has no auth on `/` and logs no user there, even for a request that carries the shared credentials. `tests/test_mcp/test_oidc_no_shared_identity.py` covers such a request offline.
 
+## Which claim becomes the Trac user
+
+This setup maps `preferred_username` to `REMOTE_USER` because it is readable in a demo. Many identity providers let users edit that claim themselves, and a user who can rename themselves to someone else's Trac login acts as that person. In production map `sub`, or another claim your provider does not let users change, with `OIDCOAuthRemoteUserClaim` in `trac/trac-api.conf`. The Trac accounts then have to be named after that claim's values.
+
 ## Get a token by hand
 
 ```bash

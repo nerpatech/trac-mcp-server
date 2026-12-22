@@ -22,8 +22,10 @@ the local one, so a name only the host's Pygments knows is not probed:
 run it from an environment whose Pygments is not older than the host's.
 
 Render-only: ``wiki.wikiToHtml`` writes nothing. Credentials come from
-``.env`` in the current directory (``TRAC_URL``, ``TRAC_USERNAME``,
-``TRAC_PASSWORD``), as for the server.
+a ``.env`` (``TRAC_URL``, ``TRAC_USERNAME``, ``TRAC_PASSWORD``), as for
+the server: found by searching from the current directory upward, stopping
+after the first directory that holds a ``.git`` or is the home directory
+(``config_bootstrap._find_dotenv_bounded``).
 
 Usage:
 

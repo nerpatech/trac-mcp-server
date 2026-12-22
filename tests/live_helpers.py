@@ -1,6 +1,6 @@
 """Helpers for the live (``--run-live``) rows. Trac /trac_mcp_server #173.
 
-Five things live here so the rows and conftest share one copy:
+Six things live here so the rows and conftest share one copy:
 
   * ``trac_test_url()`` / ``trac_test_client()`` /
     ``trac_test_registry()``: the destructive-test instance. It is
@@ -21,6 +21,8 @@ Five things live here so the rows and conftest share one copy:
   * ``post_description_reply``: a comment made as a reply to a ticket's
     description, which only Trac's web form can make (Trac
     /trac_mcp_server #207).
+  * ``cleanup``: a live row's teardown call that does not hide what it
+    fails to remove (Trac /trac_mcp_server #303).
   * the stale-leftover sweep (``select_stale`` / ``sweep_stale``):
     deletes this branch's per-run objects that an interrupted run left
     on /trac_test.
@@ -37,6 +39,7 @@ import contextlib
 import logging
 import os
 import re
+import warnings
 import xmlrpc.client
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -47,12 +50,44 @@ from lxml import html as lxml_html
 
 from trac_mcp_server.config import Config
 from trac_mcp_server.core.client import TracClient
+from trac_mcp_server.core.faults import classify_fault
 from trac_mcp_server.core.scope import DestinationOutOfScope
 from trac_mcp_server.instances import InstanceRegistry, InstanceSpec
 
 logger = logging.getLogger(__name__)
 
 TEST_INSTANCE = "/trac_test"
+
+
+def cleanup(fn, *args, what: str) -> None:
+    """Call ``fn(*args)`` as a live row's teardown, without hiding residue.
+
+    A teardown used to be ``try: fn(...) except Exception: pass``, which
+    also swallowed a failed delete, so an object stayed on /trac_test
+    and nothing said so (until the stale-leftover sweep found it, runs
+    later). Here a "not found" fault is silent -- the object is gone, the
+    desired state (a row that already deleted it, or never made it) -- and
+    any other exception raises a ``UserWarning`` naming ``what`` is left
+    on /trac_test and the exception's type and message. It never raises,
+    so a failed teardown cannot mask the row's own failure.
+    """
+    try:
+        fn(*args)
+    except xmlrpc.client.Fault as exc:
+        if classify_fault(exc) == "not_found":
+            return
+        _warn_residue(what, exc)
+    except Exception as exc:  # noqa: BLE001
+        _warn_residue(what, exc)
+
+
+def _warn_residue(what: str, exc: Exception) -> None:
+    warnings.warn(
+        f"live cleanup failed, {what} may be left on /trac_test: "
+        f"{type(exc).__name__}: {exc}",
+        stacklevel=3,
+    )
+
 
 # ---------------------------------------------------------------------
 # The /trac_test URL and client

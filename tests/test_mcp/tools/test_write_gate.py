@@ -1783,7 +1783,11 @@ class TestWriteGateLive:
     def page(self):
         import uuid
 
-        from tests.live_helpers import TEST_INSTANCE, trac_test_registry
+        from tests.live_helpers import (
+            TEST_INSTANCE,
+            cleanup,
+            trac_test_registry,
+        )
         from trac_mcp_server.config_bootstrap import bootstrap_config
         from trac_mcp_server.core.client import TracClient
 
@@ -1798,10 +1802,11 @@ class TestWriteGateLive:
         try:
             yield client, name
         finally:
-            try:
-                client.delete_wiki_page(name)
-            except Exception:
-                pass
+            cleanup(
+                client.delete_wiki_page,
+                name,
+                what=f"wiki page {name}",
+            )
 
     def test_a_broken_link_is_refused_and_the_page_is_unchanged(
         self, page
@@ -2076,6 +2081,8 @@ class TestTicketCommentWriteGateLive:
     @pytest.fixture
     def ticket(self):
         """A scratch ticket with one comment, deleted after the row."""
+        from tests.live_helpers import cleanup
+
         client = self._live()
         ticket_id = client.create_ticket(
             "Ticket104WriteGateLive",
@@ -2085,10 +2092,11 @@ class TestTicketCommentWriteGateLive:
         try:
             yield client, ticket_id
         finally:
-            try:
-                client.delete_ticket(ticket_id)
-            except Exception:
-                pass
+            cleanup(
+                client.delete_ticket,
+                ticket_id,
+                what=f"ticket #{ticket_id}",
+            )
 
     @staticmethod
     def _base_ts(client, ticket_id):
@@ -2275,6 +2283,7 @@ class TestTicketCommentWriteGateLive:
         comment number is 2, not 3. Before #108 this description update
         was refused with `dangling_comment_ref` alone, while Trac
         resolved the link to comment 3 of the target."""
+        from tests.live_helpers import cleanup
         from trac_mcp_server.mcp.tools.ticket_write import (
             _handle_update as handle_update,
         )
@@ -2307,10 +2316,11 @@ class TestTicketCommentWriteGateLive:
                 client.get_ticket(writer_id)[3]["description"] == body
             )
         finally:
-            try:
-                client.delete_ticket(writer_id)
-            except Exception:
-                pass
+            cleanup(
+                client.delete_ticket,
+                writer_id,
+                what=f"ticket #{writer_id}",
+            )
 
     def test_a_reply_to_the_description_is_comment_two(self, ticket):
         """Ticket #207, live. A comment made in the web UI as a reply

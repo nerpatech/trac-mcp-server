@@ -8,6 +8,7 @@ resolves ``instance="/trac_test"`` land on the same URL. No network.
 """
 
 import dataclasses
+import xmlrpc.client
 
 import pytest
 
@@ -207,3 +208,46 @@ class TestRegistryReload:
         after = registry.resolve("/trac_test")
         assert registry._mtimes != {}  # the reload branch ran
         assert after.trac_url == OWN_ORIGIN
+
+
+class TestCleanup:
+    """``cleanup``: a live row's teardown that does not hide residue."""
+
+    def test_success_is_silent(self, recwarn):
+        calls = []
+        live_helpers.cleanup(
+            lambda x: calls.append(x), 7, what="ticket 7"
+        )
+        assert calls == [7]
+        assert len(recwarn) == 0
+
+    @pytest.mark.parametrize("code", [404, 1])
+    def test_a_not_found_fault_is_silent(self, recwarn, code):
+        def delete(_name):
+            raise xmlrpc.client.Fault(code, "Page 'X' does not exist")
+
+        live_helpers.cleanup(delete, "X", what="wiki page X")
+        assert len(recwarn) == 0
+
+    def test_another_fault_warns_with_what_and_the_fault(self):
+        def delete(_name):
+            raise xmlrpc.client.Fault(403, "WIKI_DELETE is required")
+
+        with pytest.warns(UserWarning) as caught:
+            live_helpers.cleanup(delete, "X", what="wiki page X")
+        message = str(caught[0].message)
+        assert "wiki page X" in message
+        assert "/trac_test" in message
+        assert "Fault" in message
+        assert "WIKI_DELETE is required" in message
+
+    def test_any_other_exception_warns(self):
+        def delete(_name):
+            raise ConnectionError("connection refused")
+
+        with pytest.warns(UserWarning) as caught:
+            live_helpers.cleanup(delete, "X", what="ticket 9")
+        message = str(caught[0].message)
+        assert "ticket 9" in message
+        assert "ConnectionError" in message
+        assert "connection refused" in message

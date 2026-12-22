@@ -32,6 +32,12 @@ Usage:
     python scripts/daemon_smoke.py URL --token-env OTHER_VAR
     python scripts/daemon_smoke.py URL --instance /other --allow-instance-writes
     python scripts/daemon_smoke.py URL --expect-sha SHA
+    python scripts/daemon_smoke.py http://public-host:8092 --allow-http
+
+``http://`` is accepted only for ``localhost``, a loopback address or an
+RFC 1918, link-local or unique-local IP literal (the bearer token is sent in the clear);
+any other ``http://`` host is refused (exit 2, NOT RUN, before any network
+call) unless ``--allow-http`` is given. ``https://`` is never refused.
 
 ``--expect-sha SHA`` (7 to 40 lowercase hex characters, a commit sha or
 its prefix) makes check 1 fail unless ``/healthz`` reports a clean
@@ -50,9 +56,11 @@ failure, one ``PASS <n> <name>`` / ``FAIL <n> <name>: <reason>`` line each:
   4 read           wiki_get WikiStart on the test instance
   5 write_read     write Smoke/DaemonSmoke with a fresh nonce, read it
                    back, compare byte for byte
-  6 comment_plugin post a comment on the smoke ticket, edit it, and see
-                   the edit in ticket_comment_history (needs the
-                   tracrpc_comment plugin on the daemon's Trac)
+  6 comment_plugin post a comment on the smoke ticket, edit it, see the
+                   edit in ticket_comment_history, then delete the
+                   comment so the reused ticket does not grow (needs the
+                   tracrpc_comment plugin on the daemon's Trac, and a
+                   token whose Trac user may delete comments)
 
 Checks 4-6 pass ``instance=<--instance>`` (default ``/trac_test``) on
 EVERY tool call, never relying on the daemon's default, which on the
@@ -69,7 +77,8 @@ ExitCodeContractHasThreeStates``:
      wrong (a wrong release, auth not enforced, a tool missing, a read or
      write failing)
   2  could not run: the token variable is unset or empty, the URL is
-     malformed, a write target other than /trac_test was not explicitly
+     malformed, an ``http://`` URL to a host that is not local or on a LAN
+     was not allowed with ``--allow-http``, a write target other than /trac_test was not explicitly
      allowed, --expect-sha is not 7 to 40 lowercase hex characters, or a
      module the checks need (httpx, the MCP SDK, this
      checkout's trac_mcp_server) cannot be imported. Decided before any
@@ -89,6 +98,7 @@ token-shaped ``Bearer`` values).
 import argparse
 import asyncio
 import importlib
+import ipaddress
 import logging
 import os
 import re
@@ -174,6 +184,65 @@ def normalise_base(url: str) -> str:
     if path.endswith("/mcp"):
         path = path[: -len("/mcp")]
     return f"{parts.scheme}://{parts.netloc}{path.rstrip('/')}"
+
+
+# Private ranges are built at runtime: no tracked file may carry one
+# as a literal (tests/test_no_internal_names.py).
+# An explicit list, not ipaddress's is_private / is_link_local: on 3.12
+# is_private is also True for 2002::/16 (6to4), 2001::/32 (Teredo),
+# 198.18.0.0/15 and other ranges that are not a LAN.
+_LAN_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "10." + "0.0.0/8",
+        "172." + "16.0.0/12",
+        "192." + "168.0.0/16",
+        "169.254.0.0/16",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+
+
+def http_refusal(base: str, allow_http: bool) -> str | None:
+    """Why ``base`` may not be used, or None.
+
+    The bearer token goes in the clear over ``http://``, so plain http is
+    accepted only for ``localhost``, a loopback address, or an IP literal
+    in RFC 1918 (10/8, 172.16/12, 192.168/16), 169.254/16, fc00::/7 or
+    fe80::/10 (an IPv4-mapped IPv6 address is judged by its IPv4 part) (a daemon on the LAN, or a jail reached
+    directly). Any other ``http://`` host, a DNS name included, is refused
+    unless ``allow_http`` (``--allow-http``) says that is intended.
+    ``https://`` is never refused here. The message does not repeat the
+    URL: it can carry a secret.
+    """
+    parts = urlsplit(base)
+    if parts.scheme != "http" or allow_http:
+        return None
+    host = parts.hostname or ""
+    if host.lower() == "localhost":
+        return None
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        if (
+            isinstance(address, ipaddress.IPv6Address)
+            and address.ipv4_mapped
+        ):
+            address = address.ipv4_mapped
+        if address.is_loopback or any(
+            address in net for net in _LAN_NETWORKS
+        ):
+            return None
+    return (
+        "the daemon URL is http:// to a host that is not localhost, a "
+        "loopback address or a LAN IP address (RFC 1918, link-local or "
+        "unique-local), so the "
+        "bearer token would cross the network in the clear; use https://, "
+        "or pass --allow-http to say that is intended"
+    )
 
 
 def instance_refusal(instance: str, allow_writes: bool) -> str | None:
@@ -825,9 +894,27 @@ async def check_comment_plugin(session) -> str:
                 f"ticket_comment_history for comment {cnum} on "
                 f"#{ticket_id} does not contain the {label} text"
             )
+    # The smoke ticket is reused by every run, so a comment left behind
+    # per run would grow it without bound. Delete what this run posted;
+    # the edit above left the change token stale, so read it again.
+    deleted = await session.call_tool(
+        "ticket_comment_delete",
+        {
+            "ticket_id": ticket_id,
+            "cnum": cnum,
+            "base_ts": await _ticket_ts(session, ticket_id),
+        },
+    )
+    if deleted.isError:
+        if _plugin_missing(deleted):
+            raise CheckFailed(plugin_message)
+        raise CheckFailed(
+            f"ticket_comment_delete #{ticket_id} comment {cnum}: "
+            f"{_error_line(deleted)}"
+        )
     return (
         f"ticket #{ticket_id} {how}, comment {cnum} posted, edited, "
-        f"{revisions} revisions"
+        f"{revisions} revisions, deleted"
     )
 
 
@@ -1055,6 +1142,13 @@ def main(argv: list[str] | None = None) -> int:
         help=f"permit an --instance other than {DEFAULT_INSTANCE}",
     )
     parser.add_argument(
+        "--allow-http",
+        action="store_true",
+        help="permit http:// to a host that is not localhost, loopback, "
+        "a LAN address: RFC 1918, link-local or unique-local (the token is "
+        "sent in the clear)",
+    )
+    parser.add_argument(
         "--expect-sha",
         default=None,
         metavar="SHA",
@@ -1067,6 +1161,9 @@ def main(argv: list[str] | None = None) -> int:
         base = normalise_base(args.url)
     except ValueError as exc:
         return _not_run(f"the daemon URL is malformed: {exc}")
+    http_reason = http_refusal(base, args.allow_http)
+    if http_reason:
+        return _not_run(http_reason)
     refusal = instance_refusal(
         args.instance, args.allow_instance_writes
     )

@@ -98,6 +98,88 @@ def test_normalise_base_keeps_scheme_and_a_path_prefix():
 
 
 @pytest.mark.parametrize(
+    "base",
+    [
+        "http://localhost:8092",
+        "http://LOCALHOST:8092",
+        "http://127.0.0.1:8092",
+        "http://[::1]:8092",
+        "http://10." + "1.2.3:8092",
+        "http://172." + "16.0.9:8092",
+        "http://192." + "168.10.4:8092",
+        "http://169.254.1.2:8092",
+        "http://[fe80::1]:8092",
+        "http://[fd" + "00::5]:8092",
+        "http://[::ffff:192." + "168.10.4]:8092",
+    ],
+)
+def test_http_is_accepted_for_loopback_private_and_link_local(base):
+    # The private addresses are built at runtime: no tracked file may
+    # carry one as a literal (tests/test_no_internal_names.py).
+    assert smoke.http_refusal(base, allow_http=False) is None
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "http://8.8.8.8:8092",
+        "http://93.184.216.34:8092",
+        "http://[2606:4700::1111]:8092",
+        # is_private is True for these on 3.12, but they are not a LAN.
+        "http://[2002:808:808::1]:8092",  # 6to4
+        "http://[2001::1]:8092",  # Teredo
+        "http://198.18.0.1:8092",  # benchmarking range
+        "http://100." + "64.0.1:8092",  # carrier-grade NAT
+        "http://[::ffff:8.8.8.8]:8092",  # mapped public address
+        "http://example.com:8092",
+        "http://mcp.example.org:8092",
+    ],
+)
+def test_http_to_any_other_host_is_refused_without_the_flag(base):
+    reason = smoke.http_refusal(base, allow_http=False)
+    assert reason is not None
+    assert "--allow-http" in reason
+    assert base not in reason
+    assert "example" not in reason
+    assert "8.8.8.8" not in reason
+    assert smoke.http_refusal(base, allow_http=True) is None
+
+
+def test_https_passes_for_any_host():
+    for base in (
+        "https://example.com",
+        "https://8.8.8.8:8092",
+        "https://mcp.example.org/proxy",
+    ):
+        assert smoke.http_refusal(base, allow_http=False) is None
+
+
+def test_main_refuses_public_http_before_any_token_is_read(
+    monkeypatch, capsys
+):
+    monkeypatch.setenv(DEFAULT_ENV, TOKEN)
+    code = smoke.main(["http://example.com:8092/secret-path"])
+    err = capsys.readouterr().err
+    assert code == smoke.EXIT_NOT_RUN
+    assert "--allow-http" in err
+    assert "example.com" not in err
+    assert "secret-path" not in err
+    assert TOKEN not in err
+
+
+def test_main_allow_http_gets_past_the_scheme_check(
+    monkeypatch, capsys
+):
+    monkeypatch.delenv(DEFAULT_ENV, raising=False)
+    code = smoke.main(["http://example.com:8092", "--allow-http"])
+    err = capsys.readouterr().err
+    assert code == smoke.EXIT_NOT_RUN
+    # Refused later, for the missing token, not for the scheme.
+    assert "--allow-http" not in err
+    assert DEFAULT_ENV in err
+
+
+@pytest.mark.parametrize(
     "given",
     [
         "",
@@ -367,6 +449,9 @@ class FakeTrac:
         self.wikistart_error = False
         self.drop_comment_number = False
         self.edit_creates_revision = True
+        # error result for ticket_comment_delete: (kind, message) or None
+        self.delete_error: tuple[str, str] | None = None
+        self.deleted: list[tuple[int, int]] = []  # (ticket_id, cnum)
         self.calls: list[str] = []
         # (tool, instance argument as received) for every call
         self.instances: list[tuple[str, str | None]] = []
@@ -568,6 +653,19 @@ class FakeTrac:
             lines.append(body)
         return _text("\n".join(lines))
 
+    def _ticket_comment_delete(self, args):
+        if self.delete_error:
+            return _err(*self.delete_error)
+        ticket = self.tickets[args["ticket_id"]]
+        if args["base_ts"] != ticket["ts"]:
+            return _err("version_conflict", "stale base_ts")
+        self.deleted.append((args["ticket_id"], args["cnum"]))
+        ticket["ts"] = self._bump()
+        return _text(
+            f"Deleted comment {args['cnum']} on ticket "
+            f"#{args['ticket_id']}."
+        )
+
 
 class _RawSession:
     """The one call the checks make on an SDK ClientSession."""
@@ -684,6 +782,8 @@ def test_comment_plugin_creates_the_ticket_once_and_reuses_it(trac):
     assert ticket["summary"].startswith(smoke.TICKET_SUMMARY)
     assert ticket["owner"] == "agent_rpc"
     assert [len(revs) for revs in ticket["comments"]] == [2, 2]
+    # the check cleans up after itself: both runs' comments are gone
+    assert trac.deleted == [(1, 1), (1, 2)]
 
 
 def test_comment_plugin_ignores_a_closed_smoke_ticket(trac):
@@ -730,6 +830,8 @@ def test_comment_plugin_reuses_the_ts_the_update_returned(trac):
         "ticket_update",
         "ticket_comment_edit",
         "ticket_comment_history",
+        "ticket_get",
+        "ticket_comment_delete",
     ]
 
 
@@ -743,6 +845,33 @@ def test_comment_plugin_falls_back_to_ticket_get_without_a_ts(trac):
 
 def test_comment_plugin_missing_names_the_plugin(trac):
     trac.plugin = False
+    message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
+    assert message == (
+        "tracrpc_comment plugin not loaded on the daemon's Trac"
+    )
+
+
+def test_comment_plugin_deletes_the_comment_with_a_fresh_ts(trac):
+    detail = _run(smoke.check_comment_plugin(FakeSession(trac)))
+    assert trac.deleted == [(1, 1)]
+    assert "deleted" in detail
+
+
+def test_comment_plugin_fails_when_the_delete_errors(trac):
+    trac.delete_error = ("permission_denied", "TICKET_ADMIN required")
+    message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
+    assert message.startswith("ticket_comment_delete #1 comment 1: ")
+    assert "TICKET_ADMIN required" in message
+    assert trac.deleted == []
+
+
+def test_comment_plugin_delete_without_the_plugin_names_the_plugin(
+    trac,
+):
+    trac.delete_error = (
+        "method_not_available",
+        "MethodNotFound: ticket.deleteComment",
+    )
     message = _failure(smoke.check_comment_plugin(FakeSession(trac)))
     assert message == (
         "tracrpc_comment plugin not loaded on the daemon's Trac"
@@ -1373,6 +1502,7 @@ _WRITE_TOOLS = {
     "ticket_update",
     "ticket_comment_edit",
     "ticket_comment_history",
+    "ticket_comment_delete",
 }
 
 
