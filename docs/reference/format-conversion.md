@@ -215,11 +215,11 @@ Conversion Examples" below describe the Markdown -> TracWiki direction.
 ```python
 @dataclass
 class ConversionResult:
-    text: str  # Converted text output
+    text: str           # Converted text output
     source_format: str  # 'markdown', 'tracwiki', or 'unknown'
     target_format: str  # 'markdown' or 'tracwiki'
-    converted: bool  # True if conversion performed
-    warnings: list[str]  # Warnings about lossy conversions
+    converted: bool     # True if conversion performed
+    warnings: list[str] # Warnings about lossy conversions
 ```
 
 ## Language Mappings for Code Blocks

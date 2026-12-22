@@ -144,7 +144,11 @@ class TestCompletionOnShutdown:
             )
         )
         with pytest.raises(RuntimeError, match="x"):
-            await app({"type": "http", "method": "GET", "headers": []}, None, send)
+            await app(
+                {"type": "http", "method": "GET", "headers": []},
+                None,
+                send,
+            )
         assert recorded == [_START, _chunk(True)]
 
     async def test_non_http_scope_is_passed_through(self, should_exit):
