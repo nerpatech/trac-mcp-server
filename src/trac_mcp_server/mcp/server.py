@@ -14,13 +14,16 @@ import argparse
 import asyncio
 import logging
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Annotated, cast
 from urllib.parse import parse_qs, urlsplit
 
+import jsonschema
 import mcp.server.stdio
 import mcp.types as types
-from mcp.server import NotificationOptions, Server
+from mcp.server import NotificationOptions, Server, ServerRequestContext
 from mcp.server.models import InitializationOptions
+from mcp.shared.exceptions import MCPError
+from pydantic import AnyUrl, TypeAdapter, UrlConstraints
 from pydantic_core import Url
 
 from .. import __version__
@@ -77,9 +80,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Initialize server instance
 _SERVER_VERSION = format_server_version(__version__, release_sha())
-server = Server("trac-mcp-server", version=_SERVER_VERSION)
+# The ``Server`` itself is built below, after the handlers it takes.
 
 # Global instance registry (initialized in lifespan)
 _instances: InstanceRegistry | None = None
@@ -289,7 +291,6 @@ async def _resolve_client(instance: str | None) -> TracClient:
 # ---------------------------------------------------------------------------
 
 
-@server.list_tools()
 async def handle_list_tools() -> list[types.Tool]:
     """List available Trac tools.
 
@@ -310,7 +311,6 @@ def _wiki_resources_served() -> bool:
     return get_registry().has_tool("wiki_get")
 
 
-@server.list_resources()
 async def handle_list_resources() -> list[types.Resource]:
     """List available Trac resources.
 
@@ -322,7 +322,6 @@ async def handle_list_resources() -> list[types.Resource]:
     return await handle_list_wiki_resources()
 
 
-@server.list_resource_templates()
 async def handle_list_resource_templates() -> list[
     types.ResourceTemplate
 ]:
@@ -336,7 +335,6 @@ async def handle_list_resource_templates() -> list[
     return await handle_list_wiki_resource_templates()
 
 
-@server.read_resource()  # pyright: ignore[reportArgumentType]  # MCP Url type mismatch
 async def handle_read_resource(uri: Url) -> str:
     """Read a Trac resource by URI.
 
@@ -403,7 +401,6 @@ def _instance_from_query(query: str | None) -> str | None:
     return values[0] if values else None
 
 
-@server.call_tool()
 async def handle_call_tool(
     name: str, arguments: dict | None
 ) -> types.CallToolResult:
@@ -494,6 +491,132 @@ async def handle_call_tool(
     if _oidc_cache is not None:
         return result
     return annotate(result, url, explicit)
+
+
+# ---------------------------------------------------------------------------
+# SDK adapters
+#
+# ``Server`` takes one ``(ctx, params)`` callable per method and returns
+# what it is given. These adapters give the handlers above the behaviour a
+# client saw from mcp 1.x's decorators (Trac /trac_mcp_server #343): tool
+# arguments checked against the advertised schema, a handler's exception
+# turned into a tool error result or a JSON-RPC error, and the plain
+# return values wrapped in result models.
+# ---------------------------------------------------------------------------
+
+
+# The URI type mcp 1.x validated ``resources/read`` with: same
+# normalisation, and an invalid URI is still "Invalid request parameters".
+_RESOURCE_URI = TypeAdapter(
+    Annotated[AnyUrl, UrlConstraints(host_required=False)]
+)
+
+
+def _wire_error(error: Exception) -> MCPError:
+    """The JSON-RPC error mcp 1.x answered for a handler's exception."""
+    return MCPError(code=0, message=str(error))
+
+
+def _tool_error(message: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=message)],
+        is_error=True,
+    )
+
+
+def _served_input_schema(name: str) -> dict | None:
+    """The input schema of ``name`` as served, or None for a tool this
+    registry does not serve: ``handle_call_tool`` answers that one
+    ``unknown_tool``, and validating first would reveal a hidden tool."""
+    for tool in get_registry().list_tools():
+        if tool.name == name:
+            return tool.input_schema
+    return None
+
+
+async def _on_call_tool(
+    ctx: ServerRequestContext, params: types.CallToolRequestParams
+) -> types.CallToolResult:
+    arguments = params.arguments or {}
+    try:
+        schema = _served_input_schema(params.name)
+        if schema is not None:
+            try:
+                jsonschema.validate(instance=arguments, schema=schema)
+            except jsonschema.ValidationError as e:
+                # The text is part of the protocol with the CLI, which
+                # recognises an older daemon by it.
+                return _tool_error(
+                    f"Input validation error: {e.message}"
+                )
+        return await handle_call_tool(params.name, arguments)
+    except Exception as e:
+        return _tool_error(str(e))
+
+
+async def _on_list_tools(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListToolsResult:
+    try:
+        return types.ListToolsResult(tools=await handle_list_tools())
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_list_resources(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListResourcesResult:
+    try:
+        return types.ListResourcesResult(
+            resources=await handle_list_resources()
+        )
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_list_resource_templates(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListResourceTemplatesResult:
+    try:
+        return types.ListResourceTemplatesResult(
+            resource_templates=await handle_list_resource_templates()
+        )
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_read_resource(
+    ctx: ServerRequestContext, params: types.ReadResourceRequestParams
+) -> types.ReadResourceResult:
+    # Outside the ``try``: a pydantic error here is INVALID_PARAMS.
+    uri = _RESOURCE_URI.validate_python(params.uri)
+    try:
+        # AnyUrl has the ``scheme``/``host``/``query``/``str()`` of the
+        # ``Url`` the handler is typed with.
+        text = await handle_read_resource(cast("Url", uri))
+    except Exception as e:
+        raise _wire_error(e) from e
+    return types.ReadResourceResult(
+        contents=[
+            types.TextResourceContents(
+                uri=str(uri), text=text, mime_type="text/plain"
+            )
+        ]
+    )
+
+
+server = Server(
+    "trac-mcp-server",
+    version=_SERVER_VERSION,
+    on_list_tools=_on_list_tools,
+    on_call_tool=_on_call_tool,
+    on_list_resources=_on_list_resources,
+    on_list_resource_templates=_on_list_resource_templates,
+    on_read_resource=_on_read_resource,
+)
 
 
 # ---------------------------------------------------------------------------
