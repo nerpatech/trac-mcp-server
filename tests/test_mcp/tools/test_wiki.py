@@ -437,7 +437,7 @@ class TestHandleSearch(unittest.TestCase):
     def test_handle_search_success(self):
         """Test _handle_search returns paginated results."""
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             # Return search results directly
             mock_run_sync.return_value = [
@@ -487,7 +487,7 @@ class TestHandleSearch(unittest.TestCase):
     def test_handle_search_with_prefix(self):
         """Test _handle_search passes prefix down to the search."""
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             # The search applies the prefix before ranking; the
             # handler only paginates what it returns.
@@ -515,19 +515,19 @@ class TestHandleSearch(unittest.TestCase):
             self.assertIn("**User/Alice**", text)
             self.assertIn("**User/Bob**", text)
             mock_run_sync.assert_called_once_with(
-                self.mock_client.search_wiki_pages, "test", "User/"
+                self.mock_client, "test", "User/"
             )
 
     def test_handle_search_without_prefix_passes_none(self):
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             mock_run_sync.return_value = []
             result = asyncio.run(
                 _handle_search(self.mock_client, {"query": "test"})
             )
             mock_run_sync.assert_called_once_with(
-                self.mock_client.search_wiki_pages, "test", None
+                self.mock_client, "test", None
             )
             self.assertEqual(
                 result.content[0].text,
@@ -536,7 +536,7 @@ class TestHandleSearch(unittest.TestCase):
 
     def test_handle_search_empty_with_prefix_names_the_prefix(self):
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             mock_run_sync.return_value = []
             result = asyncio.run(
@@ -556,7 +556,7 @@ class TestHandleSearch(unittest.TestCase):
         say so, rather than "No wiki pages found"."""
         for query in ("why was the", "a", "I a", "?! --"):
             with patch(
-                "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+                "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
             ) as mock_run_sync:
                 result = asyncio.run(
                     _handle_search(self.mock_client, {"query": query})

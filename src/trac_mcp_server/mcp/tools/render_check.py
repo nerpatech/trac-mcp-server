@@ -21,8 +21,10 @@ from ...preview.live import (
     RenderCheckError,
     RenderedSection,
     TicketNotFoundError,
-    fetch_ticket_sections,
-    fetch_wiki_render,
+    read_ticket_page,
+    read_wiki_page,
+    ticket_sections,
+    wiki_section,
 )
 from ...preview.targets import (
     DEFAULT_TARGET_CAP,
@@ -695,9 +697,10 @@ async def _handle_ticket_render_check(
     include_html = args.get("include_html", False)
 
     try:
-        sections = await run_sync(
-            fetch_ticket_sections, client, ticket_id, include_comments
+        page = await run_sync(
+            read_ticket_page, client, ticket_id, include_comments
         )
+        sections = await run_local(ticket_sections, page)
     except TicketNotFoundError as e:
         return build_error_response(
             "not_found",
@@ -759,9 +762,8 @@ async def _handle_wiki_render_check(
     target_cap = args.get("target_cap", DEFAULT_TARGET_CAP)
     include_html = args.get("include_html", False)
 
-    section = await run_sync(
-        fetch_wiki_render, client, page_name, version
-    )
+    render = await run_sync(read_wiki_page, client, page_name, version)
+    section = await run_local(wiki_section, render)
     sections = [section]
     probes = await _probe_all_sections(
         client, sections, check_targets, target_cap

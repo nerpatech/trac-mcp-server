@@ -1,3 +1,4 @@
+import asyncio
 import calendar
 import logging
 import re
@@ -368,6 +369,18 @@ class _CachedWikiPage:
     sections: list[Section]
 
 
+@dataclass(frozen=True)
+class WikiSearchUpdate:
+    """What one wiki search read from Trac, not yet applied to the page
+    cache: the names the listing held, those of them that were new or
+    changed against the cache, and the (version, modified, text) record
+    of each of those that could be read."""
+
+    listed: frozenset[str]
+    stale: tuple[str, ...]
+    fetched: dict[str, tuple[int | None, str | None, str]]
+
+
 def _wiki_version(value: Any) -> int | None:
     """A page version as an int, or ``None`` when it is not one."""
     try:
@@ -554,9 +567,19 @@ class TracClient:
         # token (up to 256). So a cache only ever holds pages its own
         # caller can read, and a new token fills a cache of its own with
         # one full read -- never worse than the old per-query full read.
-        # ``run_sync`` runs calls in threads, hence the lock around every
-        # refresh and index build.
+        # Searches run in threads. The cache dict is copy-on-write (a
+        # new one is assigned, never mutated), so a read may use it
+        # without a lock; ``_wiki_cache_lock`` guards only that swap and
+        # the scope indexes, never a request. So that searches on one
+        # cold client read each page once, the synchronous
+        # ``search_wiki_pages`` holds ``_wiki_refresh_lock`` and the MCP
+        # handler holds ``wiki_search_turn`` (#311: waited for on the
+        # event loop, holding no request slot) across read and apply.
+        # Either one also makes updates apply one at a time, in the
+        # order they were read, which ``wiki_search_index`` relies on.
         self._wiki_cache_lock = threading.Lock()
+        self._wiki_refresh_lock = threading.Lock()
+        self.wiki_search_turn = asyncio.Lock()
         self._wiki_cache: dict[str, _CachedWikiPage] = {}
         self._wiki_scope_index: OrderedDict[str, BM25] = OrderedDict()
 
@@ -1632,6 +1655,11 @@ class TracClient:
         modification time) and re-reads only the pages that are new or
         whose (version, modification time) differs from the cached pair.
 
+        This is ``read_wiki_search_updates``, ``wiki_search_index`` and
+        ``search_pages`` run in turn. The MCP handler calls them itself,
+        to hold a request slot only for the first. When reading the pages
+        raises, nothing is applied to the cache or the indexes.
+
         Args:
             query: Words to look for; compound and CamelCase names are
                 also split into their parts. Not a phrase match.
@@ -1648,9 +1676,104 @@ class TracClient:
                 the listing or from reading the pages. A page that
                 cannot be read for its own reasons is skipped.
         """
+        with self._wiki_refresh_lock:
+            update = self.read_wiki_search_updates()
+            index = self.wiki_search_index(update, prefix)
+        return search_pages(index, query)
+
+    def read_wiki_search_updates(self) -> WikiSearchUpdate:
+        """The requests of a wiki search: list the pages and read those
+        the page cache does not hold as listed.
+
+        One ``wiki.getRecentChanges`` from the epoch is the authority: it
+        lists every readable page with its latest version and
+        ``lastModified`` (``get_recent_wiki_changes`` falls back to
+        ``getAllPages`` + ``getPageInfo`` on a server without it). A
+        listed page is read when it is not cached or when its (version,
+        lastModified) pair differs from the cached one -- the pair as
+        ``getPageInfo`` returned it when the page was read, so a page
+        edited between a listing and its read differs from the next
+        listing and is read again. Nothing is inferred from a time
+        watermark: a deleted and recreated page, a deleted latest version
+        and a page without a version are all seen, and so is an edit made
+        while the cache was being filled.
+
+        Changes neither the cache nor the indexes and takes no lock: the
+        caller may hold a request slot, which must not wait on one.
+
+        Raises:
+            xmlrpc.client.Fault: If listing the pages fails.
+            requests.RequestException: A transport or HTTP error.
+        """
+        # One reference: the dict it names is never mutated.
+        cache = self._wiki_cache
+        listing = self.get_recent_wiki_changes(0)
+        current: dict[str, tuple[int | None, str | None]] = {}
+        for entry in listing if isinstance(listing, list) else []:
+            name = (
+                entry.get("name") if isinstance(entry, dict) else None
+            )
+            if isinstance(name, str):
+                current[name] = (
+                    _wiki_version(entry.get("version")),
+                    _wiki_time_key(entry.get("lastModified")),
+                )
+
+        # Not cached: new pages, and any that could not be read last time.
+        stale = []
+        for name, key in current.items():
+            held = cache.get(name)
+            if held is None or (held.version, held.modified) != key:
+                stale.append(name)
+
+        return WikiSearchUpdate(
+            listed=frozenset(current),
+            stale=tuple(stale),
+            fetched=self._fetch_wiki_pages(stale),
+        )
+
+    def wiki_search_index(
+        self, update: WikiSearchUpdate, prefix: str | None = None
+    ) -> BM25:
+        """Apply ``update`` to the page cache and return the BM25 index of
+        the pages under ``prefix``. Local work only, no request.
+
+        A cached page that is not listed is dropped, and so is a stale
+        page that could not be read. The per-scope indexes are discarded
+        only if something changed.
+
+        Updates must be applied one at a time, in the order they were
+        read: an older one applied over a newer cache drops pages created
+        since. The caller's ``wiki_search_turn`` (or, in
+        ``search_wiki_pages``, ``_wiki_refresh_lock``) guarantees that.
+        """
         scope = prefix or ""
+        pages: dict[str, _CachedWikiPage] = {}
+        for name, (version, modified, text) in update.fetched.items():
+            pages[name] = _CachedWikiPage(
+                version, modified, split_sections(name, text)
+            )
         with self._wiki_cache_lock:
-            self._refresh_wiki_cache()
+            cache = {
+                name: page
+                for name, page in self._wiki_cache.items()
+                if name in update.listed
+            }
+            changed = len(cache) != len(self._wiki_cache)
+            for name in update.stale:
+                page = pages.get(name)
+                if page is None:
+                    # Unreadable: skipped. Dropping a cached copy is
+                    # right too -- it is either stale or no longer
+                    # readable.
+                    changed |= cache.pop(name, None) is not None
+                    continue
+                cache[name] = page
+                changed = True
+            if changed:
+                self._wiki_cache = cache
+                self._wiki_scope_index.clear()
+
             index = self._wiki_scope_index.get(scope)
             if index is not None:
                 self._wiki_scope_index.move_to_end(scope)
@@ -1668,72 +1791,7 @@ class TracClient:
                     len(self._wiki_scope_index) > WIKI_SCOPE_INDEX_MAX
                 ):
                     self._wiki_scope_index.popitem(last=False)
-        return search_pages(index, query)
-
-    def _refresh_wiki_cache(self) -> None:
-        """Bring the page cache up to date (caller holds the lock).
-
-        One ``wiki.getRecentChanges`` from the epoch is the authority: it
-        lists every readable page with its latest version and
-        ``lastModified`` (``get_recent_wiki_changes`` falls back to
-        ``getAllPages`` + ``getPageInfo`` on a server without it). A
-        cached page that is not listed is dropped. A listed page is read
-        again when it is not cached or when its (version, lastModified)
-        pair differs from the cached one -- the pair as ``getPageInfo``
-        returned it when the page was read, so a page edited between a
-        listing and its read differs from the next listing and is read
-        again. Nothing is inferred from a time watermark: a deleted and
-        recreated page, a deleted latest version and a page without a
-        version are all seen, and so is an edit made while the cache was
-        being filled. The per-scope indexes are discarded only if
-        something changed.
-        """
-        listing = self.get_recent_wiki_changes(0)
-        current: dict[str, tuple[int | None, str | None]] = {}
-        for entry in listing if isinstance(listing, list) else []:
-            name = (
-                entry.get("name") if isinstance(entry, dict) else None
-            )
-            if isinstance(name, str):
-                current[name] = (
-                    _wiki_version(entry.get("version")),
-                    _wiki_time_key(entry.get("lastModified")),
-                )
-        changed = False
-        for gone in [n for n in self._wiki_cache if n not in current]:
-            del self._wiki_cache[gone]
-            changed = True
-
-        # Not cached: new pages, and any that could not be read last time.
-        stale = []
-        for name, key in current.items():
-            held = self._wiki_cache.get(name)
-            if held is None or (held.version, held.modified) != key:
-                stale.append(name)
-
-        try:
-            fetched = self._fetch_wiki_pages(stale)
-            for name in stale:
-                record = fetched.get(name)
-                if record is None:
-                    # Unreadable: skipped. Dropping a cached copy is
-                    # right too -- it is either stale or no longer
-                    # readable.
-                    changed |= (
-                        self._wiki_cache.pop(name, None) is not None
-                    )
-                    continue
-                version, modified, text = record
-                self._wiki_cache[name] = _CachedWikiPage(
-                    version, modified, split_sections(name, text)
-                )
-                changed = True
-        finally:
-            # Also when the fetch raises (a transport error): the pages
-            # dropped above are gone for good, and an index kept from
-            # before would go on returning them.
-            if changed:
-                self._wiki_scope_index.clear()
+        return index
 
     def _fetch_wiki_pages(
         self, names: list[str]
