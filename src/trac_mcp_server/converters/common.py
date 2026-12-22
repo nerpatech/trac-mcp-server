@@ -1,5 +1,6 @@
 """Common types and utilities for format conversion."""
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -296,6 +297,63 @@ def is_link_target(candidate: str) -> bool:
         return False
     scheme = match.group("scheme").lower()
     return scheme in TRACLINK_SCHEMES or scheme in URL_SCHEMES
+
+
+def _stash_tag(document: str, attempt: int) -> str:
+    """12 digits derived from `document` and `attempt`."""
+    source = document if not attempt else f"{attempt}:{document}"
+    digest = hashlib.sha256(
+        source.encode("utf-8", "surrogatepass")
+    ).hexdigest()
+    return f"{int(digest, 16) % 10**12:012d}"
+
+
+class Stash(list[str]):
+    """The text hidden from mistune while it parses one document
+    (`markdown_to_tracwiki._stash_bracket_syntax`), entry `n` standing in
+    the source as the placeholder `\x01WK<tag>n\x01`.
+
+    `\x01`, not NUL: mistune refuses a NUL in a link title or `<...>`
+    destination (ticket #336). The tag is 12 digits derived from the
+    document, so output is reproducible and nothing typed in that document
+    reads as one of its placeholders: any other `\x01WK` is ordinary text.
+    """
+
+    def __init__(self, document: str = "") -> None:
+        super().__init__()
+        attempt = 0
+        self.tag = _stash_tag(document, attempt)
+        while f"\x01WK{self.tag}" in document:
+            attempt += 1
+            self.tag = _stash_tag(document, attempt)
+        self.pattern = re.compile(rf"\x01WK{self.tag}(\d+)\x01")
+        # Entries whose stored text is a rendering: what was typed.
+        self._typed: dict[int, str] = {}
+
+    def add(self, text: str, typed: str | None = None) -> str:
+        """Store `text` (the rendering of `typed`, if given) and return
+        its placeholder."""
+        if typed is not None:
+            self._typed[len(self)] = typed
+        self.append(text)
+        return f"\x01WK{self.tag}{len(self) - 1}\x01"
+
+    def restore(self, text: str, *, as_typed: bool = False) -> str:
+        """`text` with its placeholders replaced by the stored text, or
+        with `as_typed` by the source text they stand for.
+
+        An entry can hold placeholders of earlier entries (a code span
+        inside `[[...]]`, ticket #91), so this loops until none is left."""
+
+        def entry(m: re.Match[str]) -> str:
+            index = int(m.group(1))
+            if as_typed and index in self._typed:
+                return self._typed[index]
+            return self[index]
+
+        while self.pattern.search(text):
+            text = self.pattern.sub(entry, text)
+        return text
 
 
 def trac_continuation_bound(

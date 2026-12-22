@@ -28,6 +28,7 @@ from urllib.parse import unquote
 from mistune.plugins import Plugin
 
 from .common import (
+    Stash,
     blank_fenced_code,
     blank_inline_code_spans,
     indent_columns,
@@ -580,7 +581,7 @@ def protect_syntax(
 def restore_syntax(
     text: str,
     saved: list[Protected],
-    hide: list[str] | None = None,
+    hide: Stash | None = None,
 ) -> str:
     """Put back what `protect_syntax` swapped out: everything as written,
     except that with ``hide`` (the stash's placeholder list) an inline
@@ -593,8 +594,7 @@ def restore_syntax(
         original, rendered = saved[int(m.group(1))]
         if hide is None or rendered is None:
             return original
-        hide.append(rendered)
-        return f"\x00WK{len(hide) - 1}\x00"
+        return hide.add(rendered, typed=original)
 
     return _MATH_SENTINEL_RE.sub(put_back, text)
 

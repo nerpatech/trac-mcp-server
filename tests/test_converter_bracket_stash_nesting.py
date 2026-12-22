@@ -9,7 +9,7 @@ on both stores, happens to also contain the shape this ticket is about.
 spans first, then `[[...]]` bracket syntax, then single-bracket TracLinks
 -- each pass runs over the text the previous one already produced. If a
 `[[...]]` span (or single-bracket link) itself quotes a code span, the
-code span is already a `\\x00WK<n>\\x00` sentinel by the time the outer
+code span is already a `\\x01WK<n>\\x01` sentinel by the time the outer
 span is stashed, and that sentinel becomes part of the *stored value* for
 the outer span's own placeholder.
 
@@ -54,12 +54,14 @@ class TestNestedPlaceholderRestore(unittest.TestCase):
         src = "[[html(<code>`{{{-}}}` triple curly brackets</code>)]]"
         out = markdown_to_tracwiki(src)
         self.assertNotIn("\x00", out)
+        self.assertNotIn("\x01", out)
         self.assertEqual(out, src)
 
     def test_code_span_inside_a_bracket_macro_mid_prose(self):
         src = "prose [[span(`x`)]] more prose"
         out = markdown_to_tracwiki(src)
         self.assertNotIn("\x00", out)
+        self.assertNotIn("\x01", out)
         self.assertEqual(out, src)
 
     def test_code_span_inside_a_single_bracket_link(self):
@@ -68,6 +70,7 @@ class TestNestedPlaceholderRestore(unittest.TestCase):
         src = "[wiki:SomePage `label with code`]"
         out = markdown_to_tracwiki(src)
         self.assertNotIn("\x00", out)
+        self.assertNotIn("\x01", out)
 
     def test_code_span_inside_a_heading_with_a_bracket_macro(self):
         """`heading()` calls `_restore_bracket_syntax` mid-render, before
@@ -78,6 +81,7 @@ class TestNestedPlaceholderRestore(unittest.TestCase):
             "# heading [[html(`x`)]] text", heading_anchors=True
         )
         self.assertNotIn("\x00", out)
+        self.assertNotIn("\x01", out)
 
 
 class TestRecallGate(unittest.TestCase):

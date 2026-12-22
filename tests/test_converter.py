@@ -533,6 +533,7 @@ AGENT: do the thing
 }}}"""
         restored = markdown_to_tracwiki(markdown)
         self.assertNotIn("\x00", restored)
+        self.assertNotIn("\x01", restored)
         self.assertEqual(restored, expected)
 
 
@@ -1919,6 +1920,7 @@ class TestTicket72NestedBlockExtent(unittest.TestCase):
             with self.subTest(label):
                 out = markdown_to_tracwiki(md)
                 self.assertNotIn("\x00", out)
+                self.assertNotIn("\x01", out)
                 self.assertEqual(out, expected)
 
     def test_three_levels_deep(self):
