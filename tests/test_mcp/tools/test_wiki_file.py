@@ -87,9 +87,9 @@ class TestDetectFormat:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["format"] == "markdown"
-        assert result.structuredContent["encoding"] == "utf-8"
-        assert result.structuredContent["size_bytes"] > 0
+        assert result.structured_content["format"] == "markdown"
+        assert result.structured_content["encoding"] == "utf-8"
+        assert result.structured_content["size_bytes"] > 0
 
     async def test_wiki_file(self, tmp_path):
         wiki_file = tmp_path / "page.wiki"
@@ -101,7 +101,7 @@ class TestDetectFormat:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["format"] == "tracwiki"
+        assert result.structured_content["format"] == "tracwiki"
 
     async def test_txt_with_tracwiki_content(self, tmp_path):
         txt_file = tmp_path / "page.txt"
@@ -113,7 +113,7 @@ class TestDetectFormat:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["format"] == "tracwiki"
+        assert result.structured_content["format"] == "tracwiki"
 
     async def test_missing_file_path(self):
         client = MagicMock()
@@ -121,7 +121,7 @@ class TestDetectFormat:
             "wiki_file_detect_format", {}, client
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "content is required" in result.content[0].text
 
     async def test_nonexistent_file(self, tmp_path):
@@ -132,7 +132,7 @@ class TestDetectFormat:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
 
@@ -187,9 +187,9 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["action"] == "created"
-        assert result.structuredContent["version"] == 1
-        assert result.structuredContent["converted"] is True
+        assert result.structured_content["action"] == "created"
+        assert result.structured_content["version"] == 1
+        assert result.structured_content["converted"] is True
 
     @patch("trac_mcp_server.mcp.tools.wiki_file.auto_convert")
     async def test_push_update_existing(self, mock_convert, tmp_path):
@@ -217,8 +217,8 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["action"] == "updated"
-        assert result.structuredContent["version"] == 4
+        assert result.structured_content["action"] == "updated"
+        assert result.structured_content["version"] == 4
         # Verify optimistic locking: put_wiki_page called with version=3
         client.put_wiki_page.assert_called_once()
         call_args = client.put_wiki_page.call_args
@@ -251,7 +251,7 @@ class TestPush:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "Current version is 4" in text
@@ -283,7 +283,7 @@ class TestPush:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "Page 'TestPage' was deleted after it was read." in text
@@ -379,8 +379,8 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["converted"] is False
-        assert result.structuredContent["source_format"] == "tracwiki"
+        assert result.structured_content["converted"] is False
+        assert result.structured_content["source_format"] == "tracwiki"
         # put_wiki_page should receive the original content
         put_call = client.put_wiki_page.call_args
         assert put_call[0][1] == wiki_content
@@ -419,8 +419,8 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["action"] == "created"
-        assert result.structuredContent["version"] == 1
+        assert result.structured_content["action"] == "created"
+        assert result.structured_content["version"] == 1
         # put_wiki_page should have been called with version=None (create mode)
         call_args = client.put_wiki_page.call_args
         assert call_args[0][3] is None  # version argument
@@ -451,7 +451,7 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        warnings = result.structuredContent["warnings"]
+        warnings = result.structured_content["warnings"]
         assert any("cp1250" in w for w in warnings)
         assert any("UTF-8" in w for w in warnings)
         assert "cp1250" in result.content[0].text
@@ -482,7 +482,7 @@ class TestPush:
             client,
         )
 
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
 
     async def test_push_missing_file_path(self):
         client = _make_client()
@@ -490,7 +490,7 @@ class TestPush:
             "wiki_file_push", {"page_name": "TestPage"}, client
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "content is required" in result.content[0].text
         client.put_wiki_page.assert_not_called()
 
@@ -502,7 +502,7 @@ class TestPush:
             "wiki_file_push", {"file_path": str(md_file)}, client
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
     # --- ticket #68: silent code-block indentation loss -----------------
@@ -547,7 +547,7 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
         assert "indentation" in result.content[0].text
         client.put_wiki_page.assert_not_called()
@@ -584,7 +584,7 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is not True
+        assert result.is_error is not True
         assert client.put_wiki_page.call_args[0][1] == content
 
     async def test_push_allows_a_markdown_fence_with_indentation(
@@ -613,7 +613,7 @@ class TestPush:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is not True
+        assert result.is_error is not True
         assert "    return 1" in client.put_wiki_page.call_args[0][1]
 
 
@@ -685,9 +685,9 @@ class TestPushReadbackAfterWrite:
         # With the existing page's version, i.e. the update -- not a
         # create with no version.
         assert puts[0][4]["version"] == 3
-        assert not result.isError
-        assert result.structuredContent["action"] == "updated"
-        assert result.structuredContent["readback_failed"] is True
+        assert not result.is_error
+        assert result.structured_content["action"] == "updated"
+        assert result.structured_content["readback_failed"] is True
 
     async def test_other_readback_fault_reports_the_page_as_stored(
         self, mock_config
@@ -700,8 +700,8 @@ class TestPushReadbackAfterWrite:
         )
 
         assert len(puts) == 1
-        assert not result.isError
-        sc = result.structuredContent
+        assert not result.is_error
+        sc = result.structured_content
         assert sc["readback_failed"] is True
         assert sc["version"] is None
         assert "Internal error" in sc["readback_error"]
@@ -718,8 +718,8 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "X"},
             client,
         )
-        assert result.structuredContent["readback_failed"] is False
-        assert "readback_error" not in result.structuredContent
+        assert result.structured_content["readback_failed"] is False
+        assert "readback_error" not in result.structured_content
 
     async def test_clean_push_reports_no_possible_overwrite(self):
         client = _make_client()
@@ -733,8 +733,8 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "X"},
             client,
         )
-        assert result.structuredContent["possible_overwrite"] is False
-        assert "intervening_versions" not in result.structuredContent
+        assert result.structured_content["possible_overwrite"] is False
+        assert "intervening_versions" not in result.structured_content
 
     async def test_probe_not_found_still_creates_once(self):
         """The fallback the fix narrows still works: a not-found fault
@@ -749,7 +749,7 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "X"},
             client,
         )
-        assert result.structuredContent["action"] == "created"
+        assert result.structured_content["action"] == "created"
         client.put_wiki_page.assert_called_once()
         assert client.put_wiki_page.call_args[0][3] is None
 
@@ -766,7 +766,7 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "X"},
             client,
         )
-        assert result.structuredContent["action"] == "created"
+        assert result.structured_content["action"] == "created"
         client.put_wiki_page.assert_called_once()
 
     async def test_probe_code_1_quoted_name_is_not_absence(self):
@@ -785,7 +785,7 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "Not Found Notes"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "server_error" in result.content[0].text
         assert "not_found" not in result.content[0].text
         client.put_wiki_page.assert_not_called()
@@ -803,7 +803,7 @@ class TestPushReadbackAfterWrite:
             {"content": "= X =\n", "page_name": "X"},
             client,
         )
-        assert result.isError
+        assert result.is_error
         client.put_wiki_page.assert_called_once()
 
 
@@ -822,7 +822,7 @@ class TestPushCreateRace:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         call = client.put_wiki_page.call_args
         assert call[0][3] is None
         assert call.kwargs.get("create_only") is True
@@ -838,7 +838,7 @@ class TestPushCreateRace:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         call = client.put_wiki_page.call_args
         assert call[0][3] == 3
         assert not call.kwargs.get("create_only")
@@ -858,7 +858,7 @@ class TestPushCreateRace:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert (
@@ -885,7 +885,7 @@ class TestPushCreateRace:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert (
@@ -953,7 +953,7 @@ class TestPushCreateRace:
             self._racing_server(False, "= Other =\n", methods),
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert (
@@ -977,7 +977,7 @@ class TestPushCreateRace:
             self._racing_server(True, "= Other =\n", methods),
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert (
             "created by another writer after this push read it" in text
@@ -997,9 +997,9 @@ class TestPushCreateRace:
             mock_config, self._racing_server(plugin, "= X =\n", methods)
         )
 
-        assert not result.isError
-        assert result.structuredContent["action"] == "unchanged"
-        assert result.structuredContent["version"] == 5
+        assert not result.is_error
+        assert result.structured_content["action"] == "unchanged"
+        assert result.structured_content["version"] == 5
         assert "putPage" not in methods
 
     async def test_create_read_back_above_one_is_flagged(
@@ -1023,13 +1023,13 @@ class TestPushCreateRace:
 
         result = await self._push_through_real_client(mock_config, _rpc)
 
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert (
             text.splitlines()[0] == "Created wiki page 'X' (version 2)"
         )
         assert "Warning: possible overwrite on 'X'" in text
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["action"] == "created"
         assert sc["possible_overwrite"] is True
         assert sc["intervening_versions"] == [1]
@@ -1051,12 +1051,12 @@ class TestPushNotModified:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         assert result.content[0].text.splitlines()[0] == (
             "Wiki page 'X' unchanged (version 3): content identical "
             "to the stored page. Trac stored nothing."
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["action"] == "unchanged"
         assert sc["version"] == 3
         assert sc["page_name"] == "X"
@@ -1078,13 +1078,13 @@ class TestPushNotModified:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         assert result.content[0].text.splitlines()[0] == (
             "Wiki page 'X' unchanged (version 4): content identical "
             "to the stored page. Trac stored nothing."
         )
-        assert result.structuredContent["action"] == "unchanged"
-        assert result.structuredContent["version"] == 4
+        assert result.structured_content["action"] == "unchanged"
+        assert result.structured_content["version"] == 4
 
     async def test_unchanged_create_path_reports_the_reread_version(
         self,
@@ -1105,13 +1105,13 @@ class TestPushNotModified:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         assert result.content[0].text.splitlines()[0] == (
             "Wiki page 'X' unchanged (version 1): content identical "
             "to the stored page. Trac stored nothing."
         )
-        assert result.structuredContent["action"] == "unchanged"
-        assert result.structuredContent["version"] == 1
+        assert result.structured_content["action"] == "unchanged"
+        assert result.structured_content["version"] == 1
 
     async def test_unchanged_with_no_known_version(self):
         client = _make_client()
@@ -1127,12 +1127,12 @@ class TestPushNotModified:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         assert result.content[0].text.splitlines()[0] == (
             "Wiki page 'X' unchanged (version unknown): content "
             "identical to the stored page. Trac stored nothing."
         )
-        assert result.structuredContent["version"] is None
+        assert result.structured_content["version"] is None
 
     async def test_unchanged_keeps_warnings_and_gate_lines(self):
         client = _make_client()
@@ -1165,7 +1165,7 @@ class TestPushNotModified:
                 client,
             )
 
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert text.splitlines()[0].startswith(
             "Wiki page 'X' unchanged (version 3)"
@@ -1173,7 +1173,7 @@ class TestPushNotModified:
         assert "Conversion warnings:" in text
         assert "- a conversion warning" in text
         assert gate_note in text.splitlines()
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["action"] == "unchanged"
         assert sc["warnings"] == ["a conversion warning"]
         assert sc["gate_notes"] == [gate_note]
@@ -1211,9 +1211,9 @@ class TestPushNotModified:
                 client,
             )
 
-        assert not result.isError
-        assert result.structuredContent["action"] == "unchanged"
-        assert result.structuredContent["version"] == 3
+        assert not result.is_error
+        assert result.structured_content["action"] == "unchanged"
+        assert result.structured_content["version"] == 3
 
 
 class TestPushPossibleOverwrite:
@@ -1270,8 +1270,8 @@ class TestPushPossibleOverwrite:
         assert len(puts) == 1
         assert puts[0][4]["version"] == 3
         # A success: the page was stored.
-        assert not result.isError
-        sc = result.structuredContent
+        assert not result.is_error
+        sc = result.structured_content
         assert sc["action"] == "updated"
         assert sc["version"] == 5
         assert sc["readback_failed"] is False
@@ -1291,7 +1291,7 @@ class TestPushPossibleOverwrite:
         result, puts = await self._push(mock_config, before=3, after=4)
 
         assert len(puts) == 1
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["version"] == 4
         assert sc["possible_overwrite"] is False
         assert "intervening_versions" not in sc
@@ -1310,11 +1310,11 @@ class TestPushPossibleOverwrite:
 
         assert len(puts) == 1
         assert "version" not in puts[0][4]
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["action"] == "created"
         assert sc["possible_overwrite"] is True
         assert sc["intervening_versions"] == [1]
-        assert not result.isError
+        assert not result.is_error
         assert "Warning: possible overwrite" in result.content[0].text
 
     async def test_create_reading_back_one_is_not_flagged(
@@ -1322,7 +1322,7 @@ class TestPushPossibleOverwrite:
     ):
         result, _ = await self._push(mock_config, before=None, after=1)
 
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["possible_overwrite"] is False
         assert "intervening_versions" not in sc
         assert "overwrite" not in result.content[0].text.lower()
@@ -1364,11 +1364,11 @@ class TestPull:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["page_name"] == "TestPage"
-        assert result.structuredContent["format"] == "markdown"
-        assert result.structuredContent["version"] == 5
-        assert result.structuredContent["converted"] is True
-        assert result.structuredContent["bytes_written"] > 0
+        assert result.structured_content["page_name"] == "TestPage"
+        assert result.structured_content["format"] == "markdown"
+        assert result.structured_content["version"] == 5
+        assert result.structured_content["converted"] is True
+        assert result.structured_content["bytes_written"] > 0
 
         # Verify file was actually written with converted markdown content
         written = out_file.read_text()
@@ -1398,8 +1398,8 @@ class TestPull:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["format"] == "tracwiki"
-        assert result.structuredContent["converted"] is False
+        assert result.structured_content["format"] == "tracwiki"
+        assert result.structured_content["converted"] is False
 
         # Verify file was written with original TracWiki content unchanged
         written = out_file.read_text()
@@ -1423,8 +1423,8 @@ class TestPull:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["format"] == "markdown"
-        assert result.structuredContent["converted"] is True
+        assert result.structured_content["format"] == "markdown"
+        assert result.structured_content["converted"] is True
 
     async def test_pull_specific_version(self, tmp_path):
         """Pull a specific version of a wiki page."""
@@ -1451,7 +1451,7 @@ class TestPull:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["version"] == 2
+        assert result.structured_content["version"] == 2
 
         # Verify get_wiki_page was called with version=2
         client.get_wiki_page.assert_called_once_with("TestPage", 2)
@@ -1480,9 +1480,9 @@ class TestPull:
             client,
         )
 
-        assert not result.isError
+        assert not result.is_error
         assert "# Hello" in out_file.read_text()
-        warnings = result.structuredContent["warnings"]
+        warnings = result.structured_content["warnings"]
         assert len(warnings) == 1
         assert "version could not be read" in warnings[0]
         assert "not pinned" in warnings[0]
@@ -1511,7 +1511,7 @@ class TestPull:
             client,
         )
 
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
 
     async def test_pull_tracwiki_with_a_version_has_no_pin_warning(
         self, tmp_path
@@ -1532,7 +1532,7 @@ class TestPull:
             client,
         )
 
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
 
     async def test_pull_nonexistent_page(self, tmp_path):
         """Pull a page that doesn't exist returns not_found error."""
@@ -1550,7 +1550,7 @@ class TestPull:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert "NoSuchPage" in result.content[0].text
         assert "wiki_search" in result.content[0].text
@@ -1568,7 +1568,7 @@ class TestPull:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
     async def test_pull_missing_file_path(self):
@@ -1580,7 +1580,7 @@ class TestPull:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "file_path is required" in result.content[0].text
 
     async def test_pull_invalid_output_path(self):
@@ -1595,7 +1595,7 @@ class TestPull:
             client,
         )
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_pull_real_404_is_not_found(self, tmp_path):
@@ -1614,7 +1614,7 @@ class TestPull:
             client,
         )
 
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (not_found)" in result.content[0].text
         assert not out_file.exists()
 
@@ -1643,7 +1643,7 @@ class TestPull:
             client,
         )
 
-        assert result.isError is True
+        assert result.is_error is True
         assert "server_error" in result.content[0].text
         assert "not_found" not in result.content[0].text
         assert not out_file.exists()
@@ -1665,7 +1665,7 @@ class TestPull:
 
         # ToolRegistry classifies fault 403 as permission_denied
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
 
 
@@ -1723,11 +1723,11 @@ class TestPullThroughTranslator:
 
         result, written = await _pull(_fixture_client(), tmp_path)
 
-        assert not result.isError
+        assert not result.is_error
         # Ticket #212: front matter, then the translator's output.
         assert split_front_matter(written)[1] == expected.text
         assert written.endswith("---\n\n" + expected.text)
-        assert result.structuredContent["converted"] is True
+        assert result.structured_content["converted"] is True
 
     async def test_python_block_is_a_fenced_python_block(
         self, tmp_path
@@ -1797,7 +1797,7 @@ class TestPullThroughTranslator:
 
         result, _ = await _pull(_fixture_client(), tmp_path)
 
-        assert result.structuredContent["warnings"] == warnings
+        assert result.structured_content["warnings"] == warnings
         text = result.content[0].text
         assert "Conversion warnings:" in text
         for warning in warnings:
@@ -1812,11 +1812,11 @@ class TestPullThroughTranslator:
         client.get_wiki_page_info.return_value = {"version": 1}
 
         result, _ = await _pull(client, tmp_path)
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
         assert "Conversion warnings:" not in result.content[0].text
 
         tracwiki, _ = await _pull(client, tmp_path, format="tracwiki")
-        assert tracwiki.structuredContent["warnings"] == []
+        assert tracwiki.structured_content["warnings"] == []
 
     async def test_tracwiki_never_reads_the_html(self, tmp_path):
         client = _fixture_client()
@@ -1827,7 +1827,7 @@ class TestPullThroughTranslator:
 
         client.get_wiki_page_html.assert_not_called()
         assert written == _fixture_pair()[1]
-        assert result.structuredContent["converted"] is False
+        assert result.structured_content["converted"] is False
 
     @pytest.mark.parametrize(
         "failing",
@@ -1843,7 +1843,7 @@ class TestPullThroughTranslator:
 
         result, _ = await _pull(client, tmp_path)
 
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (not_found)" in result.content[0].text
         assert "TestPage" in result.content[0].text
 
@@ -1857,7 +1857,7 @@ class TestPullThroughTranslator:
 
         result, _ = await _pull(client, tmp_path)
 
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
 
     def test_tool_description_says_what_markdown_is(self, tmp_path):
@@ -1899,7 +1899,7 @@ class TestPullLinkRewrites:
     async def test_no_map_anywhere_rewrites_nothing(self, tmp_path):
         result, text = await _pull(_links_client(), tmp_path)
         assert (
-            result.structuredContent["link_rewrites_source"] == "none"
+            result.structured_content["link_rewrites_source"] == "none"
         )
         assert f"[Other]({_PREFIX}Other)" in text
 
@@ -1908,7 +1908,7 @@ class TestPullLinkRewrites:
     ):
         client = _links_client(((_RULE["from"], _RULE["to"]),))
         result, text = await _pull(client, tmp_path)
-        assert result.structuredContent["link_rewrites_source"] == (
+        assert result.structured_content["link_rewrites_source"] == (
             "config"
         )
         assert "[Other](https://blog.example/Other)" in text
@@ -1921,7 +1921,7 @@ class TestPullLinkRewrites:
             client, tmp_path, link_rewrites=[_RULE]
         )
         assert (
-            result.structuredContent["link_rewrites_source"] == "call"
+            result.structured_content["link_rewrites_source"] == "call"
         )
         assert "[Other](https://blog.example/Other)" in text
         assert "cfg.example" not in text
@@ -1932,7 +1932,7 @@ class TestPullLinkRewrites:
         client = _links_client(((_RULE["from"], _RULE["to"]),))
         result, text = await _pull(client, tmp_path, link_rewrites=[])
         assert (
-            result.structuredContent["link_rewrites_source"] == "call"
+            result.structured_content["link_rewrites_source"] == "call"
         )
         assert f"[Other]({_PREFIX}Other)" in text
 
@@ -1962,7 +1962,7 @@ class TestPullLinkRewrites:
             client, tmp_path, format="tracwiki", link_rewrites=[_RULE]
         )
         assert (
-            result.structuredContent["link_rewrites_source"] == "none"
+            result.structured_content["link_rewrites_source"] == "none"
         )
         assert text == "[wiki:Other Other]"
 
@@ -1983,7 +1983,7 @@ class TestPullLinkRewrites:
     ):
         client = _links_client()
         result, text = await _pull(client, tmp_path, link_rewrites=bad)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
         assert "link_rewrites" in result.content[0].text
         assert text is None
@@ -1995,7 +1995,7 @@ class TestPullLinkRewrites:
         tool = next(
             t for t in WIKI_FILE_TOOLS if t.name == "wiki_file_pull"
         )
-        prop = tool.inputSchema["properties"]["link_rewrites"]
+        prop = tool.input_schema["properties"]["link_rewrites"]
         assert prop["type"] == "array"
         assert prop["items"]["required"] == ["from", "to"]
         assert "link_rewrites_source" in tool.description
@@ -2029,7 +2029,7 @@ class TestPullHtml:
             _html_client(), tmp_path, format="html"
         )
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert text == (
             "<!doctype html>\n"
             "<html>\n"
@@ -2039,7 +2039,7 @@ class TestPullHtml:
             "</head>\n"
             "<body>\n" + _HTML_FRAGMENT + "</body></html>\n"
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["format"] == "html"
         assert sc["version"] == 6
         assert sc["converted"] is True
@@ -2063,7 +2063,7 @@ class TestPullHtml:
         )
         result, text = await _pull(client, tmp_path, format="html")
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert text == (
             "<!doctype html>\n<html>\n<head>\n"
             '<meta charset="utf-8">\n<title>TestPage</title>\n'
@@ -2122,7 +2122,7 @@ class TestPullHtml:
         client.get_wiki_page_html.return_value = raw
         result, text = await _pull(client, tmp_path, format="html")
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert text.count("<html") == 1
         assert text.count("<body") == 1
         assert text.endswith(inner + "</body></html>\n")
@@ -2199,7 +2199,7 @@ class TestPullHtml:
             },
             client,
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         text = out.read_text()
         assert "<title>A&lt;b&gt;&amp;Page</title>" in text
         assert "A<b>" not in text
@@ -2223,7 +2223,7 @@ class TestPullHtml:
         )
         client.get_wiki_page_info.assert_called_once_with("TestPage", 2)
         client.get_wiki_page_html.assert_called_once_with("TestPage", 2)
-        assert result.structuredContent["version"] == 2
+        assert result.structured_content["version"] == 2
 
     @pytest.mark.parametrize("info", [{}, 0, None, {"version": 0}])
     async def test_an_unreadable_version_falls_back_and_warns(
@@ -2234,9 +2234,9 @@ class TestPullHtml:
         client.get_wiki_page_info.return_value = info
         result, text = await _pull(client, tmp_path, format="html")
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert text.startswith("<!doctype html>\n")
-        warnings = result.structuredContent["warnings"]
+        warnings = result.structured_content["warnings"]
         assert len(warnings) == 1
         assert "version could not be read" in warnings[0]
         assert "not pinned" in warnings[0]
@@ -2260,7 +2260,7 @@ class TestPullHtml:
             format="html",
             link_rewrites=[{"from": "", "to": 1}],
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
         assert "link_rewrites" in result.content[0].text
         assert text is None
@@ -2278,7 +2278,7 @@ class TestPullHtml:
         else:
             client.get_wiki_page_html.side_effect = fault
         result, text = await _pull(client, tmp_path, format="html")
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert text is None
 
@@ -2290,7 +2290,7 @@ class TestPullHtml:
         tool = next(
             t for t in WIKI_FILE_TOOLS if t.name == "wiki_file_pull"
         )
-        prop = tool.inputSchema["properties"]["format"]
+        prop = tool.input_schema["properties"]["format"]
         assert prop["enum"] == ["markdown", "html", "tracwiki"]
         assert prop["default"] == "markdown"
         assert 'format="html"' in tool.description
@@ -2299,7 +2299,7 @@ class TestPullHtml:
 
     async def test_the_default_format_is_still_markdown(self, tmp_path):
         result, text = await _pull(_html_client(), tmp_path)
-        assert result.structuredContent["format"] == "markdown"
+        assert result.structured_content["format"] == "markdown"
         assert not text.startswith("<!doctype")
 
 
@@ -2328,9 +2328,9 @@ class TestPullHtmlLinkRewrites:
         result, text = await _pull(
             _html_links_client(), tmp_path, format="html"
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert (
-            result.structuredContent["link_rewrites_source"] == "none"
+            result.structured_content["link_rewrites_source"] == "none"
         )
         assert f'<a class="wiki" href="{_PREFIX}Other">' in text
         assert '<a class="wiki" href="#Sec">Sec</a>' in text
@@ -2344,9 +2344,9 @@ class TestPullHtmlLinkRewrites:
             format="html",
             link_rewrites=[_RULE],
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert (
-            result.structuredContent["link_rewrites_source"] == "call"
+            result.structured_content["link_rewrites_source"] == "call"
         )
         assert (
             '<a class="wiki" href="https://blog.example/Other">' in text
@@ -2366,7 +2366,8 @@ class TestPullHtmlLinkRewrites:
         client = _html_links_client(((_RULE["from"], _RULE["to"]),))
         result, text = await _pull(client, tmp_path, format="html")
         assert (
-            result.structuredContent["link_rewrites_source"] == "config"
+            result.structured_content["link_rewrites_source"]
+            == "config"
         )
         assert (
             '<a class="wiki" href="https://blog.example/Other">' in text
@@ -2380,7 +2381,7 @@ class TestPullHtmlLinkRewrites:
             client, tmp_path, format="html", link_rewrites=[_RULE]
         )
         assert (
-            result.structuredContent["link_rewrites_source"] == "call"
+            result.structured_content["link_rewrites_source"] == "call"
         )
         assert "https://blog.example/Other" in text
         assert "cfg.example" not in text
@@ -2393,7 +2394,7 @@ class TestPullHtmlLinkRewrites:
             client, tmp_path, format="html", link_rewrites=[]
         )
         assert (
-            result.structuredContent["link_rewrites_source"] == "call"
+            result.structured_content["link_rewrites_source"] == "call"
         )
         assert f'href="{_PREFIX}Other"' in text
         assert "blog.example" not in text
@@ -2416,7 +2417,7 @@ class TestPullHtmlLinkRewrites:
         result, text = await _pull(
             client, tmp_path, format="html", link_rewrites=bad
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
         client.get_wiki_page_info.assert_not_called()
         client.get_wiki_page_html.assert_not_called()
@@ -2482,7 +2483,7 @@ class TestPullHtmlLinkRewrites:
             client, tmp_path, format="tracwiki", link_rewrites=[_RULE]
         )
         assert (
-            result.structuredContent["link_rewrites_source"] == "none"
+            result.structured_content["link_rewrites_source"] == "none"
         )
         assert text == "SOURCE MUST NOT BE READ"
         client.get_wiki_page_html.assert_not_called()
@@ -2495,7 +2496,7 @@ class TestPullHtmlLinkRewrites:
         )
         text = " ".join(tool.description.split())
         assert "unchanged" in text
-        schema = tool.inputSchema["properties"]
+        schema = tool.input_schema["properties"]
         rewrites = " ".join(
             schema["link_rewrites"]["description"].split()
         )
@@ -2520,10 +2521,10 @@ class TestPullReportedVersion:
         client.get_wiki_page.return_value = "= Hello ="
         result, _ = await _pull(client, tmp_path, format=fmt, version=4)
 
-        assert not result.isError, result.content
-        assert result.structuredContent["version"] == 4
+        assert not result.is_error, result.content
+        assert result.structured_content["version"] == 4
         # Pinned by the request: nothing to warn about.
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
 
     @pytest.mark.parametrize("fmt", ["markdown", "html", "tracwiki"])
     async def test_the_infos_version_wins_when_usable(
@@ -2532,7 +2533,7 @@ class TestPullReportedVersion:
         client = _html_client({"version": 9})
         client.get_wiki_page.return_value = "= Hello ="
         result, _ = await _pull(client, tmp_path, format=fmt, version=4)
-        assert result.structuredContent["version"] == 9
+        assert result.structured_content["version"] == 9
 
     @pytest.mark.parametrize("fmt", ["markdown", "html", "tracwiki"])
     async def test_unpinned_and_unreadable_keeps_the_fallback_of_1(
@@ -2542,8 +2543,8 @@ class TestPullReportedVersion:
         client.get_wiki_page_info.return_value = {}
         client.get_wiki_page.return_value = "= Hello ="
         result, _ = await _pull(client, tmp_path, format=fmt)
-        assert result.structuredContent["version"] == 1
-        warned = result.structuredContent["warnings"]
+        assert result.structured_content["version"] == 1
+        warned = result.structured_content["warnings"]
         # tracwiki's source read is pinned too since #292, so it warns.
         assert len(warned) == 1
 
@@ -2657,7 +2658,7 @@ class TestPullInPageAnchors:
             {"page_name": "Scratch/Page Two", "file_path": str(out)},
             client,
         )
-        assert not result.isError
+        assert not result.is_error
         assert "[h](#Linkrow)" in out.read_text()
 
 
@@ -2702,8 +2703,8 @@ class TestPushThroughConditionalPut:
     async def test_update_stores_through_the_plugin(self, mock_config):
         result, methods = await self._push(mock_config, True)
 
-        assert not result.isError
-        sc = result.structuredContent
+        assert not result.is_error
+        sc = result.structured_content
         assert sc["action"] == "updated"
         assert sc["version"] == 4
         assert sc["possible_overwrite"] is False
@@ -2726,7 +2727,7 @@ class TestPushThroughConditionalPut:
             ),
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert (
@@ -2762,7 +2763,7 @@ def _fm_client(html=_FM_HTML, info=None, trac_url="http://h:8000/proj"):
 
 async def _fm_pull(client, tmp_path, **extra):
     result, text = await _pull(client, tmp_path, **extra)
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     return text
 
 
@@ -2815,7 +2816,7 @@ class TestPullFrontMatter:
             client,
         )
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         meta, _ = _fm_block(out.read_text())
         assert (
             meta["source"] == "http://h:8000/proj/wiki/Notes/Q3%20%232"
@@ -2844,7 +2845,7 @@ class TestPullFrontMatter:
 
         result, text = await _pull(client, tmp_path)
 
-        assert not result.isError
+        assert not result.is_error
         assert "\ntrac_version: null\n" in text
         meta, _ = _fm_block(text)
         assert meta["trac_version"] is None
@@ -2854,7 +2855,7 @@ class TestPullFrontMatter:
 
         result, text = await _pull(client, tmp_path, version=4)
 
-        assert not result.isError
+        assert not result.is_error
         meta, _ = _fm_block(text)
         assert meta["trac_version"] == 4
 
@@ -2864,7 +2865,7 @@ class TestPullFrontMatter:
 
         result, text = await _pull(client, tmp_path, format=fmt)
 
-        assert not result.isError
+        assert not result.is_error
         assert "trac_page" not in text
         assert not text.startswith("---")
 
@@ -2911,7 +2912,7 @@ class TestPushRefusesExportedMarkdown:
     async def test_pulled_markdown_is_refused(self):
         client, result = await _fm_push(_FM_EXPORT)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (validation_error)" in text
         assert "'TestPage'" in text
@@ -2929,7 +2930,7 @@ class TestPushRefusesExportedMarkdown:
 
         client, result = await _fm_push(content)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "instance unknown" in text
         assert "version unknown" in text
@@ -2938,7 +2939,7 @@ class TestPushRefusesExportedMarkdown:
     async def test_refused_whatever_the_format(self):
         client, result = await _fm_push(_FM_EXPORT, format="tracwiki")
 
-        assert result.isError
+        assert result.is_error
         assert "Error (validation_error)" in result.content[0].text
         client.put_wiki_page.assert_not_called()
 
@@ -2947,7 +2948,7 @@ class TestPushRefusesExportedMarkdown:
             _FM_EXPORT, strip_frontmatter=False
         )
 
-        assert result.isError
+        assert result.is_error
         assert "Error (validation_error)" in result.content[0].text
         client.put_wiki_page.assert_not_called()
 
@@ -2962,14 +2963,14 @@ class TestPushRefusesExportedMarkdown:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         client.put_wiki_page.assert_not_called()
 
     async def test_force_pushes_it_without_the_front_matter(self):
         client, result = await _fm_push(_FM_EXPORT, force=True)
 
-        assert not result.isError, result.content
-        assert result.structuredContent["version"] == 4
+        assert not result.is_error, result.content
+        assert result.structured_content["version"] == 4
         client.put_wiki_page.assert_called_once()
         stored = client.put_wiki_page.call_args[0][1]
         assert "trac_page" not in stored
@@ -2979,7 +2980,7 @@ class TestPushRefusesExportedMarkdown:
     async def test_plain_markdown_pushes_as_before(self):
         client, result = await _fm_push("# Hello\n\nWorld\n")
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         client.put_wiki_page.assert_called_once()
 
     async def test_hugo_front_matter_is_stripped_not_refused(self):
@@ -2987,7 +2988,7 @@ class TestPushRefusesExportedMarkdown:
 
         client, result = await _fm_push(content)
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         stored = client.put_wiki_page.call_args[0][1]
         assert "date:" not in stored
         assert "Hello" in stored
@@ -2997,7 +2998,7 @@ class TestPushRefusesExportedMarkdown:
 
         client, result = await _fm_push(content)
 
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         stored = client.put_wiki_page.call_args[0][1]
         assert "date:" not in stored
         assert not stored.startswith("---")
@@ -3009,7 +3010,7 @@ class TestPushRefusesExportedMarkdown:
             for s in WIKI_FILE_SPECS
             if s.tool.name == "wiki_file_push"
         )
-        force = push.inputSchema["properties"]["force"]
+        force = push.input_schema["properties"]["force"]
         assert force["type"] == "boolean"
         assert force["default"] is False
         assert "trac_page" in force["description"]
@@ -3069,7 +3070,7 @@ class TestPullDocumentUrlIsPercentEncoded:
             },
             self._client(page_name),
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         text = out.read_text()
         if fmt == "html":
             assert '<a href="#H">h</a>' in text
@@ -3109,7 +3110,7 @@ class TestPushEncoding:
             for s in WIKI_FILE_SPECS
             if s.tool.name == "wiki_file_push"
         )
-        prop = push.inputSchema["properties"]["encoding"]
+        prop = push.input_schema["properties"]["encoding"]
         assert prop["type"] == "string"
         assert "file_path" in prop["description"]
 
@@ -3119,7 +3120,7 @@ class TestPushEncoding:
             for s in WIKI_FILE_SPECS
             if s.tool.name == "wiki_file_detect_format"
         )
-        assert "encoding" not in detect.inputSchema["properties"]
+        assert "encoding" not in detect.input_schema["properties"]
 
     async def test_explicit_encoding_pushes_the_right_text(
         self, tmp_path
@@ -3129,7 +3130,7 @@ class TestPushEncoding:
         client, result = await _encoded_push(
             file_path=str(f), encoding="cp1251"
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert client.put_wiki_page.call_args[0][1] == _RU
 
     async def test_explicit_encoding_emits_no_not_utf8_warning(
@@ -3140,24 +3141,24 @@ class TestPushEncoding:
         _client, result = await _encoded_push(
             file_path=str(f), encoding="cp1251"
         )
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
         assert "not UTF-8" not in result.content[0].text
 
     async def test_detected_non_utf8_still_warns(self, tmp_path):
         f = tmp_path / "ru.wiki"
         f.write_bytes(_RU.encode("cp1251"))
         _client, result = await _encoded_push(file_path=str(f))
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert any(
             "not UTF-8" in w
-            for w in result.structuredContent["warnings"]
+            for w in result.structured_content["warnings"]
         )
 
     async def test_encoding_with_inline_content_is_refused(self):
         client, result = await _encoded_push(
             content="= T =\nx", encoding="cp1251"
         )
-        assert result.isError
+        assert result.is_error
         assert "Error (validation_error)" in result.content[0].text
         assert "encoding" in result.content[0].text
         client.put_wiki_page.assert_not_called()
@@ -3174,7 +3175,7 @@ class TestPushEncoding:
         client, result = await _encoded_push(
             file_path=str(f), encoding=name
         )
-        assert result.isError
+        assert result.is_error
         assert "Error (validation_error)" in result.content[0].text
         assert name in result.content[0].text
         client.put_wiki_page.assert_not_called()
@@ -3188,7 +3189,7 @@ class TestPushEncoding:
         client, result = await _encoded_push(
             file_path=str(f), encoding="utf-8"
         )
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (validation_error)" in text
         assert "utf-8" in text
@@ -3211,7 +3212,7 @@ class TestPushEncoding:
             )
         finally:
             set_file_access("local")
-        assert result.isError
+        assert result.is_error
         assert "Error (permission_denied)" in result.content[0].text
         client.put_wiki_page.assert_not_called()
 
@@ -3219,10 +3220,10 @@ class TestPushEncoding:
         f = tmp_path / "bom.wiki"
         f.write_bytes(b"\xef\xbb\xbf" + b"= Title =\nbody\n")
         client, result = await _encoded_push(file_path=str(f))
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         stored = client.put_wiki_page.call_args[0][1]
         assert stored == "= Title =\nbody\n"
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["warnings"] == []
 
     async def test_explicit_utf8_bom_file_is_stored_without_feff(
         self, tmp_path
@@ -3232,7 +3233,7 @@ class TestPushEncoding:
         client, result = await _encoded_push(
             file_path=str(f), encoding="utf-8"
         )
-        assert not result.isError, result.content
+        assert not result.is_error, result.content
         assert (
             client.put_wiki_page.call_args[0][1] == "= Title =\nbody\n"
         )
@@ -3276,9 +3277,9 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=5)
 
-        assert not result.isError, result.content
-        assert result.structuredContent["action"] == "updated"
-        assert result.structuredContent["version"] == 6
+        assert not result.is_error, result.content
+        assert result.structured_content["action"] == "updated"
+        assert result.structured_content["version"] == 6
         client.put_wiki_page.assert_called_once()
         assert client.put_wiki_page.call_args[0][3] == 5
 
@@ -3290,7 +3291,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=5)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "version 6" in text
@@ -3308,7 +3309,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=9)
 
-        assert result.isError
+        assert result.is_error
         assert "Error (version_conflict)" in result.content[0].text
         client.put_wiki_page.assert_not_called()
 
@@ -3326,7 +3327,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=2)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "does not exist" in text
@@ -3342,8 +3343,8 @@ class TestPushBaseVersion:
 
         result = await _base_push(client)
 
-        assert not result.isError
-        assert result.structuredContent["action"] == "updated"
+        assert not result.is_error
+        assert result.structured_content["action"] == "updated"
         assert client.put_wiki_page.call_args[0][3] == 6
 
     async def test_without_base_version_a_create_is_unchanged(self):
@@ -3353,8 +3354,8 @@ class TestPushBaseVersion:
 
         result = await _base_push(client)
 
-        assert not result.isError
-        assert result.structuredContent["action"] == "created"
+        assert not result.is_error
+        assert result.structured_content["action"] == "created"
         assert client.put_wiki_page.call_args.kwargs["create_only"]
 
     @pytest.mark.parametrize(
@@ -3368,7 +3369,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=bad)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (validation_error)" in text
         assert "base_version" in text
@@ -3381,7 +3382,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=None)
 
-        assert not result.isError
+        assert not result.is_error
         assert client.put_wiki_page.call_args[0][3] == 5
 
     async def test_a_change_after_the_probe_is_still_a_conflict(self):
@@ -3395,7 +3396,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=5)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "Current version is 6" in text
@@ -3412,7 +3413,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=5)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "Page 'X' was deleted after it was read." in text
@@ -3453,7 +3454,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client, base_version=5)
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert "could not be read" in text
@@ -3473,7 +3474,7 @@ class TestPushBaseVersion:
 
         result = await _base_push(client)
 
-        assert not result.isError
+        assert not result.is_error
         client.put_wiki_page.assert_called_once()
 
     async def test_the_plain_conflict_hint_names_base_version(self):
@@ -3498,18 +3499,18 @@ class TestPushBaseVersion:
             client,
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "wiki-pull" in text
         assert "base_version" in text
         assert "--base-version" in text
 
     def test_the_schema_declares_base_version(self):
-        prop = _push_tool().inputSchema["properties"]["base_version"]
+        prop = _push_tool().input_schema["properties"]["base_version"]
         assert prop["type"] == "integer"
         assert prop["minimum"] == 1
         assert (
-            "base_version" not in _push_tool().inputSchema["required"]
+            "base_version" not in _push_tool().input_schema["required"]
         )
 
     def test_the_description_says_what_omitting_it_means(self):
@@ -3556,7 +3557,7 @@ class TestPullTracwikiPinned:
 
         result = await self._pull_wiki(client, tmp_path)
 
-        assert not result.isError
+        assert not result.is_error
         assert order == ["info", "content"]
 
     async def test_the_source_is_read_at_the_infos_version(
@@ -3572,8 +3573,8 @@ class TestPullTracwikiPinned:
             "TestPage", None
         )
         client.get_wiki_page.assert_called_once_with("TestPage", 5)
-        assert result.structuredContent["version"] == 5
-        assert result.structuredContent["warnings"] == []
+        assert result.structured_content["version"] == 5
+        assert result.structured_content["warnings"] == []
 
     @pytest.mark.parametrize("info", [{}, 0, None, {"version": 0}])
     async def test_unusable_info_reads_unpinned_and_warns(
@@ -3585,9 +3586,9 @@ class TestPullTracwikiPinned:
 
         result = await self._pull_wiki(client, tmp_path)
 
-        assert not result.isError
+        assert not result.is_error
         client.get_wiki_page.assert_called_once_with("TestPage", None)
-        warnings = result.structuredContent["warnings"]
+        warnings = result.structured_content["warnings"]
         assert len(warnings) == 1
         assert "not pinned to a version" in warnings[0]
         assert "source" in warnings[0]
@@ -3609,7 +3610,7 @@ class TestPullTracwikiPinned:
 
         result = await self._pull_wiki(client, tmp_path)
 
-        assert result.isError
+        assert result.is_error
         assert "Error (not_found)" in result.content[0].text
         assert "Wiki page 'TestPage' does not exist" in (
             result.content[0].text

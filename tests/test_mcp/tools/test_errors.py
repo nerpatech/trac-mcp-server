@@ -46,7 +46,7 @@ class TestBuildErrorResponse:
         result = build_error_response(
             "not_found", "Not found", "Try again"
         )
-        assert result.isError is True
+        assert result.is_error is True
 
     def test_single_text_content(self):
         """Result contains a single TextContent."""

@@ -14,7 +14,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Software Development :: Libraries",
@@ -23,7 +22,7 @@ classifiers = [
 authors = [
   { name = "nerpa.tech" },
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "requests",
     "python-dotenv",
@@ -35,7 +34,13 @@ dependencies = [
     # a test run; `scripts/check_env.py` enforces that the floor equals the
     # pin.
     "mistune>=3.4.0,<3.5",
-    "mcp>=1.26.0,<2.0.0",
+    # Tight on purpose: 2.x still changes provisional APIs in minor releases,
+    # and the request-context and protocol-gate code depends on SDK
+    # internals that a minor may move (Trac #343).
+    "mcp>=2.4,<2.5",
+    # Imported directly (the CLI's HTTP client; tool argument validation).
+    "httpx2",
+    "jsonschema",
     "PyYAML>=6.0",
     "lxml>=5.0.0",
     "pydantic>=2.0.0",
@@ -92,7 +97,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 72
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = [

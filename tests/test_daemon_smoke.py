@@ -378,7 +378,7 @@ def test_scrub_removes_a_token_shaped_bearer_value_and_header_values():
 
 
 class _Group(Exception):
-    """Stands in for an ExceptionGroup (3.10 has none)."""
+    """Stands in for an ExceptionGroup."""
 
     def __init__(self, *exceptions):
         super().__init__("group")
@@ -419,8 +419,8 @@ def test_first_difference_names_the_offset():
 def _text(text, structured=None, error=False):
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
-        isError=error,
+        structured_content=structured,
+        is_error=error,
     )
 
 
@@ -1018,7 +1018,7 @@ def test_an_extra_tool_is_noted_not_failed(trac):
     extra = types.Tool(
         name="only_on_the_daemon",
         description="x",
-        inputSchema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {}},
     )
     original = trac.tools
     trac.tools = lambda: [*original(), extra]

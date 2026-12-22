@@ -55,12 +55,12 @@ TIMELINE_TOOLS = [
             "days), so a longer range is read in windows."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "start": {
@@ -177,7 +177,7 @@ async def _handle_search(
                     text="No timeline events in the given range.",
                 )
             ],
-            structuredContent={"events": [], "total": 0, "showing": 0},
+            structured_content={"events": [], "total": 0, "showing": 0},
         )
 
     total = len(events)
@@ -205,7 +205,7 @@ async def _handle_search(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        structuredContent={
+        structured_content={
             "events": events_json,
             "total": total,
             "showing": total,

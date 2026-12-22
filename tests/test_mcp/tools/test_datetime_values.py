@@ -163,7 +163,7 @@ class TestMilestoneFormatDate:
         with patch.object(milestone, "run_sync", _direct):
             result = run(milestone._handle_get(client, {"name": "M"}))
         assert "Due: 2026-11-21T20:44:11" in result.content[0].text
-        assert result.structuredContent["due"] == self.ISO
+        assert result.structured_content["due"] == self.ISO
 
 
 class TestMilestoneGetUnsetCompleted:
@@ -183,19 +183,19 @@ class TestMilestoneGetUnsetCompleted:
         """It compared with "Not set", never the "(Not set)" that
         ``_format_date`` returns, so the text leaked into the field."""
         result = self._get()
-        assert result.structuredContent["completed"] is None
+        assert result.structured_content["completed"] is None
         assert "Completed: (Not set)" in result.content[0].text
 
     def test_empty_string_completed_is_none_in_structured_content(self):
         result = self._get(completed="", due="")
-        assert result.structuredContent["completed"] is None
+        assert result.structured_content["completed"] is None
         assert "Completed: (Not set)" in result.content[0].text
         assert "Due: (Not set)" in result.content[0].text
 
     def test_set_completed_is_the_formatted_date(self):
         result = self._get(completed=DT)
         assert (
-            result.structuredContent["completed"]
+            result.structured_content["completed"]
             == "2026-11-21T20:44:11"
         )
 
@@ -224,36 +224,40 @@ class TestRecentChangesDisplay:
         by_datetime = self._run(self._changes(DT))
         assert by_datetime.content[0].text == by_string.content[0].text
         assert (
-            by_datetime.structuredContent == by_string.structuredContent
+            by_datetime.structured_content
+            == by_string.structured_content
         )
         assert (
-            by_datetime.structuredContent["pages"][0]["lastModified"]
+            by_datetime.structured_content["pages"][0]["lastModified"]
             == WIRE
         )
 
     def test_datetimes_sort_newest_first(self):
         later = datetime(2026, 11, 22, 1, 2, 3)
         result = self._run(self._changes(DT, later))
-        names = [p["name"] for p in result.structuredContent["pages"]]
+        names = [p["name"] for p in result.structured_content["pages"]]
         assert names == ["P1", "P0"]
 
     def test_int_timestamp_is_the_utc_wire_form(self, non_utc_tz):
         result = self._run(self._changes(TS))
         assert (
-            result.structuredContent["pages"][0]["lastModified"] == WIRE
+            result.structured_content["pages"][0]["lastModified"]
+            == WIRE
         )
         assert f"modified: {WIRE} by a" in result.content[0].text
 
     def test_float_timestamp_is_the_utc_wire_form(self, non_utc_tz):
         result = self._run(self._changes(float(TS)))
         assert (
-            result.structuredContent["pages"][0]["lastModified"] == WIRE
+            result.structured_content["pages"][0]["lastModified"]
+            == WIRE
         )
 
     def test_xmlrpc_datetime_is_its_wire_form(self, non_utc_tz):
         result = self._run(self._changes(xmlrpc.client.DateTime(WIRE)))
         assert (
-            result.structuredContent["pages"][0]["lastModified"] == WIRE
+            result.structured_content["pages"][0]["lastModified"]
+            == WIRE
         )
 
     def test_one_listing_shows_one_form_for_every_kind_of_value(
@@ -269,7 +273,8 @@ class TestRecentChangesDisplay:
             )
         )
         shown = [
-            p["lastModified"] for p in result.structuredContent["pages"]
+            p["lastModified"]
+            for p in result.structured_content["pages"]
         ]
         assert sorted(shown) == [
             "20261121T20:44:11",
@@ -309,7 +314,7 @@ class TestRecentChangesDisplay:
             },
         ]
         result = self._run(changes)
-        names = [p["name"] for p in result.structuredContent["pages"]]
+        names = [p["name"] for p in result.structured_content["pages"]]
         assert names[:3] == ["New", "Str", "Old"]
         assert set(names[3:]) == {"NoKey", "NoneTime"}
 
@@ -335,7 +340,7 @@ class TestOtherDisplays:
                 )
             )
         assert f"[ticket] {WIRE} a: t" in result.content[0].text
-        assert result.structuredContent["events"][0]["date"] == WIRE
+        assert result.structured_content["events"][0]["date"] == WIRE
 
     def test_attachment_time_is_the_wire_form(self):
         client = MagicMock()
@@ -346,7 +351,7 @@ class TestOtherDisplays:
             result = run(
                 ticket_attachment._handle_list(client, {"ticket_id": 1})
             )
-        listed = result.structuredContent["attachments"][0]
+        listed = result.structured_content["attachments"][0]
         assert listed["time"] == WIRE
 
     def test_comment_history_when_is_the_wire_form(self):
@@ -417,7 +422,7 @@ class TestCheckListWithADatetimeField:
                     {"values": "5", "fields": "summary,due_close"},
                 )
             )
-        assert not result.isError
+        assert not result.is_error
         found = json.loads(result.content[0].text)["found"]["5"]
         assert found["summary"] == "s"
         assert found["due_close"] == WIRE
@@ -444,5 +449,6 @@ class TestCheckListWithADatetimeField:
         text_found = json.loads(result.content[0].text)["found"]["5"]
         assert text_found["changetime"] == WIRE
         assert (
-            result.structuredContent["found"]["5"]["changetime"] == WIRE
+            result.structured_content["found"]["5"]["changetime"]
+            == WIRE
         )

@@ -50,7 +50,7 @@ async def test_component_create_calls_client(
         mock_client.create_component, "foo", "bar", "alice"
     )
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     assert "foo" in result.content[0].text
     assert "created" in result.content[0].text.lower()
 
@@ -65,7 +65,7 @@ async def test_component_create_rejects_empty_name(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -86,7 +86,7 @@ async def test_component_list_returns_json_text(
 
     mock_run_sync.assert_called_once_with(mock_client.list_components)
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     parsed = json.loads(result.content[0].text)
     assert parsed == [
         {"name": "a", "owner": "alice", "description": "one"}
@@ -110,7 +110,7 @@ async def test_enum_create_priority(mock_run_sync, mock_client):
         mock_client.create_enum, "priority", "urgent"
     )
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     assert "priority" in result.content[0].text
     assert "urgent" in result.content[0].text
     assert "created" in result.content[0].text.lower()
@@ -128,7 +128,7 @@ async def test_enum_create_rejects_invalid_type(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -144,7 +144,7 @@ async def test_enum_create_rejects_empty_name(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -165,7 +165,7 @@ async def test_enum_list_returns_json_text(mock_run_sync, mock_client):
         mock_client.list_enum, "priority"
     )
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     parsed = json.loads(result.content[0].text)
     assert parsed == ["blocker", "critical"]
 
@@ -182,7 +182,7 @@ async def test_enum_list_rejects_invalid_type(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -235,7 +235,7 @@ async def test_component_delete_calls_client(
         mock_client.delete_component, "old-comp"
     )
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     assert "old-comp" in result.content[0].text
     assert "deleted" in result.content[0].text.lower()
 
@@ -250,7 +250,7 @@ async def test_component_delete_rejects_empty_name(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -271,7 +271,7 @@ async def test_enum_delete_calls_client(mock_run_sync, mock_client):
         mock_client.delete_enum, "priority", "trivial"
     )
     assert isinstance(result, CallToolResult)
-    assert not result.isError
+    assert not result.is_error
     assert "priority" in result.content[0].text
     assert "trivial" in result.content[0].text
     assert "deleted" in result.content[0].text.lower()
@@ -289,7 +289,7 @@ async def test_enum_delete_rejects_invalid_type(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -305,7 +305,7 @@ async def test_enum_delete_rejects_empty_name(
 
     mock_run_sync.assert_not_called()
     assert isinstance(result, CallToolResult)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text.lower()
 
 
@@ -350,20 +350,20 @@ async def test_live_version_create_list_delete():
     created = await _handle_enum_create(
         client, {"enum_type": "version", "name": name}
     )
-    assert not created.isError, created.content[0].text
+    assert not created.is_error, created.content[0].text
 
     deleted = None
     try:
         listed = await _handle_enum_list(
             client, {"enum_type": "version"}
         )
-        assert not listed.isError, listed.content[0].text
+        assert not listed.is_error, listed.content[0].text
         assert name in json.loads(listed.content[0].text)
 
         deleted = await _handle_enum_delete(
             client, {"enum_type": "version", "name": name}
         )
-        assert not deleted.isError, deleted.content[0].text
+        assert not deleted.is_error, deleted.content[0].text
 
         after = await _handle_enum_list(
             client, {"enum_type": "version"}
@@ -403,12 +403,12 @@ async def test_live_component_create_list_delete():
     created = await _handle_component_create(
         client, {"name": name, "description": "t288 live row"}
     )
-    assert not created.isError, created.content[0].text
+    assert not created.is_error, created.content[0].text
 
     deleted = None
     try:
         listed = await _handle_component_list(client, {})
-        assert not listed.isError, listed.content[0].text
+        assert not listed.is_error, listed.content[0].text
         found = [
             c
             for c in json.loads(listed.content[0].text)
@@ -418,10 +418,10 @@ async def test_live_component_create_list_delete():
         assert found[0]["description"] == "t288 live row"
 
         deleted = await _handle_component_delete(client, {"name": name})
-        assert not deleted.isError, deleted.content[0].text
+        assert not deleted.is_error, deleted.content[0].text
 
         after = await _handle_component_list(client, {})
-        assert not after.isError, after.content[0].text
+        assert not after.is_error, after.content[0].text
         assert name not in [
             c["name"] for c in json.loads(after.content[0].text)
         ]
@@ -455,26 +455,26 @@ async def test_live_severity_enum_create_list_delete():
     created = await _handle_enum_create(
         client, {"enum_type": "severity", "name": name}
     )
-    assert not created.isError, created.content[0].text
+    assert not created.is_error, created.content[0].text
 
     deleted = None
     try:
         listed = await _handle_enum_list(
             client, {"enum_type": "severity"}
         )
-        assert not listed.isError, listed.content[0].text
+        assert not listed.is_error, listed.content[0].text
         values = json.loads(listed.content[0].text)
         assert values.count(name) == 1
 
         deleted = await _handle_enum_delete(
             client, {"enum_type": "severity", "name": name}
         )
-        assert not deleted.isError, deleted.content[0].text
+        assert not deleted.is_error, deleted.content[0].text
 
         after = await _handle_enum_list(
             client, {"enum_type": "severity"}
         )
-        assert not after.isError, after.content[0].text
+        assert not after.is_error, after.content[0].text
         assert name not in json.loads(after.content[0].text)
     finally:
         if deleted is None:

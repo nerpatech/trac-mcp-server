@@ -757,7 +757,7 @@ def dry_run_result(gate: GateItemResult) -> types.CallToolResult:
                 text="\n".join([headline, *extra, *gate.lines]),
             )
         ],
-        structuredContent={
+        structured_content={
             "dry_run": True,
             "written": False,
             "link_check": state,

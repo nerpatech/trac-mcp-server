@@ -8,7 +8,7 @@ An MCP server that lets an AI assistant read and write Trac tickets, wiki pages,
 
 ## Quick Start
 
-Requires Python 3.10 or later.
+Requires Python 3.11 or later.
 
 ```bash
 pip install .

@@ -905,7 +905,7 @@ def _probe_registry(handler):
         tool=types.Tool(
             name="probe_tool",
             description="test probe",
-            inputSchema={"type": "object"},
+            input_schema={"type": "object"},
         ),
         permissions=frozenset(),
         handler=handler,
@@ -964,5 +964,5 @@ async def test_a_call_queued_past_the_old_30_s_cap_still_runs(
     )
 
     assert holder.done(), "the call did not wait for the slot"
-    assert not result.isError, result.content[0].text
+    assert not result.is_error, result.content[0].text
     assert len(server.paths) == 1

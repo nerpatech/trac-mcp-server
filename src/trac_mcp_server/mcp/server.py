@@ -127,7 +127,7 @@ async def _handle_ping(
         # the dict carries everything the text does.
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
-            structuredContent={
+            structured_content={
                 "message": text,
                 "api_version": version,
                 "write_gate": write_gate,
@@ -141,7 +141,7 @@ async def _handle_ping(
                     text=f"Trac connection failed: {e}. Check TRAC_URL, TRAC_USERNAME, TRAC_PASSWORD.",
                 )
             ],
-            isError=True,
+            is_error=True,
         )
 
 
@@ -150,12 +150,12 @@ PING_SPEC = ToolSpec(
         name="ping",
         description="Test Trac MCP server connectivity and return API version",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
             "required": [],

@@ -40,8 +40,12 @@ Immutable dataclass that bundles three things:
 ```python
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
-    tool: types.Tool            # MCP tool definition (name, description, inputSchema)
-    permissions: frozenset[str] # Required Trac permissions (empty = always available)
+    tool: (
+        types.Tool
+    )  # MCP tool definition (name, description, inputSchema)
+    permissions: frozenset[
+        str
+    ]  # Required Trac permissions (empty = always available)
     handler: Callable[[TracClient, dict], Awaitable[CallToolResult]]
 ```
 
@@ -56,10 +60,18 @@ class ToolSpec:
 Constructed once at startup with all specs and three independent, combinable filters (permissions, `read_only`, `disabled_tools`):
 
 ```python
-registry = ToolRegistry(all_specs, allowed_permissions=None)  # all tools
-registry = ToolRegistry(all_specs, allowed_permissions=frozenset({"TICKET_VIEW"}))  # filtered
-registry = ToolRegistry(all_specs, read_only=True)  # only readOnlyHint=True tools
-registry = ToolRegistry(all_specs, disabled_tools=frozenset({"ticket_comment_history"}))  # all but the named tools
+registry = ToolRegistry(
+    all_specs, allowed_permissions=None
+)  # all tools
+registry = ToolRegistry(
+    all_specs, allowed_permissions=frozenset({"TICKET_VIEW"})
+)  # filtered
+registry = ToolRegistry(
+    all_specs, read_only=True
+)  # only readOnlyHint=True tools
+registry = ToolRegistry(
+    all_specs, disabled_tools=frozenset({"ticket_comment_history"})
+)  # all but the named tools
 ```
 
 Filtering logic -- a spec is included only if it passes ALL THREE:
@@ -112,7 +124,7 @@ TICKET_READ_TOOLS = [
         description="Search tickets with filtering...",
         inputSchema={
             "type": "object",
-            "properties": { ... },
+            "properties": {...},
             "required": [],
         },
     ),
@@ -125,7 +137,9 @@ TICKET_READ_TOOLS = [
 Each tool has an async handler with the standardized signature `(client: TracClient, args: dict) -> CallToolResult`:
 
 ```python
-async def _handle_search(client: TracClient, args: dict) -> types.CallToolResult:
+async def _handle_search(
+    client: TracClient, args: dict
+) -> types.CallToolResult:
     query = args.get("query", "status!=closed")
     max_results = args.get("max_results", 10)
     # ... validate, call client, build response
@@ -142,12 +156,12 @@ Bundles tool definition + permissions + handler:
 ```python
 TICKET_READ_SPECS: list[ToolSpec] = [
     ToolSpec(
-        tool=TICKET_READ_TOOLS[0],   # ticket_search
+        tool=TICKET_READ_TOOLS[0],  # ticket_search
         permissions=frozenset({"TICKET_VIEW"}),
         handler=_handle_search,
     ),
     ToolSpec(
-        tool=TICKET_READ_TOOLS[1],   # ticket_get
+        tool=TICKET_READ_TOOLS[1],  # ticket_get
         permissions=frozenset({"TICKET_VIEW"}),
         handler=_handle_get,
     ),
@@ -160,10 +174,13 @@ TICKET_READ_SPECS: list[ToolSpec] = [
 Each module also has a `handle_*_tool()` dispatcher function from the pre-registry architecture. These are no longer used by `server.py` but are preserved for backward compatibility with tests and external consumers:
 
 ```python
-async def handle_ticket_read_tool(name: str, arguments: dict | None, client: TracClient):
+async def handle_ticket_read_tool(
+    name: str, arguments: dict | None, client: TracClient
+):
     args = arguments or {}
     match name:
-        case "ticket_search": return await _handle_search(client, args)
+        case "ticket_search":
+            return await _handle_search(client, args)
         # ...
 ```
 
@@ -173,17 +190,25 @@ async def handle_ticket_read_tool(name: str, arguments: dict | None, client: Tra
 
 ```python
 TICKET_SPECS = (
-    TICKET_READ_SPECS + TICKET_WRITE_SPECS
-    + TICKET_BATCH_SPECS + TICKET_ATTACHMENT_SPECS
+    TICKET_READ_SPECS
+    + TICKET_WRITE_SPECS
+    + TICKET_BATCH_SPECS
+    + TICKET_ATTACHMENT_SPECS
 )
 WIKI_SPECS = (
-    WIKI_READ_SPECS + WIKI_WRITE_SPECS
-    + WIKI_FILE_SPECS + WIKI_ATTACHMENT_SPECS
+    WIKI_READ_SPECS
+    + WIKI_WRITE_SPECS
+    + WIKI_FILE_SPECS
+    + WIKI_ATTACHMENT_SPECS
 )
 
 ALL_SPECS: list[ToolSpec] = (
-    SYSTEM_SPECS + TICKET_SPECS + WIKI_SPECS + MILESTONE_SPECS
-    + TICKET_ADMIN_SPECS + INSTANCE_SPECS
+    SYSTEM_SPECS
+    + TICKET_SPECS
+    + WIKI_SPECS
+    + MILESTONE_SPECS
+    + TICKET_ADMIN_SPECS
+    + INSTANCE_SPECS
 )
 ```
 
@@ -321,7 +346,11 @@ Error responses follow a consistent structure:
 
 ```python
 CallToolResult(
-    content=[TextContent(text="Error (error_type): message\n\nAction: corrective action")],
+    content=[
+        TextContent(
+            text="Error (error_type): message\n\nAction: corrective action"
+        )
+    ],
     isError=True,
 )
 ```

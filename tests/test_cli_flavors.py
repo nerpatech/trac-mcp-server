@@ -215,9 +215,9 @@ def sent(monkeypatch, reply):
         if "result" in reply:
             return reply["result"]
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Updated wiki page 'P'")],
-            structuredContent={"version": 4},
+            structured_content={"version": 4},
         )
 
     monkeypatch.setattr(cli, "call_tool", _call)
@@ -226,9 +226,9 @@ def sent(monkeypatch, reply):
 
 def _error(text):
     return SimpleNamespace(
-        isError=True,
+        is_error=True,
         content=[SimpleNamespace(text=text)],
-        structuredContent=None,
+        structured_content=None,
     )
 
 

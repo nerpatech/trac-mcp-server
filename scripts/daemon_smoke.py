@@ -443,7 +443,7 @@ def _error_kind(result) -> str | None:
 
 
 def _structured(result) -> dict:
-    data = getattr(result, "structuredContent", None)
+    data = getattr(result, "structured_content", None)
     return data if isinstance(data, dict) else {}
 
 
@@ -565,7 +565,7 @@ async def check_auth_enforced(base: str) -> str:
 
 
 async def check_tools(session, init, reporter: Reporter) -> str:
-    server = init.serverInfo
+    server = init.server_info
     listed = await session.list_tools()
     daemon_names = [tool.name for tool in listed.tools]
     missing, extra = compare_tools(checkout_tool_names(), daemon_names)
@@ -627,7 +627,7 @@ class Scoped:
             name, {**arguments, "instance": self.instance}
         )
         answered, source = answered_instance(result)
-        if answered is None and result.isError:
+        if answered is None and result.is_error:
             # An error that reached no instance (unknown_instance, an SDK
             # schema error) carries no echo. Still a failure, but the
             # server's own error is the finding, not the missing echo.
@@ -655,7 +655,7 @@ async def check_read(session) -> str:
     result = await session.call_tool(
         "wiki_get", {"page_name": "WikiStart"}
     )
-    if result.isError:
+    if result.is_error:
         raise CheckFailed(
             f"wiki_get WikiStart returned an error: {_error_line(result)}"
         )
@@ -680,14 +680,14 @@ async def _write_smoke_page(session, body: str) -> None:
         current = await session.call_tool(
             "wiki_get", {"page_name": WIKI_PAGE}
         )
-        if current.isError and _error_kind(current) != "not_found":
+        if current.is_error and _error_kind(current) != "not_found":
             # Only a missing page is "create it": a permission, server or
             # connection error is a finding, not licence to write.
             raise CheckFailed(
                 f"wiki_get {WIKI_PAGE} returned an error: "
                 f"{_error_line(current)}"
             )
-        if current.isError:
+        if current.is_error:
             created = await session.call_tool(
                 "wiki_create",
                 {
@@ -696,7 +696,7 @@ async def _write_smoke_page(session, body: str) -> None:
                     "comment": "daemon smoke",
                 },
             )
-            if not created.isError:
+            if not created.is_error:
                 return
             last = f"wiki_create: {_error_line(created)}"
             continue
@@ -715,7 +715,7 @@ async def _write_smoke_page(session, body: str) -> None:
                 "comment": "daemon smoke",
             },
         )
-        if not updated.isError:
+        if not updated.is_error:
             return
         last = f"wiki_update: {_error_line(updated)}"
         if "version_conflict" not in last:
@@ -727,7 +727,7 @@ async def check_write_read(session) -> str:
     body = smoke_page_body(make_nonce())
     await _write_smoke_page(session, body)
     back = await session.call_tool("wiki_get", {"page_name": WIKI_PAGE})
-    if back.isError:
+    if back.is_error:
         raise CheckFailed(
             f"wiki_get {WIKI_PAGE} after the write returned an error: "
             f"{_error_line(back)}"
@@ -752,7 +752,7 @@ async def _find_or_create_ticket(session) -> tuple[int, str]:
     found = await session.call_tool(
         "ticket_search", {"query": TICKET_SEARCH, "max_results": 100}
     )
-    if found.isError:
+    if found.is_error:
         raise CheckFailed(f"ticket_search: {_error_line(found)}")
     tickets = _structured(found).get("tickets")
     if not isinstance(tickets, list):
@@ -788,7 +788,7 @@ async def _find_or_create_ticket(session) -> tuple[int, str]:
             "owner": "agent_rpc",
         },
     )
-    if created.isError:
+    if created.is_error:
         raise CheckFailed(f"ticket_create: {_error_line(created)}")
     match = re.search(r"Created ticket #(\d+)", _result_text(created))
     if match is None:
@@ -804,7 +804,7 @@ async def _ticket_ts(session, ticket_id: int) -> str:
         "ticket_get",
         {"ticket_id": ticket_id, "include_comments": False},
     )
-    if got.isError:
+    if got.is_error:
         raise CheckFailed(
             f"ticket_get #{ticket_id}: {_error_line(got)}"
         )
@@ -829,7 +829,7 @@ async def check_comment_plugin(session) -> str:
             "base_ts": await _ticket_ts(session, ticket_id),
         },
     )
-    if posted.isError:
+    if posted.is_error:
         raise CheckFailed(
             f"ticket_update #{ticket_id}: {_error_line(posted)}"
         )
@@ -861,7 +861,7 @@ async def check_comment_plugin(session) -> str:
             "base_ts": new_ts,
         },
     )
-    if edited.isError:
+    if edited.is_error:
         if _plugin_missing(edited):
             raise CheckFailed(plugin_message)
         raise CheckFailed(
@@ -872,7 +872,7 @@ async def check_comment_plugin(session) -> str:
     history = await session.call_tool(
         "ticket_comment_history", {"ticket_id": ticket_id, "cnum": cnum}
     )
-    if history.isError:
+    if history.is_error:
         if _plugin_missing(history):
             raise CheckFailed(plugin_message)
         raise CheckFailed(
@@ -905,7 +905,7 @@ async def check_comment_plugin(session) -> str:
             "base_ts": await _ticket_ts(session, ticket_id),
         },
     )
-    if deleted.isError:
+    if deleted.is_error:
         if _plugin_missing(deleted):
             raise CheckFailed(plugin_message)
         raise CheckFailed(
@@ -988,7 +988,7 @@ async def _session_checks(
                 async def tools():
                     with anyio.fail_after(INIT_TIMEOUT):
                         init = await session.initialize()
-                        progress.version = init.serverInfo.version
+                        progress.version = init.server_info.version
                         return await check_tools(
                             session, init, reporter
                         )

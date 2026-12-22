@@ -27,9 +27,9 @@ SERVER_ARGUMENT_ERROR = (
 
 def _result(text, *, error=False, structured=None):
     return SimpleNamespace(
-        isError=error,
+        is_error=error,
         content=[SimpleNamespace(text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

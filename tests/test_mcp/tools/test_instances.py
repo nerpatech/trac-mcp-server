@@ -38,7 +38,7 @@ class TestInstanceToolDefinition(unittest.TestCase):
         self.assertEqual(INSTANCE_TOOLS[0].name, "list_instances")
 
     def test_discover_arg_schema(self):
-        schema = INSTANCE_TOOLS[0].inputSchema
+        schema = INSTANCE_TOOLS[0].input_schema
         self.assertIn("discover", schema["properties"])
         self.assertEqual(
             schema["properties"]["discover"]["type"], "boolean"
@@ -72,7 +72,7 @@ class TestListInstancesHandler(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("not initialized", result.content[0].text)
 
     @patch("trac_mcp_server.mcp.tools.instances.scrape_project_index")
@@ -100,7 +100,7 @@ class TestListInstancesHandler(unittest.TestCase):
             )
         )
 
-        structured = result.structuredContent
+        structured = result.structured_content
         self.assertIn("configured", structured)
         self.assertIn("default", structured)
         self.assertIn("discovered", structured)
@@ -121,7 +121,7 @@ class TestListInstancesHandler(unittest.TestCase):
         )
 
         mock_scrape.assert_not_called()
-        self.assertNotIn("discovered", result.structuredContent)
+        self.assertNotIn("discovered", result.structured_content)
 
     @patch("trac_mcp_server.mcp.tools.instances.scrape_project_index")
     def test_scrape_failure_omits_discovered_key(self, mock_scrape):
@@ -135,7 +135,7 @@ class TestListInstancesHandler(unittest.TestCase):
             )
         )
 
-        self.assertNotIn("discovered", result.structuredContent)
+        self.assertNotIn("discovered", result.structured_content)
 
     @patch("trac_mcp_server.mcp.tools.instances.scrape_project_index")
     def test_default_url_matches_default_instance(self, mock_scrape):
@@ -150,7 +150,7 @@ class TestListInstancesHandler(unittest.TestCase):
         )
 
         self.assertEqual(
-            result.structuredContent["default"], self.config.trac_url
+            result.structured_content["default"], self.config.trac_url
         )
 
     @patch("trac_mcp_server.mcp.tools.instances.caller_identity")
@@ -194,7 +194,7 @@ class TestListInstancesHandler(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertTrue(
             result.content[0].text.startswith(
                 "Error (permission_denied):"
@@ -238,14 +238,14 @@ class TestListInstancesHandler(unittest.TestCase):
 
     def test_153_reports_the_write_gate_on(self):
         result = self._list(self.config)
-        self.assertIs(result.structuredContent["write_gate"], True)
+        self.assertIs(result.structured_content["write_gate"], True)
         text = result.content[0].text
         self.assertIn("write_gate: true", text.splitlines())
 
     def test_153_reports_the_write_gate_off(self):
         config = dataclasses.replace(self.config, write_gate=False)
         result = self._list(config)
-        self.assertIs(result.structuredContent["write_gate"], False)
+        self.assertIs(result.structured_content["write_gate"], False)
         text = result.content[0].text
         self.assertIn("write_gate: false", text)
         self.assertIn("NOT link-checked", text)
@@ -261,8 +261,8 @@ class TestListInstancesHandler(unittest.TestCase):
                 "list_instances", {"discover": False}, None
             )
         )
-        self.assertFalse(result.isError, result.content[0].text)
-        self.assertIs(result.structuredContent["write_gate"], False)
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertIs(result.structured_content["write_gate"], False)
 
     def test_153_with_a_client_the_client_wins_over_the_registry(self):
         """With a client, the gate is the one that client's writes go
@@ -293,9 +293,11 @@ class TestListInstancesHandler(unittest.TestCase):
                         self.client,
                     )
                 )
-                self.assertFalse(result.isError, result.content[0].text)
+                self.assertFalse(
+                    result.is_error, result.content[0].text
+                )
                 self.assertIs(
-                    result.structuredContent["write_gate"], client_gate
+                    result.structured_content["write_gate"], client_gate
                 )
                 text = result.content[0].text
                 self.assertIn(
@@ -319,8 +321,8 @@ class TestListInstancesHandler(unittest.TestCase):
                 "list_instances", {}, self.client
             )
         )
-        self.assertFalse(result.isError, result.content[0].text)
-        structured = result.structuredContent
+        self.assertFalse(result.is_error, result.content[0].text)
+        structured = result.structured_content
         self.assertEqual(structured["default"], config.trac_url)
         self.assertEqual(
             [e["url"] for e in structured["configured"]],
@@ -338,7 +340,7 @@ class TestListInstancesHandler(unittest.TestCase):
                 "list_instances", {}, None
             )
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("not initialized", result.content[0].text)
 
 

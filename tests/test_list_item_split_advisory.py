@@ -188,9 +188,9 @@ async def _push(tmp_path, text):
 async def test_push_warns_but_still_writes(tmp_path):
     result, client = await _push(tmp_path, TICKET_INPUT)
     assert isinstance(result, types.CallToolResult)
-    assert result.isError is not True
+    assert result.is_error is not True
     client.put_wiki_page.assert_called_once()
-    warnings = result.structuredContent["warnings"]
+    warnings = result.structured_content["warnings"]
     assert any("Cause: unknown. Suspects:" in w for w in warnings)
     assert "Conversion warnings:" in result.content[0].text
 
@@ -200,9 +200,9 @@ async def test_push_without_the_shape_has_no_such_warning(tmp_path):
     result, client = await _push(
         tmp_path, "- Cause:\n  - a\n  - b\n- Guard: next item.\n"
     )
-    assert result.isError is not True
+    assert result.is_error is not True
     client.put_wiki_page.assert_called_once()
-    assert result.structuredContent["warnings"] == []
+    assert result.structured_content["warnings"] == []
 
 
 @pytest.mark.usefixtures("local_file_access")
@@ -213,9 +213,9 @@ async def test_push_honours_the_preview_checks_pragma(tmp_path):
         tmp_path,
         "preview-checks: allow list_item_split\n\n" + TICKET_INPUT,
     )
-    assert result.isError is not True
+    assert result.is_error is not True
     client.put_wiki_page.assert_called_once()
-    assert result.structuredContent["warnings"] == []
+    assert result.structured_content["warnings"] == []
 
 
 def test_message_for_an_item_that_starts_with_a_nested_list():

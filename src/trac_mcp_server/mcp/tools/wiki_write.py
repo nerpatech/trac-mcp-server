@@ -192,12 +192,12 @@ WIKI_WRITE_TOOLS = [
         name="wiki_create",
         description="Create a new wiki page. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Fails if the page exists (use wiki_update instead). If the result says the page WAS stored but its version could not be read back, do not create it again. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -222,12 +222,12 @@ WIKI_WRITE_TOOLS = [
         name="wiki_update",
         description="Update an existing wiki page. Requires the version you read: it is checked against the page's current version immediately before the write, and a stale one is refused with version_conflict. Content is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. If the result says the page WAS stored but its new version could not be read back, do not update it again. A 'possible overwrite' warning means the stored version is not version + 1: another write most likely landed just before this one and was replaced; inspect it with wiki_diff. Content identical to the stored page stores nothing and returns an \"unchanged\" result, not an error. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -257,12 +257,12 @@ WIKI_WRITE_TOOLS = [
         name="wiki_delete",
         description="Delete a wiki page. Warning: This cannot be undone. Requires WIKI_DELETE permission.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {

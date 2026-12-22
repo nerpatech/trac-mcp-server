@@ -175,7 +175,7 @@ def test_update_refs_and_live_alone_are_accepted():
 def _ok(text):
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        isError=False,
+        is_error=False,
     )
 
 
@@ -187,7 +187,7 @@ def _ok(text):
         (
             types.CallToolResult(
                 content=[types.TextContent(type="text", text="boom")],
-                isError=True,
+                is_error=True,
             ),
             False,
         ),

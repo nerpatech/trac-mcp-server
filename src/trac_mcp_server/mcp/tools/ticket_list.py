@@ -37,12 +37,12 @@ TICKET_LIST_TOOLS = [
             "fields, and which are missing. Use this instead of one search per value."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "values": {
@@ -439,7 +439,7 @@ async def _handle_check_list(
     text = json.dumps(result, ensure_ascii=False, default=str)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=result,
+        structured_content=result,
     )
 
 

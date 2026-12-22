@@ -57,12 +57,12 @@ WIKI_READ_TOOLS = [
         name="wiki_get",
         description="Get wiki page content as stored: TracWiki, byte-for-byte. Returns full content with metadata (version, author, modified date). Without version, the page's version is read first and the content is fetched at that version, so the reported version is the one the content is of even if the page is edited meanwhile.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -82,12 +82,12 @@ WIKI_READ_TOOLS = [
         name="wiki_search",
         description="Ranked keyword search (BM25) over wiki page names and text. The query is split into words (compound and CamelCase names also into their parts); pages with more of the rarer words rank higher. It is not a phrase match. `prefix` filters before ranking. Snippets are as stored: TracWiki, byte-for-byte.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "query": {
@@ -117,12 +117,12 @@ WIKI_READ_TOOLS = [
         name="wiki_recent_changes",
         description="Get recently modified wiki pages. Returns pages sorted by modification date (newest first). Useful for finding stale or recently updated documentation.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "since_days": {
@@ -146,12 +146,12 @@ WIKI_READ_TOOLS = [
         name="wiki_get_history",
         description="Get wiki page revision history newest-first. Returns list of revisions with version, author, lastModified, and comment (commit message). Useful for detecting prior edits or scanning attribution markers in change comments.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -184,12 +184,12 @@ WIKI_READ_TOOLS = [
             "still covering the whole diff."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -355,7 +355,7 @@ async def _handle_get(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent=wiki_json,
+        structured_content=wiki_json,
     )
 
 
@@ -563,7 +563,7 @@ async def _handle_recent_changes(
                     text=f"No wiki pages modified in the last {since_days} days.",
                 )
             ],
-            structuredContent={"pages": [], "since_days": since_days},
+            structured_content={"pages": [], "since_days": since_days},
         )
 
     # Sort by lastModified descending (most recent first). A time is a
@@ -627,7 +627,7 @@ async def _handle_recent_changes(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={
+        structured_content={
             "pages": pages_json,
             "since_days": since_days,
         },
@@ -733,7 +733,7 @@ async def _handle_get_history(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={
+        structured_content={
             "page_name": page_name,
             "revisions": revisions,
         },
@@ -1196,7 +1196,7 @@ async def _handle_diff(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

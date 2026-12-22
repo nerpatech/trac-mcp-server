@@ -454,9 +454,9 @@ def _fake_call_tool(content, structured, attachments=None):
     async def call(url, token, name, arguments):
         if name == "wiki_file_pull":
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="Pulled")],
-                structuredContent={
+                structured_content={
                     "content": content,
                     "version": 1,
                     "format": "markdown",
@@ -466,24 +466,24 @@ def _fake_call_tool(content, structured, attachments=None):
         data = (attachments or {}).get(arguments["filename"])
         if isinstance(data, str):
             return SimpleNamespace(
-                isError=True,
+                is_error=True,
                 content=[SimpleNamespace(text=data)]
                 if data != "<no content>"
                 else [],
-                structuredContent=None,
+                structured_content=None,
             )
         if data is None:
             return SimpleNamespace(
-                isError=True,
+                is_error=True,
                 content=[
                     SimpleNamespace(text="Error (not_found): gone\n")
                 ],
-                structuredContent=None,
+                structured_content=None,
             )
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Fetched")],
-            structuredContent={
+            structured_content={
                 "content_base64": base64.b64encode(data).decode()
             },
         )

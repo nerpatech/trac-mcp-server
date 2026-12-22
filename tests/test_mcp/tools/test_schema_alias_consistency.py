@@ -44,7 +44,7 @@ def _alias_schema_gaps(specs: list[ToolSpec]) -> list[str]:
         spec = by_name.get(tool_name)
         if spec is None:
             continue
-        properties = (spec.tool.inputSchema or {}).get(
+        properties = (spec.tool.input_schema or {}).get(
             "properties"
         ) or {}
         for alias, canonical in aliases.items():
@@ -58,7 +58,7 @@ def _alias_schema_gaps(specs: list[ToolSpec]) -> list[str]:
         for spec in specs:
             if not spec.tool.name.startswith(prefix):
                 continue
-            properties = (spec.tool.inputSchema or {}).get(
+            properties = (spec.tool.input_schema or {}).get(
                 "properties"
             ) or {}
             for alias, canonical in aliases.items():
@@ -125,7 +125,7 @@ class TestActionFieldSchema(unittest.TestCase):
         self,
     ):
         processed = with_strict_schema([self._ticket_update_spec()])
-        schema = processed[0].tool.inputSchema
+        schema = processed[0].tool.input_schema
         # This is the exact call that failed live against the real
         # daemon before the fix -- reproduce it directly against the
         # tool's own advertised schema, the same jsonschema.validate
@@ -144,7 +144,7 @@ class TestActionFieldSchema(unittest.TestCase):
         is exactly what #97 wanted rejected, and must still be.
         """
         processed = with_strict_schema([self._ticket_update_spec()])
-        schema = processed[0].tool.inputSchema
+        schema = processed[0].tool.input_schema
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(
                 instance={"ticket_id": 92, "bogus_unrelated_key": "x"},

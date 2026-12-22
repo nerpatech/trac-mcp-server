@@ -64,7 +64,7 @@ class TestPut:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
 
         # Verify the bytes flowed through Binary unchanged
         client.put_ticket_attachment.assert_called_once()
@@ -83,20 +83,22 @@ class TestPut:
         assert binary_arg.data == payload
         assert replace_arg is False
 
-        assert result.structuredContent["ticket_id"] == 42
+        assert result.structured_content["ticket_id"] == 42
         assert (
-            result.structuredContent["requested_filename"]
+            result.structured_content["requested_filename"]
             == "report.bin"
         )
         assert (
-            result.structuredContent["attached_filename"]
+            result.structured_content["attached_filename"]
             == "report.bin"
         )
-        assert result.structuredContent["renamed_on_collision"] is False
-        assert result.structuredContent["bytes_uploaded"] == len(
+        assert (
+            result.structured_content["renamed_on_collision"] is False
+        )
+        assert result.structured_content["bytes_uploaded"] == len(
             payload
         )
-        assert result.structuredContent["replace"] is False
+        assert result.structured_content["replace"] is False
 
     async def test_put_filename_override(self, tmp_path):
         """Explicit filename overrides the basename of file_path."""
@@ -167,17 +169,17 @@ class TestPut:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         assert (
-            result.structuredContent["requested_filename"]
+            result.structured_content["requested_filename"]
             == "report.bin"
         )
         assert (
-            result.structuredContent["attached_filename"]
+            result.structured_content["attached_filename"]
             == "report.2.bin"
         )
-        assert result.structuredContent["renamed_on_collision"] is True
-        assert result.structuredContent["replace"] is False
+        assert result.structured_content["renamed_on_collision"] is True
+        assert result.structured_content["replace"] is False
 
     async def test_put_missing_ticket_id(self, tmp_path):
         attachment_file = tmp_path / "x.txt"
@@ -189,7 +191,7 @@ class TestPut:
             {"file_path": str(attachment_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "ticket_id is required" in result.content[0].text
 
     async def test_put_missing_file_path(self):
@@ -199,7 +201,7 @@ class TestPut:
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_put", {"ticket_id": 1}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "content_base64 is required" in result.content[0].text
         client.put_ticket_attachment.assert_not_called()
 
@@ -211,7 +213,7 @@ class TestPut:
             {"ticket_id": 1, "file_path": "relative/path.txt"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_put_nonexistent_file_rejected(self, tmp_path):
@@ -224,7 +226,7 @@ class TestPut:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_put_xmlrpc_fault_translated(self, tmp_path):
@@ -242,7 +244,7 @@ class TestPut:
             {"ticket_id": 999, "file_path": str(attachment_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
 
 
@@ -269,7 +271,7 @@ class TestPutRefusesUnsafeFilename:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "validation_error" in text
         assert label in text
@@ -282,7 +284,7 @@ class TestPutRefusesUnsafeFilename:
             {"ticket_id": 42, "content_base64": "aGk="},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "validation_error" in text
         assert "filename is required" in text
@@ -300,7 +302,7 @@ class TestPutRefusesUnsafeFilename:
             },
             client,
         )
-        assert not result.isError
+        assert not result.is_error
         client.put_ticket_attachment.assert_called_once()
 
     def test_description_says_refused(self):
@@ -309,7 +311,7 @@ class TestPutRefusesUnsafeFilename:
             for s in TICKET_ATTACHMENT_SPECS
             if s.tool.name == "ticket_attachment_put"
         )
-        desc = spec.tool.inputSchema["properties"]["filename"][
+        desc = spec.tool.input_schema["properties"]["filename"][
             "description"
         ]
         assert "refused" in desc
@@ -337,10 +339,12 @@ class TestGet:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         assert out_file.read_bytes() == payload
-        assert result.structuredContent["bytes_written"] == len(payload)
-        assert result.structuredContent["filename"] == "report.bin"
+        assert result.structured_content["bytes_written"] == len(
+            payload
+        )
+        assert result.structured_content["filename"] == "report.bin"
 
         client.get_ticket_attachment.assert_called_once_with(
             7, "report.bin"
@@ -376,7 +380,7 @@ class TestGet:
             {"filename": "x", "output_path": str(out_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "ticket_id is required" in result.content[0].text
 
     async def test_get_missing_filename(self, tmp_path):
@@ -387,7 +391,7 @@ class TestGet:
             {"ticket_id": 1, "output_path": str(out_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "filename is required" in result.content[0].text
 
     async def test_get_missing_output_path(self):
@@ -397,7 +401,7 @@ class TestGet:
             {"ticket_id": 1, "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "output_path is required" in result.content[0].text
 
     async def test_get_invalid_output_path(self):
@@ -412,7 +416,7 @@ class TestGet:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_get_xmlrpc_fault_translated(self, tmp_path):
@@ -431,7 +435,7 @@ class TestGet:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert not out_file.exists()
 
@@ -462,8 +466,8 @@ class TestList:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["count"] == 2
-        attachments = result.structuredContent["attachments"]
+        assert result.structured_content["count"] == 2
+        attachments = result.structured_content["attachments"]
         assert attachments[0]["filename"] == "report.bin"
         assert attachments[0]["size"] == 1024
         assert attachments[0]["author"] == "alice"
@@ -479,7 +483,7 @@ class TestList:
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_list", {"ticket_id": 42}, client
         )
-        assert result.structuredContent["count"] == 0
+        assert result.structured_content["count"] == 0
         assert "no attachments" in result.content[0].text
         client.get_ticket.assert_called_once_with(42)
 
@@ -494,7 +498,7 @@ class TestList:
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_list", {"ticket_id": 99999}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
 
     async def test_list_missing_ticket_id(self):
@@ -502,7 +506,7 @@ class TestList:
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_list", {}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "ticket_id is required" in result.content[0].text
 
 
@@ -525,19 +529,19 @@ class TestDelete:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         client.delete_ticket_attachment.assert_called_once_with(
             42, "report.bin"
         )
-        assert result.structuredContent["ticket_id"] == 42
-        assert result.structuredContent["filename"] == "report.bin"
+        assert result.structured_content["ticket_id"] == 42
+        assert result.structured_content["filename"] == "report.bin"
 
     async def test_delete_missing_ticket_id(self):
         client = _make_client()
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_delete", {"filename": "x"}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "ticket_id is required" in result.content[0].text
 
     async def test_delete_missing_filename(self):
@@ -545,7 +549,7 @@ class TestDelete:
         result = await handle_ticket_attachment_tool(
             "ticket_attachment_delete", {"ticket_id": 1}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "filename is required" in result.content[0].text
 
     async def test_delete_permission_denied(self):
@@ -560,7 +564,7 @@ class TestDelete:
             {"ticket_id": 42, "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
         assert "TICKET_ADMIN" in result.content[0].text
 
@@ -581,7 +585,7 @@ class TestDelete:
             {"ticket_id": 5, "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
         assert "Deleting ticket attachments requires" in (
             result.content[0].text
@@ -606,7 +610,7 @@ class TestDelete:
             {"ticket_id": 5, "filename": "PermissionNotes"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "server_error" in result.content[0].text
         assert "permission_denied" not in result.content[0].text
         assert "Deleting ticket attachments requires" not in (
@@ -624,7 +628,7 @@ async def test_unknown_tool_name():
     result = await handle_ticket_attachment_tool(
         "ticket_attachment_unknown", {}, client
     )
-    assert result.isError is True
+    assert result.is_error is True
     assert "validation_error" in result.content[0].text
 
 
@@ -676,7 +680,8 @@ async def test_live_round_trip(tmp_path):
             client,
         )
         assert (
-            push_result.isError is None or push_result.isError is False
+            push_result.is_error is None
+            or push_result.is_error is False
         )
 
         # List -- confirm it appears
@@ -685,7 +690,7 @@ async def test_live_round_trip(tmp_path):
         )
         filenames = [
             a["filename"]
-            for a in list_result.structuredContent["attachments"]
+            for a in list_result.structured_content["attachments"]
         ]
         assert filename in filenames
 
@@ -700,7 +705,9 @@ async def test_live_round_trip(tmp_path):
             },
             client,
         )
-        assert get_result.isError is None or get_result.isError is False
+        assert (
+            get_result.is_error is None or get_result.is_error is False
+        )
         assert out_file.read_bytes() == payload
 
         # Delete -- clean up
@@ -709,7 +716,9 @@ async def test_live_round_trip(tmp_path):
             {"ticket_id": ticket_id, "filename": filename},
             client,
         )
-        assert del_result.isError is None or del_result.isError is False
+        assert (
+            del_result.is_error is None or del_result.is_error is False
+        )
     finally:
         try:
             client.delete_ticket(ticket_id)
@@ -736,7 +745,7 @@ async def test_live_list_existence_check():
     missing = await handle_ticket_attachment_tool(
         "ticket_attachment_list", {"ticket_id": 99999999}, client
     )
-    assert missing.isError is True
+    assert missing.is_error is True
     assert "not_found" in missing.content[0].text
 
     ticket_id = client.create_ticket(
@@ -748,8 +757,8 @@ async def test_live_list_existence_check():
         empty = await handle_ticket_attachment_tool(
             "ticket_attachment_list", {"ticket_id": ticket_id}, client
         )
-        assert empty.isError is None or empty.isError is False
-        assert empty.structuredContent["count"] == 0
+        assert empty.is_error is None or empty.is_error is False
+        assert empty.structured_content["count"] == 0
     finally:
         try:
             client.delete_ticket(ticket_id)

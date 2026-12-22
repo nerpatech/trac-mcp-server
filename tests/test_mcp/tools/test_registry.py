@@ -49,7 +49,7 @@ def _make_spec(
             )
 
     annotations = (
-        types.ToolAnnotations(readOnlyHint=read_only_hint)
+        types.ToolAnnotations(read_only_hint=read_only_hint)
         if read_only_hint is not None
         else None
     )
@@ -58,7 +58,7 @@ def _make_spec(
         tool=types.Tool(
             name=name,
             description=f"Test tool {name}",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {},
                 "required": [],
@@ -187,7 +187,7 @@ class TestToolRegistry(unittest.TestCase):
             registry.call_tool("t_boom", {}, MagicMock())
         )
         text = result.content[0].text
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", text)
         self.assertIn("bad thing", text)
         self.assertIn(
@@ -293,7 +293,7 @@ class TestToolRegistry(unittest.TestCase):
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate(
                 instance={"page": "Index"},
-                schema=plain_spec.tool.inputSchema,
+                schema=plain_spec.tool.input_schema,
             )
 
         # with_page_alias is what server.py applies to every real spec
@@ -306,7 +306,7 @@ class TestToolRegistry(unittest.TestCase):
         )
         jsonschema.validate(
             instance={"page": "Index"},
-            schema=aliased_spec.tool.inputSchema,
+            schema=aliased_spec.tool.input_schema,
         )
 
         calls = []
@@ -355,7 +355,7 @@ class TestToolRegistry(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(calls, [])
 
     def test_call_tool_alias_not_applied_outside_wiki(self):
@@ -654,7 +654,7 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
             for s in with_strict_schema(with_page_alias(ALL_SPECS))
             if s.tool.name == "wiki_get"
         )
-        self.schema = aliased.tool.inputSchema
+        self.schema = aliased.tool.input_schema
         self.registry = ToolRegistry(
             [
                 ToolSpec(
@@ -674,19 +674,19 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
         )
 
     def _error_text(self, result):
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         return result.content[0].text
 
     def test_page_only_call_is_dispatched(self):
         result = self._call({"page": "Index"})
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             self.calls, [{"page": "Index", "page_name": "Index"}]
         )
 
     def test_page_name_only_call_is_dispatched(self):
         result = self._call({"page_name": "Index"})
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(self.calls, [{"page_name": "Index"}])
 
     def test_neither_key_is_refused_naming_both(self):
@@ -723,7 +723,7 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
 
     def test_equal_keys_are_dispatched(self):
         result = self._call({"page_name": "Index", "page": "Index"})
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             self.calls, [{"page_name": "Index", "page": "Index"}]
         )
@@ -756,7 +756,7 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
                 "wiki_search", {"query": "x"}, MagicMock()
             )
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
 
     def test_every_aliased_tool_says_one_of_the_two_is_required(self):
         """The schema cannot say it any more, so the description does:
@@ -764,7 +764,7 @@ class TestPageKeyRequiredServerSide(unittest.TestCase):
         aliased = [
             s
             for s in with_page_alias(ALL_SPECS)
-            if "page" in (s.tool.inputSchema.get("properties") or {})
+            if "page" in (s.tool.input_schema.get("properties") or {})
         ]
         self.assertEqual(len(aliased), 13)
         for spec in aliased:
@@ -794,7 +794,7 @@ class TestAllToolsCarryReadOnlyHint(unittest.TestCase):
             spec.tool.name
             for spec in [PING_SPEC] + ALL_SPECS
             if spec.tool.annotations is None
-            or spec.tool.annotations.readOnlyHint is None
+            or spec.tool.annotations.read_only_hint is None
         ]
         self.assertEqual(
             missing,
@@ -826,7 +826,7 @@ class TestAllToolsCarryReadOnlyHint(unittest.TestCase):
         for spec in [PING_SPEC] + ALL_SPECS:
             name = spec.tool.name
             assert spec.tool.annotations is not None, name
-            read_only = spec.tool.annotations.readOnlyHint
+            read_only = spec.tool.annotations.read_only_hint
             if name.endswith(write_suffixes) or name in {
                 "ticket_attachment_put",
                 "ticket_attachment_get",
@@ -868,7 +868,7 @@ class TestStoredReadbackFailedIsNeverARetryableError(unittest.TestCase):
             tool=types.Tool(
                 name="wiki_probe",
                 description="probe",
-                inputSchema={"type": "object"},
+                input_schema={"type": "object"},
             ),
             permissions=frozenset(),
             handler=handler,

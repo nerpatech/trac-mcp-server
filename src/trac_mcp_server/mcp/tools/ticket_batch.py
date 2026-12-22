@@ -31,12 +31,12 @@ TICKET_BATCH_TOOLS = [
         name="ticket_batch_create",
         description="Create multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Concurrent calls to Trac are bounded by TRAC_MAX_PARALLEL_REQUESTS. Descriptions are TracWiki and are stored byte-for-byte.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "tickets": {
@@ -67,12 +67,12 @@ TICKET_BATCH_TOOLS = [
         name="ticket_batch_delete",
         description="Delete multiple tickets in a single batch operation. Each item carries the ticket_id and its base_ts: ticket_get's _ts for that ticket_id on this instance. An item whose base_ts does not match the ticket's current _ts, or which lacks base_ts, is refused and NOT deleted, while the other items are still attempted. Best-effort: all items attempted, per-item results reported. Requires TICKET_ADMIN permission.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "tickets": {
@@ -103,12 +103,12 @@ TICKET_BATCH_TOOLS = [
         name="ticket_batch_update",
         description="Update multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Items for the same ticket are applied one after another in the order given. Comments are TracWiki and are stored byte-for-byte. A status change needs `action` per item, like ticket_update (e.g. action='resolve' with resolution='fixed', or action='reopen'): an item with a status, a non-empty resolution or action_* keys but no action is refused, and nothing is written for it (resolution=\"\" alone is allowed and clears a stale resolution).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "updates": {
@@ -313,7 +313,7 @@ async def _handle_batch_create(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        structuredContent={
+        structured_content={
             "created": created,
             "failed": failed,
             "total": total,
@@ -418,7 +418,7 @@ async def _handle_batch_delete(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        structuredContent={
+        structured_content={
             "deleted": [r["id"] for r in deleted],
             "failed": failed,
             "total": total,
@@ -588,7 +588,7 @@ async def _handle_batch_update(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        structuredContent={
+        structured_content={
             "updated": [r["id"] for r in updated],
             # Items that succeeded but carry a remap warning (#261).
             "warnings": [

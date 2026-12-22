@@ -17,9 +17,9 @@ from trac_mcp_server.cli.convert import EXIT_RUNTIME_ERROR, main
 
 def _result(text, *, structured=None, error=False):
     return SimpleNamespace(
-        isError=error,
+        is_error=error,
         content=[SimpleNamespace(text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

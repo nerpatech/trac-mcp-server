@@ -81,12 +81,12 @@ WIKI_ATTACHMENT_TOOLS = [
             "`wiki_file_push` first)."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -153,12 +153,12 @@ WIKI_ATTACHMENT_TOOLS = [
             "'page_name/filename' path."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -191,12 +191,12 @@ WIKI_ATTACHMENT_TOOLS = [
             "differs from ticket_attachment_list)."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -215,12 +215,12 @@ WIKI_ATTACHMENT_TOOLS = [
             "'page_name/filename' path."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -320,7 +320,7 @@ async def _handle_put(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -383,7 +383,7 @@ async def _handle_get(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -454,7 +454,7 @@ async def _handle_list(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -503,7 +503,7 @@ async def _handle_delete(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

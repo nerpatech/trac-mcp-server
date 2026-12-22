@@ -659,7 +659,7 @@ def test_ticket_create_refuses_a_bare_comment_ref():
     result = _ticket_create(
         _client(DANGLING_COMMENT_HTML), DANGLING_COMMENT_SOURCE
     )
-    assert result.isError, _text(result)
+    assert result.is_error, _text(result)
     assert "dangling_comment_ref" in _text(result)
 
 
@@ -667,7 +667,7 @@ def test_ticket_create_allows_a_scoped_comment_ref():
     result = _ticket_create(
         _client(SCOPED_COMMENT_HTML), SCOPED_COMMENT_SOURCE
     )
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 def test_batch_create_refuses_a_bare_comment_ref_per_item():
@@ -743,7 +743,7 @@ def test_dangling_comment_ref_wired_into_ticket_update():
         )
         run_sync.assert_not_called()  # refused before update_ticket
 
-    assert result.isError, _text(result)
+    assert result.is_error, _text(result)
     assert "dangling_comment_ref" in _text(result)
 
 
@@ -839,7 +839,7 @@ def test_dangling_comment_ref_counts_the_comment_being_written():
                 },
             )
         )
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 # ---------------------------------------------------------------------
@@ -1046,7 +1046,7 @@ def test_every_write_path_refuses_a_broken_link(name, call):
     every one of them.
     """
     result = call(_client(BROKEN_HTML), BROKEN_SOURCE)
-    assert result.isError, f"{name} did not refuse"
+    assert result.is_error, f"{name} did not refuse"
     assert "missing_local_target" in _text(result)
 
 
@@ -1056,7 +1056,7 @@ def test_every_write_path_allows_correct_content(name, call):
     above and is useless; this is what says the refusal was about the
     content."""
     result = call(_client(CLEAN_HTML), CLEAN_SOURCE)
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 # ---------------------------------------------------------------------
@@ -1082,7 +1082,7 @@ def test_153_every_write_path_says_so_when_the_gate_is_off(name, call):
     gate on (`test_every_write_path_refuses_a_broken_link`)."""
     client = _gate_off_client()
     result = call(client, BROKEN_SOURCE)
-    assert not result.isError, f"{name}: {_text(result)}"
+    assert not result.is_error, f"{name}: {_text(result)}"
     assert GATE_OFF_LINE in _text(result), f"{name} did not say so"
     client.wiki_to_html.assert_not_called()
 
@@ -1092,7 +1092,7 @@ def test_153_no_off_line_when_the_gate_is_on(name, call):
     """The other half: a line printed regardless of the switch would
     pass the test above and report nothing."""
     result = call(_client(CLEAN_HTML), CLEAN_SOURCE)
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
     assert GATE_OFF_LINE not in _text(result)
     assert "write gate is OFF" not in _text(result)
 
@@ -1101,14 +1101,14 @@ def test_153_wiki_file_push_carries_the_off_line_in_structured_content():
     """Claude Code shows structuredContent in preference to the text
     block, so the line must ride in the dict too."""
     result = _wiki_file_push(_gate_off_client(), BROKEN_SOURCE)
-    assert not result.isError, _text(result)
-    assert GATE_OFF_LINE in result.structuredContent["gate_notes"]
+    assert not result.is_error, _text(result)
+    assert GATE_OFF_LINE in result.structured_content["gate_notes"]
 
 
 def test_153_wiki_file_push_gate_notes_hold_no_off_line_when_on():
     result = _wiki_file_push(_client(CLEAN_HTML), CLEAN_SOURCE)
-    assert not result.isError, _text(result)
-    assert GATE_OFF_LINE not in result.structuredContent["gate_notes"]
+    assert not result.is_error, _text(result)
+    assert GATE_OFF_LINE not in result.structured_content["gate_notes"]
 
 
 def test_153_a_write_with_no_text_still_says_so():
@@ -1125,7 +1125,7 @@ def test_153_a_write_with_no_text_still_says_so():
                 client, {"ticket_id": 1, "priority": "major"}
             )
         )
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
     assert GATE_OFF_LINE in _text(result)
 
 
@@ -1201,7 +1201,7 @@ def test_153_batch_tools_say_so_once_per_call(name, call):
     assert "2/2 succeeded" in text, text
     assert text.count(GATE_OFF_LINE) == 1, text
     # Claude Code shows structuredContent in preference to the text.
-    assert result.structuredContent["gate_notes"] == [GATE_OFF_LINE]
+    assert result.structured_content["gate_notes"] == [GATE_OFF_LINE]
     client.wiki_to_html.assert_not_called()
 
 
@@ -1211,8 +1211,8 @@ def test_153_batch_tools_say_nothing_when_the_gate_is_on(name, call):
     text = _text(result)
     assert "2/2 succeeded" in text, text
     assert GATE_OFF_LINE not in text
-    assert GATE_OFF_LINE not in result.structuredContent["gate_notes"]
-    assert result.structuredContent["gate_notes"] == []
+    assert GATE_OFF_LINE not in result.structured_content["gate_notes"]
+    assert result.structured_content["gate_notes"] == []
 
 
 def test_reply_to_does_not_charge_the_author_for_the_quoted_comment():
@@ -1253,7 +1253,7 @@ def test_reply_to_does_not_charge_the_author_for_the_quoted_comment():
                 },
             )
         )
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 # ---------------------------------------------------------------------
@@ -1471,7 +1471,7 @@ def test_271_batch_update_refuses_a_dangling_comment_ref_per_item():
     text = _text(result)
     assert "1/2 succeeded, 1 failed" in text, text
     assert "dangling_comment_ref" in text
-    sc = result.structuredContent
+    sc = result.structured_content
     assert [f["id"] for f in sc["failed"]] == [1]
     assert "dangling_comment_ref" in sc["failed"][0]["error"]
     assert sc["updated"] == [2]
@@ -1490,7 +1490,7 @@ def test_271_batch_update_allows_a_ref_to_an_existing_comment():
     )
 
     assert "2/2 succeeded" in _text(result), _text(result)
-    assert result.structuredContent["failed"] == []
+    assert result.structured_content["failed"] == []
     client.get_ticket_changelog.assert_called()
 
 
@@ -1505,7 +1505,7 @@ def test_271_batch_item_says_unchecked_when_the_render_fails(
 
     text = _text(result)
     assert "2/2 succeeded" in text, text
-    sc = result.structuredContent
+    sc = result.structured_content
     assert [n["id"] for n in sc["item_notes"]] == ids
     for entry, item_id in zip(sc["item_notes"], ids, strict=True):
         assert len(entry["notes"]) == 1
@@ -1536,7 +1536,7 @@ def test_271_batch_item_reports_an_advisory_finding(name, call):
 
     text = _text(result)
     assert "2/2 succeeded" in text, text
-    sc = result.structuredContent
+    sc = result.structured_content
     assert [n["id"] for n in sc["item_notes"]] == [ids[1]]
     (note,) = sc["item_notes"][0]["notes"]
     assert note.startswith("- [warning] unconfigured_intertrac_prefix:")
@@ -1552,7 +1552,7 @@ def test_271_batch_item_notes_empty_when_the_gate_is_off(name, call):
 
     result, _ = call(client, [BROKEN_SOURCE, BROKEN_SOURCE])
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["item_notes"] == []
     assert sc["gate_notes"] == [GATE_OFF_LINE]
     assert _text(result).count(GATE_OFF_LINE) == 1
@@ -1566,7 +1566,7 @@ def test_271_batch_item_notes_empty_when_there_is_nothing_to_report(
     result, _ = call(_client(CLEAN_HTML), [CLEAN_SOURCE, CLEAN_SOURCE])
 
     assert "2/2 succeeded" in _text(result)
-    assert result.structuredContent["item_notes"] == []
+    assert result.structured_content["item_notes"] == []
 
 
 def test_271_gate_item_gate_off_returns_no_lines_and_no_refusal():
@@ -1764,7 +1764,7 @@ def test_271_an_item_without_a_ticket_id_is_not_counted_as_a_write():
     )
 
     assert "dangling_comment_ref" in _text(result), _text(result)
-    assert [f["id"] for f in result.structuredContent["failed"]] == [
+    assert [f["id"] for f in result.structured_content["failed"]] == [
         0,
         5,
     ]
@@ -1871,7 +1871,7 @@ class TestWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "missing_local_target" in _text(result)
         assert "NoSuchPageHereAtAll" in _text(result)
         assert client.get_wiki_page(page) == before, (
@@ -1907,7 +1907,7 @@ class TestWriteGateLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         assert client.get_wiki_page(page) == body
 
 
@@ -2014,7 +2014,7 @@ class TestMilestoneWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "missing_local_target" in _text(result)
         assert self.NAME not in client.get_all_milestones(), (
             "the gate returned an error but the milestone was created"
@@ -2051,7 +2051,7 @@ class TestMilestoneWriteGateLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         stored = client.get_milestone(self.NAME)
         assert stored["description"] == body
 
@@ -2080,7 +2080,7 @@ class TestMilestoneWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "missing_local_target" in _text(result)
         assert (
             client.get_milestone(self.NAME)["description"] == original
@@ -2160,7 +2160,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "missing_local_target" in _text(result)
         history = client.get_ticket_comment_history(ticket_id, 1)
         assert history[-1][3] == "the original comment", (
@@ -2188,7 +2188,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         history = client.get_ticket_comment_history(ticket_id, 1)
         assert history[-1][3] == body
 
@@ -2220,7 +2220,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "version_conflict" in _text(result)
         history = client.get_ticket_comment_history(ticket_id, 1)
         assert history[-1][3] == "the original comment", (
@@ -2248,7 +2248,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "missing_local_target" in _text(result)
         assert client.get_ticket_changelog(ticket_id) == before, (
             "the gate returned an error but a reply was still posted"
@@ -2271,7 +2271,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         # Trac numbers the reply after the seeded first comment; read
         # it back rather than parse the number out of the message.
         history = client.get_ticket_comment_history(ticket_id, 2)
@@ -2304,7 +2304,7 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "dangling_comment_ref" in _text(result)
         history = client.get_ticket_comment_history(ticket_id, 1)
         assert history[-1][3] == "the original comment", (
@@ -2346,7 +2346,7 @@ class TestTicketCommentWriteGateLive:
                 )
             )
 
-            assert not result.isError, _text(result)
+            assert not result.is_error, _text(result)
             assert (
                 client.get_ticket(writer_id)[3]["description"] == body
             )
@@ -2389,9 +2389,9 @@ class TestTicketCommentWriteGateLive:
         assert str(row[0][3]).startswith("description."), row[0]
 
         got = asyncio.run(handle_get(client, {"ticket_id": ticket_id}))
-        assert not got.isError, _text(got)
+        assert not got.is_error, _text(got)
         by_body = {
-            c["body"]: c for c in got.structuredContent["comments"]
+            c["body"]: c for c in got.structured_content["comments"]
         }
         listed = by_body[reply_text]
         assert listed["number"] == "2"
@@ -2411,7 +2411,7 @@ class TestTicketCommentWriteGateLive:
                 },
             )
         )
-        assert not written.isError, _text(written)
+        assert not written.is_error, _text(written)
         assert "link_check_failed" not in _text(written)
         assert "dangling_comment_ref" not in _text(written)
 
@@ -2426,7 +2426,7 @@ class TestTicketCommentWriteGateLive:
                 },
             )
         )
-        assert not replied.isError, _text(replied)
+        assert not replied.is_error, _text(replied)
         quoted = [
             e[4]
             for e in client.get_ticket_changelog(ticket_id)
@@ -2458,12 +2458,12 @@ class TestTicketCommentWriteGateLive:
             )
         )
 
-        if not result.isError:
+        if not result.is_error:
             # Don't leave the wrongly-created ticket behind.
             created = re.search(r"#(\d+)", _text(result))
             if created:
                 client.delete_ticket(int(created.group(1)))
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "dangling_comment_ref" in _text(result)
 
 
@@ -2540,7 +2540,7 @@ class TestTicket105ChecksLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "pr_number_as_ticket" in _text(result)
         assert client.get_wiki_page(self.PAGE) == before
 
@@ -2567,7 +2567,7 @@ class TestTicket105ChecksLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         assert client.get_wiki_page(self.PAGE) == body
 
     def test_bare_ref_shadows_prefixed_is_refused_and_page_unchanged(
@@ -2595,7 +2595,7 @@ class TestTicket105ChecksLive:
             )
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "bare_ref_shadows_prefixed" in _text(result)
         assert client.get_wiki_page(self.PAGE) == before
 
@@ -2645,7 +2645,7 @@ class TestTicket105ChecksLive:
                 )
             )
 
-            assert not result.isError, _text(result)
+            assert not result.is_error, _text(result)
             assert client.get_wiki_page(self.PAGE) == body
         finally:
             client.delete_ticket(ticket_id)
@@ -2781,7 +2781,7 @@ def test_113_wiki_update_passes_the_page_being_written():
         )
     )
     client.list_wiki_attachments.assert_called_once_with("Page")
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 def test_113_wiki_create_has_no_attachments_yet():
@@ -2795,7 +2795,7 @@ def test_113_wiki_create_has_no_attachments_yet():
             {"page_name": "Page", "content": ATTACHMENT_SOURCE},
         )
     )
-    assert result.isError
+    assert result.is_error
     client.put_wiki_page.assert_not_called()
 
 

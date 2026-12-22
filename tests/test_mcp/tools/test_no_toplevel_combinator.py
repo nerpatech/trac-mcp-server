@@ -87,10 +87,10 @@ def _top_level_combinators(tools: list[types.Tool]) -> list[str]:
 def _seeded(base: list[ToolSpec], key: str) -> list[ToolSpec]:
     """``base`` with ``key`` added at the top of wiki_get's schema."""
     victim = next(s for s in base if s.tool.name == "wiki_get")
-    schema = dict(victim.tool.inputSchema)
+    schema = dict(victim.tool.input_schema)
     schema[key] = [{"required": ["page_name"]}, {"required": ["page"]}]
     seeded = ToolSpec(
-        tool=victim.tool.model_copy(update={"inputSchema": schema}),
+        tool=victim.tool.model_copy(update={"input_schema": schema}),
         permissions=victim.permissions,
         handler=victim.handler,
     )
@@ -115,11 +115,11 @@ def test_the_two_pipeline_shapes_differ():
     """Only the default shape advertises ``instance``, so the two
     parametrised rows above really cover both."""
     assert all(
-        "instance" in s.tool.inputSchema["properties"]
+        "instance" in s.tool.input_schema["properties"]
         for s in _pipeline(with_instance=True)
     )
     assert not any(
-        "instance" in s.tool.inputSchema["properties"]
+        "instance" in s.tool.input_schema["properties"]
         for s in _pipeline(with_instance=False)
     )
 
@@ -140,7 +140,7 @@ def test_served_tools_leaves_the_sdk_tool_cache_as_it_found_it():
     cache = server_module.server._tool_cache
     sentinel = types.Tool(
         name="sentinel",
-        inputSchema={"type": "object", "properties": {}},
+        input_schema={"type": "object", "properties": {}},
     )
     cache["sentinel"] = sentinel
     try:

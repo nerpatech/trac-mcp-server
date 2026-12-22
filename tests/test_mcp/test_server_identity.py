@@ -73,7 +73,7 @@ class TestCallerIdentityOutsideARequest:
         mock_get_instances.return_value.get_client.assert_called_once_with(
             None, identity=None
         )
-        assert not result.isError
+        assert not result.is_error
 
 
 class TestIdentityRequiredAtDispatch:
@@ -97,7 +97,7 @@ class TestIdentityRequiredAtDispatch:
     ):
         result = asyncio.run(handle_call_tool("ping", {}))
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert text.startswith("Error (permission_denied):")
         assert "no authenticated identity" in text

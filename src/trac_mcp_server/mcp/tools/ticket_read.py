@@ -31,12 +31,12 @@ TICKET_READ_TOOLS = [
         name="ticket_search",
         description="Search tickets with filtering by status, owner, and keywords. Returns ticket IDs with summaries, status, owner, milestone and their web URLs. The total is the full number of matches unless the query sets its own max or page (then Trac's paging applies); max_results (max 100) limits how many are listed.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "query": {
@@ -58,12 +58,12 @@ TICKET_READ_TOOLS = [
         name="ticket_get",
         description="Get full ticket details: summary, description, field values, web URL, and -- by default -- every comment with its number, author and timestamp, so one call covers the whole ticket. Set include_comments=false when you only need field values or the _ts change token before a write. Attributes beyond the named fields (severity, version, custom fields) come back in other_fields. Response includes a change token (_ts) -- pass it to ticket_update's base_ts to detect if the ticket changes before your write lands. Use ticket_changelog for full field-change history. The description and comment bodies are returned as stored: TracWiki, byte-for-byte.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -90,12 +90,12 @@ TICKET_READ_TOOLS = [
         name="ticket_changelog",
         description="Get ticket change history. Use this to investigate who changed what and when. Comment content is returned as stored: TracWiki, byte-for-byte.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -111,12 +111,12 @@ TICKET_READ_TOOLS = [
         name="ticket_fields",
         description="Get all ticket field definitions (standard + custom fields). Returns field metadata including name, type, label, options (for select fields), and custom flag. Use to discover instance-specific ticket schema.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
             "required": [],
@@ -126,12 +126,12 @@ TICKET_READ_TOOLS = [
         name="ticket_actions",
         description="Get valid workflow actions for a ticket's current state. Returns available state transitions (e.g., accept, resolve, reassign). Essential for agents to know which actions are possible before updating ticket status.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -207,7 +207,7 @@ async def _handle_search(
                     type="text", text="No tickets found matching query."
                 )
             ],
-            structuredContent={
+            structured_content={
                 "tickets": [],
                 "total": 0,
                 "showing": 0,
@@ -279,7 +279,7 @@ async def _handle_search(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=response_text)],
-        structuredContent={
+        structured_content={
             "tickets": tickets_json,
             "total": total,
             "showing": len(tickets_json),
@@ -678,7 +678,7 @@ async def _handle_get(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent=ticket_json,
+        structured_content=ticket_json,
     )
 
 
@@ -709,7 +709,10 @@ async def _handle_changelog(
                     text=f"No changelog entries for ticket #{ticket_id}",
                 )
             ],
-            structuredContent={"changelog": [], "ticket_id": ticket_id},
+            structured_content={
+                "changelog": [],
+                "ticket_id": ticket_id,
+            },
         )
 
     # Format entries
@@ -804,7 +807,7 @@ async def _handle_changelog(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=response_text)],
-        structuredContent={
+        structured_content={
             "changelog": changelog_json,
             "ticket_id": ticket_id,
         },
@@ -825,7 +828,7 @@ async def _handle_fields(
                     type="text", text="No ticket fields found."
                 )
             ],
-            structuredContent={"fields": []},
+            structured_content={"fields": []},
         )
 
     # Separate standard and custom fields for text display
@@ -880,7 +883,7 @@ async def _handle_fields(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={"fields": fields_json},
+        structured_content={"fields": fields_json},
     )
 
 
@@ -916,7 +919,7 @@ async def _handle_actions(
                     text=f"No available actions for ticket #{ticket_id}.",
                 )
             ],
-            structuredContent={"actions": []},
+            structured_content={"actions": []},
         )
 
     # Format actions list
@@ -973,7 +976,7 @@ async def _handle_actions(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={"actions": actions_json},
+        structured_content={"actions": actions_json},
     )
 
 

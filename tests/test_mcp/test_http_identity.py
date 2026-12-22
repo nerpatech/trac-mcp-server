@@ -144,7 +144,7 @@ def _make_identity_probe_server() -> Server:
                 name="whoami",
                 description="Return the in-flight request's resolved "
                 "caller identity name, or 'none'.",
-                inputSchema={"type": "object", "properties": {}},
+                input_schema={"type": "object", "properties": {}},
             )
         ]
 
@@ -559,14 +559,14 @@ async def _write_and_verify_author(
                     "instance": "/trac_test",
                 },
             )
-            assert not create_result.isError, create_result.content
+            assert not create_result.is_error, create_result.content
 
             get_result = await session.call_tool(
                 "wiki_get",
                 {"page_name": page_name, "instance": "/trac_test"},
             )
-            assert not get_result.isError, get_result.content
-            author = get_result.structuredContent["author"]
+            assert not get_result.is_error, get_result.content
+            author = get_result.structured_content["author"]
             assert author == expected_username, (
                 f"{page_name}: expected author {expected_username!r}, "
                 f"got {author!r}"

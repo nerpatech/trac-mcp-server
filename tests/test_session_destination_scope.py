@@ -478,7 +478,7 @@ class TestReviewFindings:
             tool=types.Tool(
                 name="probe_tool",
                 description="t",
-                inputSchema={"type": "object", "properties": {}},
+                input_schema={"type": "object", "properties": {}},
             ),
             permissions=frozenset(),
             handler=handler,
@@ -486,7 +486,7 @@ class TestReviewFindings:
         result = asyncio.run(
             ToolRegistry([spec]).call_tool("probe_tool", {}, client)
         )
-        assert result.isError
+        assert result.is_error
         assert "instance_not_allowed" in result.content[0].text
         assert recorder.sent == []
 

@@ -43,11 +43,10 @@ import importlib.metadata
 import platform
 import re
 import sys
+import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
-
-import tomllib
 
 if TYPE_CHECKING:
     from packaging.requirements import Requirement

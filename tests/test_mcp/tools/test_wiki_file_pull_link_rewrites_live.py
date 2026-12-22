@@ -45,14 +45,16 @@ def test_pull_rewrites_the_page_link_and_not_the_heading_anchor():
     cleanup_error = None
     try:
         plain = asyncio.run(_handle_pull(client, {"page_name": page}))
-        assert not plain.isError, plain.content
-        assert plain.structuredContent["link_rewrites_source"] == "none"
+        assert not plain.is_error, plain.content
+        assert (
+            plain.structured_content["link_rewrites_source"] == "none"
+        )
         # Precondition: without a map the link points at Trac, so a
         # rewrite below is the map's doing and the prefix is the right one.
         assert (
             f"[the page]({wiki_prefix}{page})"
-            in (plain.structuredContent["content"])
-        ), plain.structuredContent["content"]
+            in (plain.structured_content["content"])
+        ), plain.structured_content["content"]
 
         result = asyncio.run(
             _handle_pull(
@@ -68,8 +70,8 @@ def test_pull_rewrites_the_page_link_and_not_the_heading_anchor():
                 },
             )
         )
-        assert not result.isError, result.content
-        sc = result.structuredContent
+        assert not result.is_error, result.content
+        sc = result.structured_content
         assert sc["link_rewrites_source"] == "call"
         content = sc["content"]
         assert f"[the page](https://blog.example/{page})" in content, (

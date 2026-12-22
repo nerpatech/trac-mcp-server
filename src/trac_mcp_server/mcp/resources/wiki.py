@@ -33,14 +33,14 @@ WIKI_RESOURCES = [
             "List all wiki pages in a hierarchical tree structure. "
             "Use this to discover available pages before reading them."
         ),
-        mimeType="text/plain",
+        mime_type="text/plain",
     ),
 ]
 
 # Resource templates for list_resource_templates()
 WIKI_RESOURCE_TEMPLATES = [
     types.ResourceTemplate(
-        uriTemplate="trac://wiki/{page_name}",
+        uri_template="trac://wiki/{page_name}",
         name="Wiki Page",
         description=(
             "Read a wiki page by name, as stored: TracWiki, "
@@ -48,7 +48,7 @@ WIKI_RESOURCE_TEMPLATES = [
             "Query param: version=N (specific version). "
             "Example: trac://wiki/WikiStart?version=5"
         ),
-        mimeType="text/plain",
+        mime_type="text/plain",
     ),
 ]
 

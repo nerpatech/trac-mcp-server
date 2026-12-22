@@ -188,11 +188,11 @@ class TestToolDefinition:
         assert tool.name == "wiki_conventions"
         assert tool in WIKI_TOOLS
         a = tool.annotations
-        assert a.readOnlyHint is True
-        assert a.destructiveHint is False
-        assert a.idempotentHint is True
-        assert a.openWorldHint is True
-        assert tool.inputSchema == {
+        assert a.read_only_hint is True
+        assert a.destructive_hint is False
+        assert a.idempotent_hint is True
+        assert a.open_world_hint is True
+        assert tool.input_schema == {
             "type": "object",
             "properties": {},
             "required": [],
@@ -272,13 +272,13 @@ def _run(client, registry="unset", identity="ID"):
     finally:
         for p in patches:
             p.stop()
-    assert not result.isError
+    assert not result.is_error
     (content,) = result.content
-    assert json.loads(content.text) == result.structuredContent
+    assert json.loads(content.text) == result.structured_content
     assert content.text == json.dumps(
-        result.structuredContent, ensure_ascii=False, indent=2
+        result.structured_content, ensure_ascii=False, indent=2
     )
-    return result.structuredContent
+    return result.structured_content
 
 
 def _registry(client=None, error=None):
@@ -747,8 +747,8 @@ class TestWikiConventionsLive:
 
         def run():
             result = asyncio.run(_handle_conventions(client, {}))
-            assert not result.isError
-            return result.structuredContent
+            assert not result.is_error
+            return result.structured_content
 
         class _Skip(Exception):
             """Another run is mid-row: leave the try, clean up, skip."""

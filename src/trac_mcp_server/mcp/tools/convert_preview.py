@@ -76,12 +76,12 @@ CONVERT_PREVIEW_TOOLS = [
             "is checked in context instead of reported as dead."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "content": {
@@ -403,7 +403,7 @@ async def _handle_convert_preview(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={
+        structured_content={
             "tracwiki": tracwiki,
             "rendered_html": html_out,
             "html_truncated": html_truncated,

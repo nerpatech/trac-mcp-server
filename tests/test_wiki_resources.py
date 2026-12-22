@@ -33,10 +33,10 @@ class TestWikiResourceDefinitions(unittest.TestCase):
         self.assertEqual(len(WIKI_RESOURCE_TEMPLATES), 1)
         page_template = WIKI_RESOURCE_TEMPLATES[0]
         self.assertEqual(
-            page_template.uriTemplate, "trac://wiki/{page_name}"
+            page_template.uri_template, "trac://wiki/{page_name}"
         )
         self.assertEqual(page_template.name, "Wiki Page")
-        self.assertEqual(page_template.mimeType, "text/plain")
+        self.assertEqual(page_template.mime_type, "text/plain")
 
     def test_wiki_index_resource_uri(self):
         """Test wiki index resource URI."""
@@ -44,7 +44,7 @@ class TestWikiResourceDefinitions(unittest.TestCase):
         # URI is AnyUrl so compare string representation
         self.assertEqual(str(index_resource.uri), "trac://wiki/_index")
         self.assertEqual(index_resource.name, "Wiki Page Index")
-        self.assertEqual(index_resource.mimeType, "text/plain")
+        self.assertEqual(index_resource.mime_type, "text/plain")
 
 
 class TestHandleListWikiResources(unittest.TestCase):

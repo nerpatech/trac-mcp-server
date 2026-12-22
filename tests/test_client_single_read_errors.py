@@ -369,7 +369,7 @@ def test_milestone_list_answers_an_error_when_the_connection_is_down(
     finally:
         set_registry(None)
 
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert "server_error" in text
     assert "connection dropped" in text

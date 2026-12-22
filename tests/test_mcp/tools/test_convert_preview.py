@@ -56,7 +56,7 @@ class TestConvertPreviewToolDefinition(unittest.TestCase):
         """Must be readOnlyHint=True -- makes the tool usable in plan
         mode, and it is the whole point of a tool with no write."""
         self.assertTrue(
-            CONVERT_PREVIEW_TOOLS[0].annotations.readOnlyHint
+            CONVERT_PREVIEW_TOOLS[0].annotations.read_only_hint
         )
 
     def test_requires_both_view_permissions(self):
@@ -74,7 +74,7 @@ class TestConvertPreviewToolDefinition(unittest.TestCase):
         self.assertIn("local 'ticket:N' or 'wiki:Page'", description)
 
     def test_content_required(self):
-        schema = CONVERT_PREVIEW_TOOLS[0].inputSchema
+        schema = CONVERT_PREVIEW_TOOLS[0].input_schema
         self.assertEqual(schema["required"], ["content"])
 
 
@@ -85,12 +85,12 @@ class TestConvertPreviewHandler(unittest.TestCase):
     def test_missing_content_is_validation_error(self):
         client = _mock_client("<p>x</p>")
         result = self._run(client, {})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_invalid_format_is_validation_error(self):
         client = _mock_client("<p>x</p>")
         result = self._run(client, {"content": "x", "format": "html"})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_unrepresentable_footnote_is_a_validation_error(self):
         """A refused conversion must not surface as "unknown_tool".
@@ -107,7 +107,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
         result = self._run(
             client, {"content": "Text[^1]\n\n[^1]: note\n"}
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         payload = json.dumps(
             [c.text for c in result.content if hasattr(c, "text")]
         )
@@ -122,7 +122,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
         result = self._run(
             client, {"content": "```tracwiki-unconverted\n= x =\n```\n"}
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         payload = json.dumps(
             [c.text for c in result.content if hasattr(c, "text")]
         )
@@ -137,7 +137,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
         result = self._run(
             client, {"content": "Plain **text** here.\n"}
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
 
     def test_clean_markdown_produces_no_warnings(self):
         html = _fixture_html("row01_intertrac_wiki")
@@ -151,16 +151,16 @@ class TestConvertPreviewHandler(unittest.TestCase):
                 "check_targets": False,
             },
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         # check_targets=False on a row with a probeable target still
         # notes that (target_check_disabled) -- that is not itself a
         # defect warning, so it's the only thing expected here.
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         self.assertEqual(codes, ["target_check_disabled"])
         self.assertEqual(
-            result.structuredContent["tracwiki"],
+            result.structured_content["tracwiki"],
             MANIFEST["row01_intertrac_wiki"]["tracwiki"],
         )
 
@@ -177,7 +177,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
             },
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         self.assertIn("link_ref_in_code_span", codes)
 
@@ -192,7 +192,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
             },
         )
         self.assertEqual(
-            result.structuredContent["tracwiki"], "'''hi'''"
+            result.structured_content["tracwiki"], "'''hi'''"
         )
         client.wiki_to_html.assert_called_once_with("'''hi'''")
 
@@ -208,8 +208,8 @@ class TestConvertPreviewHandler(unittest.TestCase):
                 "include_html": False,
             },
         )
-        self.assertIsNone(result.structuredContent["rendered_html"])
-        self.assertFalse(result.structuredContent["html_truncated"])
+        self.assertIsNone(result.structured_content["rendered_html"])
+        self.assertFalse(result.structured_content["html_truncated"])
 
     def test_large_html_is_truncated(self):
         big_html = "<p>" + ("x" * (MAX_HTML_BYTES + 500)) + "</p>"
@@ -222,10 +222,10 @@ class TestConvertPreviewHandler(unittest.TestCase):
                 "check_targets": False,
             },
         )
-        self.assertTrue(result.structuredContent["html_truncated"])
+        self.assertTrue(result.structured_content["html_truncated"])
         self.assertLessEqual(
             len(
-                result.structuredContent["rendered_html"].encode(
+                result.structured_content["rendered_html"].encode(
                     "utf-8"
                 )
             ),
@@ -234,7 +234,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
         # Warnings must still reflect the FULL render, not the truncated
         # copy -- truncation is a payload-size concern, not an analysis one.
         self.assertEqual(
-            result.structuredContent["stats"]["anchors"], 0
+            result.structured_content["stats"]["anchors"], 0
         )
 
     def test_check_targets_false_skips_probe_and_notes_it(self):
@@ -250,11 +250,11 @@ class TestConvertPreviewHandler(unittest.TestCase):
             },
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         self.assertIn("target_check_disabled", codes)
         self.assertEqual(
-            result.structuredContent["stats"]["targets_checked"], 0
+            result.structured_content["stats"]["targets_checked"], 0
         )
 
     def test_literal_markup_in_render_reaches_the_tool(self):
@@ -284,9 +284,9 @@ class TestConvertPreviewHandler(unittest.TestCase):
                 "check_targets": False,
             },
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         self.assertIn("literal_markup_in_render", codes)
 
@@ -314,7 +314,7 @@ class TestConvertPreviewHandler(unittest.TestCase):
                 "check_targets": False,
             },
         )
-        self.assertEqual(result.structuredContent["warnings"], [])
+        self.assertEqual(result.structured_content["warnings"], [])
 
 
 def _twelve_distinct_dead_targets() -> str:
@@ -369,7 +369,9 @@ class TestConvertPreviewTarget(unittest.TestCase):
         return args
 
     def _codes(self, result):
-        return [w["code"] for w in result.structuredContent["warnings"]]
+        return [
+            w["code"] for w in result.structured_content["warnings"]
+        ]
 
     def _text(self, result):
         return "\n".join(
@@ -385,7 +387,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         return client
 
     def test_schema_declares_both_args(self):
-        props = CONVERT_PREVIEW_TOOLS[0].inputSchema["properties"]
+        props = CONVERT_PREVIEW_TOOLS[0].input_schema["properties"]
         self.assertEqual(props["page_name"]["type"], "string")
         self.assertEqual(props["ticket_id"]["type"], "integer")
         self.assertEqual(props["ticket_id"]["minimum"], 1)
@@ -393,11 +395,11 @@ class TestConvertPreviewTarget(unittest.TestCase):
     def test_ticket_target_clears_a_held_attachment(self):
         client = self._attachment_client()
         result = self._run(client, self._args(ticket_id=126))
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertNotIn("missing_local_target", self._codes(result))
         client.list_ticket_attachments.assert_called_once_with(126)
         self.assertEqual(
-            result.structuredContent["target"],
+            result.structured_content["target"],
             {
                 "realm": "ticket",
                 "id": 126,
@@ -416,12 +418,12 @@ class TestConvertPreviewTarget(unittest.TestCase):
         result = self._run(client, self._args())
         found = [
             w
-            for w in result.structuredContent["warnings"]
+            for w in result.structured_content["warnings"]
             if w["code"] == "missing_local_target"
         ]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["severity"], "error")
-        self.assertIsNone(result.structuredContent["target"])
+        self.assertIsNone(result.structured_content["target"])
         self.assertNotIn("Checked against", self._text(result))
         client.list_ticket_attachments.assert_not_called()
         client.list_wiki_attachments.assert_not_called()
@@ -434,13 +436,13 @@ class TestConvertPreviewTarget(unittest.TestCase):
         result = self._run(client, self._args(ticket_id=126))
         found = [
             w
-            for w in result.structuredContent["warnings"]
+            for w in result.structured_content["warnings"]
             if w["code"] == "missing_local_target"
         ]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["severity"], "error")
         self.assertIs(
-            result.structuredContent["target"]["attachments_checked"],
+            result.structured_content["target"]["attachments_checked"],
             True,
         )
 
@@ -450,16 +452,16 @@ class TestConvertPreviewTarget(unittest.TestCase):
             "boom"
         )
         result = self._run(client, self._args(ticket_id=126))
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         found = [
             w
-            for w in result.structuredContent["warnings"]
+            for w in result.structured_content["warnings"]
             if w["code"] == "missing_local_target"
         ]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]["severity"], "error")
         self.assertIs(
-            result.structuredContent["target"]["attachments_checked"],
+            result.structured_content["target"]["attachments_checked"],
             False,
         )
         self.assertIn(
@@ -476,7 +478,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         client.list_wiki_attachments.assert_called_once_with("Foo/Bar")
         client.list_ticket_attachments.assert_not_called()
         self.assertEqual(
-            result.structuredContent["target"],
+            result.structured_content["target"],
             {
                 "realm": "wiki",
                 "id": "Foo/Bar",
@@ -494,7 +496,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         result = self._run(
             client, self._args(page_name="Foo", ticket_id=5)
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", self._text(result))
         client.wiki_to_html.assert_not_called()
 
@@ -503,7 +505,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         result = self._run(
             client, self._args(page_name="", ticket_id=5)
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = self._text(result)
         self.assertIn("page_name must be a non-empty string", text)
         self.assertNotIn("mutually exclusive", text)
@@ -512,14 +514,14 @@ class TestConvertPreviewTarget(unittest.TestCase):
         for bad in (0, -3, True, "5", 1.5):
             client = self._attachment_client()
             result = self._run(client, self._args(ticket_id=bad))
-            self.assertTrue(result.isError, bad)
+            self.assertTrue(result.is_error, bad)
             self.assertIn("validation_error", self._text(result))
 
     def test_bad_page_name_is_a_validation_error(self):
         for bad in ("", 5, ["Foo"]):
             client = self._attachment_client()
             result = self._run(client, self._args(page_name=bad))
-            self.assertTrue(result.isError, bad)
+            self.assertTrue(result.is_error, bad)
             self.assertIn("validation_error", self._text(result))
 
     def test_no_attachment_in_content_means_no_attachment_lookup(self):
@@ -529,7 +531,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         )
         client.list_ticket_attachments.assert_not_called()
         self.assertEqual(
-            result.structuredContent["target"],
+            result.structured_content["target"],
             {
                 "realm": "ticket",
                 "id": 126,
@@ -550,7 +552,8 @@ class TestConvertPreviewTarget(unittest.TestCase):
         self.assertIn("dangling_comment_ref", self._codes(result))
         client.get_ticket_changelog.assert_called_once_with(126)
         self.assertIs(
-            result.structuredContent["target"]["comments_checked"], True
+            result.structured_content["target"]["comments_checked"],
+            True,
         )
 
     def test_known_comment_is_not_dangling(self):
@@ -584,7 +587,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         )
         client.get_ticket_changelog.assert_not_called()
         self.assertIsNone(
-            result.structuredContent["target"]["comments_checked"]
+            result.structured_content["target"]["comments_checked"]
         )
         self.assertNotIn("dangling_comment_ref", self._codes(result))
 
@@ -595,14 +598,14 @@ class TestConvertPreviewTarget(unittest.TestCase):
             client,
             self._args(content=self.COMMENT_SOURCE, ticket_id=126),
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertIn("comment list unavailable", self._text(result))
         self.assertIn(
             "(comment list unavailable: comment: links not checked)",
             self._text(result),
         )
         self.assertIs(
-            result.structuredContent["target"]["comments_checked"],
+            result.structured_content["target"]["comments_checked"],
             False,
         )
         self.assertNotIn("dangling_comment_ref", self._codes(result))
@@ -630,7 +633,7 @@ class TestConvertPreviewTarget(unittest.TestCase):
         result = self._run(
             client, self._args(content="plain text", ticket_id=126)
         )
-        target = result.structuredContent["target"]
+        target = result.structured_content["target"]
         self.assertIsNone(target["attachments_checked"])
         self.assertIsNone(target["comments_checked"])
         self.assertNotIn("unavailable", self._text(result))
@@ -662,7 +665,7 @@ class TestConvertPreviewLive:
             )
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         assert "missing_cross_instance_target" in codes
 
@@ -687,10 +690,12 @@ class TestConvertPreviewLive:
             )
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         assert "missing_cross_instance_target" not in codes
-        assert result.structuredContent["stats"]["targets_checked"] == 1
+        assert (
+            result.structured_content["stats"]["targets_checked"] == 1
+        )
 
     def test_many_targets_probed_concurrently_live(self):
         """Ticket #80's concurrency and its raised cap, against the real
@@ -731,13 +736,13 @@ class TestConvertPreviewLive:
         elapsed = time.monotonic() - started
 
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         assert codes.count("missing_cross_instance_target") == 12, codes
         assert "target_check_capped" not in codes, codes
         assert "target_check_failed" not in codes, codes
         assert (
-            result.structuredContent["stats"]["targets_checked"] == 12
+            result.structured_content["stats"]["targets_checked"] == 12
         )
         # Concurrency, stated as the property that matters rather than a
         # wall-clock threshold that would flake on a slow day: twelve
@@ -771,11 +776,13 @@ class TestConvertPreviewLive:
             )
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         assert "target_check_capped" in codes, codes
         assert codes.count("missing_cross_instance_target") == 2, codes
-        assert result.structuredContent["stats"]["targets_checked"] == 2
+        assert (
+            result.structured_content["stats"]["targets_checked"] == 2
+        )
 
     # --- Ticket #82: the ticket realm -------------------------------
     #
@@ -816,7 +823,7 @@ class TestConvertPreviewLive:
                 },
             )
         )
-        warnings = result.structuredContent["warnings"]
+        warnings = result.structured_content["warnings"]
         codes = [w["code"] for w in warnings]
         assert codes.count("missing_cross_instance_target") == 1, codes
         assert "target_check_capped" not in codes, codes
@@ -827,7 +834,9 @@ class TestConvertPreviewLive:
             if w["code"] == "missing_cross_instance_target"
         ]
         assert "999999" in dead[0]["evidence"]["href"], dead
-        assert result.structuredContent["stats"]["targets_checked"] == 2
+        assert (
+            result.structured_content["stats"]["targets_checked"] == 2
+        )
 
     def test_realm_form_ticket_ref_is_probed_live(self):
         """`prefix:ticket:N` renders as `/intertrac/ticket%3AN`, a
@@ -854,10 +863,12 @@ class TestConvertPreviewLive:
             )
         )
         codes = [
-            w["code"] for w in result.structuredContent["warnings"]
+            w["code"] for w in result.structured_content["warnings"]
         ]
         assert codes.count("missing_cross_instance_target") == 1, codes
-        assert result.structuredContent["stats"]["targets_checked"] == 2
+        assert (
+            result.structured_content["stats"]["targets_checked"] == 2
+        )
 
     def test_liveness_control_answers_200_for_a_missing_page_live(self):
         """The assumption the whole ticket-realm check rests on.
@@ -934,7 +945,7 @@ class TestConvertPreviewLive:
                         "check_targets": False,
                     },
                 )
-            ).structuredContent["warnings"]
+            ).structured_content["warnings"]
 
         first = [
             w

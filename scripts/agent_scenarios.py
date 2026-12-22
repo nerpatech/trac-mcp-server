@@ -74,7 +74,7 @@ def live_call_ok(result: types.CallToolResult) -> bool:
     error. ``isError`` is the protocol's signal (``build_error_response``
     sets it); the text is not searched, since a successful result may
     mention "error_type" (Trac /trac_mcp_server #296)."""
-    return not result.isError
+    return not result.is_error
 
 
 def failed_live_tools(
@@ -244,8 +244,8 @@ async def run_scenario(
                 log.debug(
                     "Scenario %s: connected to %s v%s",
                     name,
-                    init_result.serverInfo.name,
-                    init_result.serverInfo.version,
+                    init_result.server_info.name,
+                    init_result.server_info.version,
                 )
 
                 # List tools

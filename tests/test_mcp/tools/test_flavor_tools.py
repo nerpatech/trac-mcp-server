@@ -50,14 +50,14 @@ def _error_payload(result) -> str:
     ids=["push", "preview"],
 )
 def test_the_schema_has_the_flavor_enum_with_its_default(tool):
-    flavor = tool.inputSchema["properties"]["flavor"]
+    flavor = tool.input_schema["properties"]["flavor"]
     assert flavor["type"] == "string"
     assert flavor["enum"] == FLAVORS
     assert flavor["default"] == "commonmark"
     description = flavor["description"]
     assert description.count(".") == 1 or description.endswith(".")
     assert "chatgpt" in description and "gemini" in description
-    assert "flavor" not in tool.inputSchema["required"]
+    assert "flavor" not in tool.input_schema["required"]
 
 
 def test_ticket_tools_take_no_flavor():
@@ -68,7 +68,7 @@ def test_ticket_tools_take_no_flavor():
     ]
     assert tickets
     for tool in tickets:
-        assert "flavor" not in tool.inputSchema.get("properties", {})
+        assert "flavor" not in tool.input_schema.get("properties", {})
 
 
 # -- wiki_file_push -----------------------------------------------------------
@@ -81,7 +81,7 @@ async def test_push_flavor_with_format_tracwiki_is_a_validation_error():
         format="tracwiki",
         flavor="chatgpt",
     )
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in _error_payload(result)
     assert "flavor" in _error_payload(result)
     client.put_wiki_page.assert_not_called()
@@ -91,13 +91,13 @@ async def test_push_default_flavor_with_format_tracwiki_is_fine():
     client, result = await _fm_push(
         "= T =\n", name=None, format="tracwiki", flavor="commonmark"
     )
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     assert client.put_wiki_page.call_args[0][1] == "= T =\n"
 
 
 async def test_push_an_unknown_flavor_is_a_validation_error():
     client, result = await _fm_push("x\n", name=None, flavor="bard")
-    assert result.isError
+    assert result.is_error
     payload = _error_payload(result)
     assert "validation_error" in payload
     assert "bard" in payload and "gemini" in payload
@@ -108,30 +108,30 @@ async def test_push_flavor_with_inline_auto_content_converts_as_markdown():
     client, result = await _fm_push(
         "Energy \\(E=mc^2\\) here\n", name=None, flavor="chatgpt"
     )
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     assert (
         client.put_wiki_page.call_args[0][1] == "Energy `E=mc^2` here"
     )
-    assert result.structuredContent["source_format"] == "markdown"
-    assert result.structuredContent["converted"] is True
+    assert result.structured_content["source_format"] == "markdown"
+    assert result.structured_content["converted"] is True
 
 
 async def test_push_inline_auto_content_without_a_flavor_is_still_tracwiki():
     client, result = await _fm_push(
         "Energy \\(E=mc^2\\) here\n", name=None
     )
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     assert client.put_wiki_page.call_args[0][1] == (
         "Energy \\(E=mc^2\\) here\n"
     )
-    assert result.structuredContent["source_format"] == "tracwiki"
+    assert result.structured_content["source_format"] == "tracwiki"
 
 
 async def test_push_flavor_with_a_named_file_converts_as_markdown():
     client, result = await _fm_push(
         GEMINI_COPY, name="copy.txt", flavor="gemini"
     )
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     assert client.put_wiki_page.call_args[0][1] == (
         "Run it:\n\n{{{#!sh\nls -la\n}}}\n\nDone"
     )
@@ -141,7 +141,7 @@ async def test_push_reports_the_flavors_warning():
     client, result = await _fm_push(
         GEMINI_COPY, name="copy.md", flavor="gemini"
     )
-    assert result.structuredContent["warnings"] == [
+    assert result.structured_content["warnings"] == [
         "gemini: rebuilt 1 code block(s) from 'Use code with caution.' "
         "markers"
     ]
@@ -149,7 +149,7 @@ async def test_push_reports_the_flavors_warning():
 
 async def test_push_the_default_hints_at_the_gemini_flavor():
     client, result = await _fm_push(GEMINI_COPY, name="copy.md")
-    warnings = result.structuredContent["warnings"]
+    warnings = result.structured_content["warnings"]
     assert len(warnings) == 1
     assert 'flavor "gemini"' in warnings[0]
     assert client.put_wiki_page.call_args[0][1] == (
@@ -165,14 +165,14 @@ async def test_push_the_checks_read_the_flavour_normalised_text():
     client, result = await _fm_push(
         copy, name="copy.md", flavor="gemini"
     )
-    warnings = result.structuredContent["warnings"]
+    warnings = result.structured_content["warnings"]
     assert any("continues with a code block" in w for w in warnings), (
         warnings
     )
     client2, result2 = await _fm_push(copy, name="copy.md")
     assert not any(
         "continues with a code block" in w
-        for w in result2.structuredContent["warnings"]
+        for w in result2.structured_content["warnings"]
     )
 
 
@@ -189,7 +189,7 @@ def test_preview_flavor_with_format_tracwiki_is_a_validation_error():
     client, result = _preview(
         {"content": "x", "format": "tracwiki", "flavor": "gemini"}
     )
-    assert result.isError
+    assert result.is_error
     payload = _error_payload(result)
     assert "validation_error" in payload and "flavor" in payload
     client.wiki_to_html.assert_not_called()
@@ -197,7 +197,7 @@ def test_preview_flavor_with_format_tracwiki_is_a_validation_error():
 
 def test_preview_an_unknown_flavor_is_a_validation_error():
     client, result = _preview({"content": "x", "flavor": "bard"})
-    assert result.isError
+    assert result.is_error
     payload = _error_payload(result)
     assert "validation_error" in payload and "bard" in payload
     client.wiki_to_html.assert_not_called()
@@ -210,8 +210,8 @@ def test_preview_converts_with_the_flavor():
             "flavor": "chatgpt",
         }
     )
-    assert not result.isError, result.content
-    assert result.structuredContent["tracwiki"] == "Energy `E_1` here"
+    assert not result.is_error, result.content
+    assert result.structured_content["tracwiki"] == "Energy `E_1` here"
     client.wiki_to_html.assert_called_once_with("Energy `E_1` here")
 
 
@@ -220,7 +220,7 @@ def test_preview_without_a_flavor_is_as_before():
         {"content": "Energy \\\\(E\\_1\\\\) here\n"}
     )
     assert (
-        result.structuredContent["tracwiki"] == "Energy \\(E_1\\) here"
+        result.structured_content["tracwiki"] == "Energy \\(E_1\\) here"
     )
 
 
@@ -230,7 +230,7 @@ def test_preview_reports_the_flavors_warning_as_a_conversion_warning():
     )
     conversion = [
         w
-        for w in result.structuredContent["warnings"]
+        for w in result.structured_content["warnings"]
         if w["code"] == "conversion_warning"
     ]
     assert [w["message"] for w in conversion] == [
@@ -247,10 +247,10 @@ def test_preview_the_markdown_checks_read_the_normalised_text():
     _, with_flavor = _preview({"content": copy, "flavor": "gemini"})
     _, without = _preview({"content": copy})
     codes = [
-        w["code"] for w in with_flavor.structuredContent["warnings"]
+        w["code"] for w in with_flavor.structured_content["warnings"]
     ]
     assert "tracwiki_markup_in_markdown" not in codes
-    codes = [w["code"] for w in without.structuredContent["warnings"]]
+    codes = [w["code"] for w in without.structured_content["warnings"]]
     assert "tracwiki_markup_in_markdown" in codes
 
 
@@ -260,13 +260,13 @@ def test_preview_the_split_advisory_reads_the_normalised_text():
     _, without = _preview({"content": copy})
     split = [
         w
-        for w in with_flavor.structuredContent["warnings"]
+        for w in with_flavor.structured_content["warnings"]
         if w["code"] == "list_item_split"
     ]
     assert len(split) == 1
     assert not [
         w
-        for w in without.structuredContent["warnings"]
+        for w in without.structured_content["warnings"]
         if w["code"] == "list_item_split"
     ]
 

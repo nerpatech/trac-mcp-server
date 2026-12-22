@@ -100,12 +100,12 @@ TICKET_RENDER_CHECK_TOOL = types.Tool(
         "rendered HTML when include_html is true."
     ),
     annotations=types.ToolAnnotations(
-        readOnlyHint=True,
-        destructiveHint=False,
-        idempotentHint=True,
-        openWorldHint=True,
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
     ),
-    inputSchema={
+    input_schema={
         "type": "object",
         "properties": {
             "ticket_id": {
@@ -199,12 +199,12 @@ WIKI_RENDER_CHECK_TOOL = types.Tool(
         "include_html is true."
     ),
     annotations=types.ToolAnnotations(
-        readOnlyHint=True,
-        destructiveHint=False,
-        idempotentHint=True,
-        openWorldHint=True,
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=True,
     ),
-    inputSchema={
+    input_schema={
         "type": "object",
         "properties": {
             "page_name": {
@@ -662,7 +662,7 @@ def _document_response(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent={
+        structured_content={
             "target": target,
             "sections": sections_out,
             "ticket_refs": ticket_refs,

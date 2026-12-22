@@ -153,8 +153,8 @@ def test_live_the_fixture_renders_without_a_system_message(
         )
     )
 
-    assert not result.isError, result.content
-    payload = result.structuredContent
+    assert not result.is_error, result.content
+    payload = result.structured_content
     assert payload["html_truncated"] is False
     rendered = payload["rendered_html"]
     assert "system-message" not in rendered, rendered

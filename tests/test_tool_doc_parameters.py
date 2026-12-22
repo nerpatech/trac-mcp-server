@@ -87,7 +87,7 @@ def _schemas() -> dict[str, dict]:
         ServerConfig(),
     )
     return {
-        tool.name: tool.inputSchema for tool in registry.list_tools()
+        tool.name: tool.input_schema for tool in registry.list_tools()
     }
 
 

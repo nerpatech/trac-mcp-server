@@ -887,7 +887,7 @@ def _payload(result, key: str):
     the server sent none (one older than Trac #111, or a proxy that
     strips structuredContent) -- not a KeyError reported as a transport
     failure."""
-    value = (result.structuredContent or {}).get(key)
+    value = (result.structured_content or {}).get(key)
     if value is None:
         raise CliError(
             f"the server's result carries no {key}; it may predate the "
@@ -949,7 +949,7 @@ def _read_body(
 
 
 def _sc(result) -> dict:
-    return result.structuredContent or {}
+    return result.structured_content or {}
 
 
 async def _lock_token(
@@ -970,7 +970,7 @@ async def _lock_token(
             {"ticket_id": args.ticket, "include_comments": False},
         ),
     )
-    if result.isError:
+    if result.is_error:
         return None, result
     ts = _sc(result).get("_ts")
     if ts is None or ts == "":
@@ -1036,7 +1036,7 @@ async def _ticket_update(
     if args.dry_run:
         # Nothing was stored: no comment number to read back.
         return _report_dry_run(result)
-    if describe or result.isError:
+    if describe or result.is_error:
         return _report(result)
 
     # The comment is stored. Report that first, so the tool's text and the
@@ -1054,7 +1054,7 @@ async def _ticket_update(
                 "ticket_changelog",
                 _with_instance(args, {"ticket_id": args.ticket}),
             )
-            if not changelog.isError:
+            if not changelog.is_error:
                 number = _comment_number(
                     _sc(changelog).get("changelog") or [], text
                 )
@@ -1115,7 +1115,7 @@ async def _read_comment_body(
         "ticket_changelog",
         _with_instance(args, {"ticket_id": args.ticket}),
     )
-    if result.isError:
+    if result.is_error:
         return None, result
     return _comment_body(_payload(result, "changelog"), args.cnum), None
 
@@ -1191,7 +1191,7 @@ async def _ticket_comment_edit(
     if args.dry_run:
         # Nothing was stored: no stored body to compare with the file.
         return _report_dry_run(result)
-    if result.isError:
+    if result.is_error:
         return _report(result)
 
     # The edit is stored. Report that first, so the tool's text and the
@@ -1274,7 +1274,7 @@ async def _ticket_create(
     rc = _report(result)
     if rc != EXIT_OK:
         return rc
-    ticket_id = (result.structuredContent or {}).get("ticket_id")
+    ticket_id = (result.structured_content or {}).get("ticket_id")
     if not isinstance(ticket_id, int) or isinstance(ticket_id, bool):
         # An older daemon sends no structuredContent: read the text.
         ticket_id = None
@@ -1307,7 +1307,7 @@ async def _ticket_pull(
                 {"ticket_id": args.ticket, "include_comments": False},
             ),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         body = _payload(result, "description")
         what = f"description of ticket #{args.ticket}"
@@ -1318,7 +1318,7 @@ async def _ticket_pull(
             "ticket_changelog",
             _with_instance(args, {"ticket_id": args.ticket}),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         body = _comment_body(
             _payload(result, "changelog"), args.comment
@@ -1474,7 +1474,7 @@ def _report_dry_run(result) -> int:
     old to know ``dry_run``, or a success that does not say ``passed`` --
     "not checked" must never read as clean."""
     text = _result_text(result)
-    if result.isError:
+    if result.is_error:
         if _refuses_dry_run(text):
             print(
                 f"trac-mcp: server does not support --dry-run: {text}",
@@ -1612,7 +1612,7 @@ async def _fetch_attachment(
     result = await session.call_tool(
         tool, _with_instance(args, arguments)
     )
-    if result.isError:
+    if result.is_error:
         text = _result_text(result)
         if text.lstrip().startswith("Error (not_found)"):
             return None
@@ -1738,7 +1738,7 @@ async def _run(
             _with_instance(args, arguments),
         )
         if (
-            result.isError
+            result.is_error
             and args.flavor != DEFAULT_FLAVOR
             and _refuses_flavor(_result_text(result))
         ):
@@ -1751,7 +1751,7 @@ async def _run(
                 EXIT_TOOL_ERROR,
             )
         if (
-            result.isError
+            result.is_error
             and args.base_version is not None
             and _refuses_base_version(_result_text(result))
         ):
@@ -1763,7 +1763,7 @@ async def _run(
                 EXIT_TOOL_ERROR,
             )
         if (
-            result.isError
+            result.is_error
             and args.force
             and _refuses_force(_result_text(result))
         ):
@@ -1836,7 +1836,7 @@ async def _run(
             "wiki_file_pull",
             _with_instance(args, arguments),
         )
-        if result.isError:
+        if result.is_error:
             if args.format == "html" and _refuses_format_html(
                 _result_text(result)
             ):
@@ -1857,7 +1857,7 @@ async def _run(
                     EXIT_TOOL_ERROR,
                 )
             return _report(result)
-        sc = result.structuredContent or {}
+        sc = result.structured_content or {}
         if (
             link_rewrites is not None
             and sc.get("link_rewrites_source") != "call"
@@ -1950,7 +1950,7 @@ async def _run(
             f"{realm}_attachment_get",
             _with_instance(args, arguments),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         data = base64.b64decode(_payload(result, "content_base64"))
         _write_bytes(args.file, data)
@@ -1967,7 +1967,7 @@ async def _run(
 
 def _report(result) -> int:
     text = _result_text(result)
-    if result.isError:
+    if result.is_error:
         print(text, file=sys.stderr)
         return EXIT_TOOL_ERROR
     print(text)
@@ -2297,8 +2297,7 @@ def _root_cause(exc: BaseException) -> BaseException:
     """The SDK's transport runs in anyio task groups, so a 401 or a
     refused connection arrives wrapped in ExceptionGroups. Unwrap to the
     first leaf -- the exception that actually says what went wrong."""
-    # Duck-typed: BaseExceptionGroup is builtin only from 3.11, and this
-    # package supports 3.10 (where anyio raises the backport's class).
+    # Duck-typed: anything carrying ``exceptions`` is unwrapped.
     while True:
         inner = getattr(exc, "exceptions", None)
         if not inner:

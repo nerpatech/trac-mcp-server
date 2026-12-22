@@ -64,14 +64,14 @@ class TestMilestoneToolRegistration(unittest.TestCase):
         list_tool = next(t for t in tools if t.name == "milestone_list")
 
         # Should have no required parameters
-        self.assertEqual(list_tool.inputSchema["type"], "object")
-        self.assertEqual(list_tool.inputSchema["required"], [])
+        self.assertEqual(list_tool.input_schema["type"], "object")
+        self.assertEqual(list_tool.input_schema["required"], [])
         self.assertEqual(
-            set(list_tool.inputSchema["properties"]),
+            set(list_tool.input_schema["properties"]),
             {"prefix", "details", "status"},
         )
         self.assertEqual(
-            list_tool.inputSchema["properties"]["status"]["enum"],
+            list_tool.input_schema["properties"]["status"]["enum"],
             ["all", "open", "completed"],
         )
 
@@ -81,8 +81,8 @@ class TestMilestoneToolRegistration(unittest.TestCase):
         get_tool = next(t for t in tools if t.name == "milestone_get")
 
         # Should require name
-        self.assertIn("name", get_tool.inputSchema["properties"])
-        self.assertEqual(get_tool.inputSchema["required"], ["name"])
+        self.assertIn("name", get_tool.input_schema["properties"])
+        self.assertEqual(get_tool.input_schema["required"], ["name"])
 
     def test_milestone_create_schema(self):
         """Test milestone_create has correct schema with attributes."""
@@ -92,14 +92,14 @@ class TestMilestoneToolRegistration(unittest.TestCase):
         )
 
         # Should require name, attributes is optional
-        self.assertIn("name", create_tool.inputSchema["properties"])
+        self.assertIn("name", create_tool.input_schema["properties"])
         self.assertIn(
-            "attributes", create_tool.inputSchema["properties"]
+            "attributes", create_tool.input_schema["properties"]
         )
-        self.assertEqual(create_tool.inputSchema["required"], ["name"])
+        self.assertEqual(create_tool.input_schema["required"], ["name"])
 
         # Attributes should have due, completed, description
-        attrs_schema = create_tool.inputSchema["properties"][
+        attrs_schema = create_tool.input_schema["properties"][
             "attributes"
         ]
         self.assertIn("due", attrs_schema["properties"])
@@ -114,12 +114,12 @@ class TestMilestoneToolRegistration(unittest.TestCase):
         )
 
         # Should require name and attributes
-        self.assertIn("name", update_tool.inputSchema["properties"])
+        self.assertIn("name", update_tool.input_schema["properties"])
         self.assertIn(
-            "attributes", update_tool.inputSchema["properties"]
+            "attributes", update_tool.input_schema["properties"]
         )
         self.assertEqual(
-            sorted(update_tool.inputSchema["required"]),
+            sorted(update_tool.input_schema["required"]),
             ["attributes", "name"],
         )
 
@@ -131,8 +131,8 @@ class TestMilestoneToolRegistration(unittest.TestCase):
         )
 
         # Should require name
-        self.assertIn("name", delete_tool.inputSchema["properties"])
-        self.assertEqual(delete_tool.inputSchema["required"], ["name"])
+        self.assertIn("name", delete_tool.input_schema["properties"])
+        self.assertEqual(delete_tool.input_schema["required"], ["name"])
 
     def test_ticket_fields_registered(self):
         """Test ticket_fields tool is registered."""
@@ -180,9 +180,9 @@ class TestMilestoneToolDispatch(unittest.TestCase):
         self.assertIn("v1.0", result.content[0].text)
         self.assertIn("v2.0", result.content[0].text)
         # Verify structured content
-        self.assertIsNotNone(result.structuredContent)
+        self.assertIsNotNone(result.structured_content)
         self.assertEqual(
-            result.structuredContent["milestones"],
+            result.structured_content["milestones"],
             ["v1.0", "v2.0", "Future"],
         )
 
@@ -223,8 +223,8 @@ class TestMilestoneToolDispatch(unittest.TestCase):
         self.assertIn("v1.0", result.content[0].text)
         self.assertIn("First release", result.content[0].text)
         # Verify structured content
-        self.assertIsNotNone(result.structuredContent)
-        self.assertEqual(result.structuredContent["name"], "v1.0")
+        self.assertIsNotNone(result.structured_content)
+        self.assertEqual(result.structured_content["name"], "v1.0")
 
     @patch("trac_mcp_server.mcp.server.get_instances")
     @patch("trac_mcp_server.mcp.tools.milestone.run_sync")
@@ -296,7 +296,7 @@ class TestMilestoneToolDispatch(unittest.TestCase):
                         },
                     )
                 )
-                self.assertFalse(result.isError, (tool, due))
+                self.assertFalse(result.is_error, (tool, due))
                 self.assertEqual(
                     sent[0][1], {"due": 0, "completed": 0}, (tool, due)
                 )
@@ -426,9 +426,9 @@ class TestMilestoneToolDispatch(unittest.TestCase):
         self.assertIn("Custom Fields:", result.content[0].text)
         self.assertIn("work_units", result.content[0].text)
         # Verify structured content
-        self.assertIsNotNone(result.structuredContent)
-        self.assertIn("fields", result.structuredContent)
-        self.assertEqual(len(result.structuredContent["fields"]), 3)
+        self.assertIsNotNone(result.structured_content)
+        self.assertIn("fields", result.structured_content)
+        self.assertEqual(len(result.structured_content["fields"]), 3)
 
 
 class TestMilestoneListFilters(unittest.TestCase):
@@ -481,7 +481,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({})
 
         self.assertEqual(
-            result.structuredContent, {"milestones": self.NAMES}
+            result.structured_content, {"milestones": self.NAMES}
         )
         self.client.get_milestones.assert_not_called()
 
@@ -489,7 +489,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Release_7"})
 
         self.assertEqual(
-            result.structuredContent["milestones"],
+            result.structured_content["milestones"],
             ["Release_7.0", "Release_7.1", "Release_7.2"],
         )
         self.assertNotIn("Release_8.0", result.content[0].text)
@@ -497,7 +497,7 @@ class TestMilestoneListFilters(unittest.TestCase):
     def test_prefix_is_case_sensitive(self):
         result = self.call({"prefix": "release_7"})
 
-        self.assertEqual(result.structuredContent, {"milestones": []})
+        self.assertEqual(result.structured_content, {"milestones": []})
         self.assertIn("No milestones found", result.content[0].text)
 
     def test_details_reads_the_listed_milestones_in_one_batch(self):
@@ -507,7 +507,7 @@ class TestMilestoneListFilters(unittest.TestCase):
             ["Release_7.0", "Release_7.1", "Release_7.2"]
         )
         self.assertEqual(
-            result.structuredContent["details"],
+            result.structured_content["details"],
             [
                 {
                     "name": "Release_7.0",
@@ -518,7 +518,7 @@ class TestMilestoneListFilters(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            result.structuredContent["failed"], ["Release_7.2"]
+            result.structured_content["failed"], ["Release_7.2"]
         )
         text = result.content[0].text
         self.assertIn(
@@ -539,18 +539,18 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Release_7", "details": True})
 
         self.assertEqual(
-            result.structuredContent["milestones"],
-            plain.structuredContent["milestones"],
+            result.structured_content["milestones"],
+            plain.structured_content["milestones"],
         )
         self.assertEqual(
-            result.structuredContent["milestones"],
+            result.structured_content["milestones"],
             ["Release_7.0", "Release_7.1", "Release_7.2"],
         )
         self.assertEqual(
-            result.structuredContent["failed"], ["Release_7.2"]
+            result.structured_content["failed"], ["Release_7.2"]
         )
         self.assertEqual(
-            [d["name"] for d in result.structuredContent["details"]],
+            [d["name"] for d in result.structured_content["details"]],
             ["Release_7.0", "Release_7.1"],
         )
         text = result.content[0].text
@@ -576,10 +576,10 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Release_7", "status": "open"})
 
         self.assertEqual(
-            result.structuredContent["milestones"], ["Release_7.1"]
+            result.structured_content["milestones"], ["Release_7.1"]
         )
         self.assertEqual(
-            result.structuredContent["failed"], ["Release_7.2"]
+            result.structured_content["failed"], ["Release_7.2"]
         )
         text = result.content[0].text
         self.assertIn("1 milestone(s) (open) starting with", text)
@@ -595,10 +595,10 @@ class TestMilestoneListFilters(unittest.TestCase):
         )
 
         self.assertEqual(
-            result.structuredContent["milestones"], ["Release_7.0"]
+            result.structured_content["milestones"], ["Release_7.0"]
         )
         self.assertEqual(
-            result.structuredContent["failed"], ["Release_7.2"]
+            result.structured_content["failed"], ["Release_7.2"]
         )
         text = result.content[0].text
         self.assertIn("1 milestone(s) (completed) starting with", text)
@@ -627,7 +627,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         )
 
         self.assertEqual(
-            open_result.structuredContent["details"],
+            open_result.structured_content["details"],
             [{"name": "Release_7.1", "due": None, "completed": None}],
         )
         self.assertIn(
@@ -635,7 +635,7 @@ class TestMilestoneListFilters(unittest.TestCase):
             open_result.content[0].text,
         )
         self.assertEqual(
-            done_result.structuredContent["milestones"], []
+            done_result.structured_content["milestones"], []
         )
 
     def test_none_completed_counts_as_open(self):
@@ -653,7 +653,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Release_7.1", "status": "open"})
 
         self.assertEqual(
-            result.structuredContent["details"],
+            result.structured_content["details"],
             [{"name": "Release_7.1", "due": None, "completed": None}],
         )
 
@@ -663,7 +663,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Nope", "details": True})
 
         self.assertEqual(
-            result.structuredContent,
+            result.structured_content,
             {"milestones": [], "details": [], "failed": []},
         )
         self.assertEqual(
@@ -677,7 +677,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"prefix": "Nope", "status": "completed"})
 
         self.assertEqual(
-            result.structuredContent,
+            result.structured_content,
             {"milestones": [], "details": [], "failed": []},
         )
         self.assertEqual(
@@ -693,7 +693,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         result = self.call({"details": True})
 
         self.assertEqual(
-            result.structuredContent,
+            result.structured_content,
             {"milestones": [], "details": [], "failed": []},
         )
         self.assertEqual(result.content[0].text, "0 milestone(s): none")
@@ -705,18 +705,18 @@ class TestMilestoneListFilters(unittest.TestCase):
             result.content[0].text,
             "No milestones found starting with 'Nope'.",
         )
-        self.assertEqual(result.structuredContent, {"milestones": []})
+        self.assertEqual(result.structured_content, {"milestones": []})
 
         self.client.get_all_milestones.return_value = []
         result = self.call({})
         self.assertEqual(result.content[0].text, "No milestones found.")
-        self.assertEqual(result.structuredContent, {"milestones": []})
+        self.assertEqual(result.structured_content, {"milestones": []})
 
     def test_status_open_keeps_milestones_without_completion_date(self):
         result = self.call({"status": "open"})
 
         self.assertEqual(
-            result.structuredContent["milestones"],
+            result.structured_content["milestones"],
             ["Release_7.1", "Release_8.0"],
         )
         self.assertIn("2 milestone(s) (open):", result.content[0].text)
@@ -729,7 +729,7 @@ class TestMilestoneListFilters(unittest.TestCase):
         )
 
         self.assertEqual(
-            result.structuredContent["milestones"], ["Release_7.0"]
+            result.structured_content["milestones"], ["Release_7.0"]
         )
 
     def test_status_without_match_says_none(self):
@@ -737,7 +737,7 @@ class TestMilestoneListFilters(unittest.TestCase):
             {"prefix": "Release_8", "status": "completed"}
         )
 
-        self.assertEqual(result.structuredContent["milestones"], [])
+        self.assertEqual(result.structured_content["milestones"], [])
         self.assertIn(
             "0 milestone(s) (completed) starting with 'Release_8': none",
             result.content[0].text,
@@ -746,7 +746,7 @@ class TestMilestoneListFilters(unittest.TestCase):
     def test_invalid_status_is_a_validation_error(self):
         result = self.call({"status": "closed"})
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
         self.client.get_all_milestones.assert_not_called()
 
@@ -787,7 +787,7 @@ class TestMilestoneToolErrors(unittest.TestCase):
         from mcp.types import CallToolResult
 
         self.assertIsInstance(result, CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertEqual(result.content[0].type, "text")
         self.assertIn("Error", result.content[0].text)
@@ -822,7 +822,7 @@ class TestMilestoneToolErrors(unittest.TestCase):
         from mcp.types import CallToolResult
 
         self.assertIsInstance(result, CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertEqual(result.content[0].type, "text")
         self.assertIn("Error", result.content[0].text)
@@ -844,7 +844,7 @@ class TestMilestoneToolErrors(unittest.TestCase):
         from mcp.types import CallToolResult
 
         self.assertIsInstance(result, CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertEqual(result.content[0].type, "text")
         self.assertIn("Error", result.content[0].text)
@@ -882,53 +882,53 @@ async def test_live_milestone_lifecycle():
         {"name": name, "attributes": {"description": "before"}},
         client,
     )
-    assert not created.isError, created.content[0].text
+    assert not created.is_error, created.content[0].text
 
     deleted = None
     try:
         got = await registry.call_tool(
             "milestone_get", {"name": name}, client
         )
-        assert not got.isError, got.content[0].text
-        assert got.structuredContent is not None
-        assert got.structuredContent["name"] == name
-        assert got.structuredContent["description"] == "before"
-        assert got.structuredContent["completed"] is None
+        assert not got.is_error, got.content[0].text
+        assert got.structured_content is not None
+        assert got.structured_content["name"] == name
+        assert got.structured_content["description"] == "before"
+        assert got.structured_content["completed"] is None
 
         listed = await registry.call_tool(
             "milestone_list", {"prefix": name}, client
         )
-        assert not listed.isError, listed.content[0].text
-        assert listed.structuredContent == {"milestones": [name]}
+        assert not listed.is_error, listed.content[0].text
+        assert listed.structured_content == {"milestones": [name]}
 
         updated = await registry.call_tool(
             "milestone_update",
             {"name": name, "attributes": {"description": "after"}},
             client,
         )
-        assert not updated.isError, updated.content[0].text
+        assert not updated.is_error, updated.content[0].text
 
         reread = await registry.call_tool(
             "milestone_get", {"name": name}, client
         )
-        assert not reread.isError, reread.content[0].text
-        assert reread.structuredContent is not None
-        assert reread.structuredContent["description"] == "after"
+        assert not reread.is_error, reread.content[0].text
+        assert reread.structured_content is not None
+        assert reread.structured_content["description"] == "after"
 
         deleted = await registry.call_tool(
             "milestone_delete", {"name": name}, client
         )
-        assert not deleted.isError, deleted.content[0].text
+        assert not deleted.is_error, deleted.content[0].text
 
         gone = await registry.call_tool(
             "milestone_get", {"name": name}, client
         )
-        assert gone.isError is True
+        assert gone.is_error is True
         # An error result carries its type only as the text's first
         # line (build_error_response has no structured form).
         assert gone.content[0].text.startswith("Error (not_found):")
     finally:
-        if deleted is None or deleted.isError:
+        if deleted is None or deleted.is_error:
             # The body failed before the delete took effect: clean up,
             # and let the original failure propagate rather than mask it.
             with contextlib.suppress(Exception):

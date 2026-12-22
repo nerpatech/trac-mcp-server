@@ -75,8 +75,8 @@ def _list_instances(write_gate: bool):
 @pytest.mark.parametrize("state", [True, False])
 def test_ping_reports_the_write_gate(state):
     result = _ping(state)
-    assert not result.isError
-    structured = result.structuredContent
+    assert not result.is_error
+    structured = result.structured_content
     # Claude Code shows structuredContent in preference to the text
     # block, so the dict carries what the text does.
     assert structured["write_gate"] is state

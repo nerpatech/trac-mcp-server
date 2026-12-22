@@ -43,7 +43,7 @@ def build_error_response(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=error_text)],
-        isError=True,
+        is_error=True,
     )
 
 

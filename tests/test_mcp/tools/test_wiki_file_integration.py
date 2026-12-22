@@ -64,8 +64,8 @@ class TestPushMarkdownConversion:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["converted"] is True
-        assert result.structuredContent["source_format"] == "markdown"
+        assert result.structured_content["converted"] is True
+        assert result.structured_content["source_format"] == "markdown"
 
         # Verify TracClient received TracWiki content (not Markdown)
         put_call = client.put_wiki_page.call_args
@@ -148,7 +148,7 @@ class TestPushMarkdownConversion:
         wiki_content = put_call[0][1]
         assert "---" not in wiki_content
         assert "title: My Page" not in wiki_content
-        assert result.structuredContent["converted"] is True
+        assert result.structured_content["converted"] is True
 
 
 # =============================================================================
@@ -180,8 +180,8 @@ class TestPushTracWikiPassthrough:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["converted"] is False
-        assert result.structuredContent["source_format"] == "tracwiki"
+        assert result.structured_content["converted"] is False
+        assert result.structured_content["source_format"] == "tracwiki"
 
         put_call = client.put_wiki_page.call_args
         assert put_call[0][1] == original_content
@@ -203,8 +203,8 @@ class TestPushTracWikiPassthrough:
             client,
         )
 
-        assert result.structuredContent["source_format"] == "tracwiki"
-        assert result.structuredContent["converted"] is False
+        assert result.structured_content["source_format"] == "tracwiki"
+        assert result.structured_content["converted"] is False
 
 
 # =============================================================================
@@ -247,7 +247,7 @@ class TestPullMarkdownConversion:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["converted"] is True
+        assert result.structured_content["converted"] is True
 
         written = out_file.read_text()
         assert "# Title" in written
@@ -294,7 +294,7 @@ class TestPullMarkdownConversion:
             client,
         )
 
-        assert result.structuredContent["converted"] is False
+        assert result.structured_content["converted"] is False
         written = out_file.read_text()
         assert written == original
 
@@ -442,7 +442,7 @@ class TestFormatDetectionConsistency:
         )
 
         assert isinstance(detect_result, types.CallToolResult)
-        detected_format = detect_result.structuredContent["format"]
+        detected_format = detect_result.structured_content["format"]
         assert detected_format == "markdown"
 
         # Push and verify format matches
@@ -458,7 +458,7 @@ class TestFormatDetectionConsistency:
         )
 
         assert (
-            push_result.structuredContent["source_format"]
+            push_result.structured_content["source_format"]
             == detected_format
         )
 
@@ -475,7 +475,7 @@ class TestFormatDetectionConsistency:
             client,
         )
 
-        detected_format = detect_result.structuredContent["format"]
+        detected_format = detect_result.structured_content["format"]
         assert detected_format == "tracwiki"
 
         client.get_wiki_page_info.side_effect = xmlrpc.client.Fault(
@@ -490,7 +490,7 @@ class TestFormatDetectionConsistency:
         )
 
         assert (
-            push_result.structuredContent["source_format"]
+            push_result.structured_content["source_format"]
             == detected_format
         )
 
@@ -510,7 +510,7 @@ class TestFormatDetectionConsistency:
 
         assert isinstance(result, types.CallToolResult)
         # Heuristic should detect markdown from ATX headings and inline formatting
-        fmt = result.structuredContent["format"]
+        fmt = result.structured_content["format"]
         assert fmt in (
             "markdown",
             "tracwiki",
@@ -538,7 +538,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_push_legacy_export_fence_is_a_validation_error(
@@ -563,7 +563,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "validation_error" in text
         assert "unknown_tool" not in text
@@ -586,7 +586,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert "wiki_search" in result.content[0].text
         assert not out_file.exists()
@@ -604,7 +604,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_detect_format_nonexistent_file(self):
@@ -617,7 +617,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_push_permission_denied_fault(self, tmp_path):
@@ -637,7 +637,7 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
 
     async def test_push_relative_file_path(self, tmp_path):
@@ -650,5 +650,5 @@ class TestErrorPaths:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text

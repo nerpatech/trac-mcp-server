@@ -60,12 +60,12 @@ TICKET_ATTACHMENT_TOOLS = [
             "`trac-mcp attach-put --ticket N FILE`."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -127,12 +127,12 @@ TICKET_ATTACHMENT_TOOLS = [
             "`trac-mcp attach-get --ticket N NAME FILE`."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -162,12 +162,12 @@ TICKET_ATTACHMENT_TOOLS = [
         name="ticket_attachment_list",
         description="List attachments on a Trac ticket.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -186,12 +186,12 @@ TICKET_ATTACHMENT_TOOLS = [
             "TICKET_ADMIN permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -283,7 +283,7 @@ async def _handle_put(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -346,7 +346,7 @@ async def _handle_get(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -424,7 +424,7 @@ async def _handle_list(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -470,7 +470,7 @@ async def _handle_delete(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

@@ -171,13 +171,13 @@ class TestSchemasCarryNoFormatOrRaw(unittest.TestCase):
     def test_write_tools_do_not_declare_format(self):
         for name in WRITE_TOOLS:
             with self.subTest(tool=name):
-                props = _tool(name).inputSchema["properties"]
+                props = _tool(name).input_schema["properties"]
                 self.assertNotIn("format", props)
 
     def test_read_tools_do_not_declare_raw(self):
         for name in READ_TOOLS:
             with self.subTest(tool=name):
-                props = _tool(name).inputSchema["properties"]
+                props = _tool(name).input_schema["properties"]
                 self.assertNotIn("raw", props)
 
     def test_batch_item_schemas_do_not_declare_format(self):
@@ -186,7 +186,7 @@ class TestSchemasCarryNoFormatOrRaw(unittest.TestCase):
             ("ticket_batch_update", "updates"),
         ):
             with self.subTest(tool=name):
-                props = _tool(name).inputSchema["properties"]
+                props = _tool(name).input_schema["properties"]
                 item_props = props[key]["items"]["properties"]
                 self.assertNotIn("format", item_props)
 
@@ -195,7 +195,7 @@ class TestSchemasCarryNoFormatOrRaw(unittest.TestCase):
         go on, which the inline tools do not. Pinned so the exclusion is
         a decision rather than an oversight.
         """
-        props = _tool("wiki_file_push").inputSchema["properties"]
+        props = _tool("wiki_file_push").input_schema["properties"]
         self.assertIn("format", props)
         self.assertIn("auto", props["format"]["enum"])
 
@@ -561,7 +561,7 @@ class TestRemovedParametersBreakLoudly(unittest.TestCase):
         self.mock_client = _client()
 
     def _assert_rejected(self, result, mock_run_sync):
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("validation_error", text)
         self.assertIn("trac-convert", text)
@@ -738,7 +738,7 @@ class TestRemovedParametersBreakLoudly(unittest.TestCase):
                     },
                 )
             )
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertEqual(mock_run_sync.call_args[0][2], SEEDED)
 
     def test_raw_true_is_accepted_as_a_no_op(self):
@@ -751,7 +751,7 @@ class TestRemovedParametersBreakLoudly(unittest.TestCase):
                     self.mock_client, {"ticket_id": 7, "raw": True}
                 )
             )
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertIn(READ_BAIT, result.content[0].text)
 
 

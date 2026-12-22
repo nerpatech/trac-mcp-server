@@ -80,7 +80,7 @@ class TestPut:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
 
         # Lock the underlying call site uses put_wiki_attachment
         # (which delegates to wiki.putAttachmentEx with separate
@@ -102,20 +102,22 @@ class TestPut:
         assert isinstance(binary_arg, xmlrpc.client.Binary)
         assert binary_arg.data == payload
 
-        assert result.structuredContent["page_name"] == "WikiStart"
+        assert result.structured_content["page_name"] == "WikiStart"
         assert (
-            result.structuredContent["requested_filename"]
+            result.structured_content["requested_filename"]
             == "diagram.png"
         )
         assert (
-            result.structuredContent["attached_filename"]
+            result.structured_content["attached_filename"]
             == "diagram.png"
         )
-        assert result.structuredContent["renamed_on_collision"] is False
-        assert result.structuredContent["bytes_uploaded"] == len(
+        assert (
+            result.structured_content["renamed_on_collision"] is False
+        )
+        assert result.structured_content["bytes_uploaded"] == len(
             payload
         )
-        assert result.structuredContent["replace"] is False
+        assert result.structured_content["replace"] is False
 
     async def test_put_filename_override(self, tmp_path):
         """Explicit filename overrides the basename of file_path."""
@@ -193,17 +195,17 @@ class TestPut:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         assert (
-            result.structuredContent["requested_filename"]
+            result.structured_content["requested_filename"]
             == "diagram.png"
         )
         assert (
-            result.structuredContent["attached_filename"]
+            result.structured_content["attached_filename"]
             == "diagram.2.png"
         )
-        assert result.structuredContent["renamed_on_collision"] is True
-        assert result.structuredContent["replace"] is False
+        assert result.structured_content["renamed_on_collision"] is True
+        assert result.structured_content["replace"] is False
 
     async def test_put_missing_page_name(self, tmp_path):
         attachment_file = tmp_path / "x.txt"
@@ -215,7 +217,7 @@ class TestPut:
             {"file_path": str(attachment_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
     async def test_put_missing_file_path(self):
@@ -225,7 +227,7 @@ class TestPut:
             {"page_name": "WikiStart"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "content_base64 is required" in result.content[0].text
         client.put_wiki_attachment.assert_not_called()
 
@@ -240,7 +242,7 @@ class TestPut:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_put_nonexistent_file_rejected(self, tmp_path):
@@ -253,7 +255,7 @@ class TestPut:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_put_page_not_found_translated(self, tmp_path):
@@ -275,7 +277,7 @@ class TestPut:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
 
     async def test_put_permission_denied_translated(self, tmp_path):
@@ -296,7 +298,7 @@ class TestPut:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
 
 
@@ -323,7 +325,7 @@ class TestPutRefusesUnsafeFilename:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "validation_error" in text
         assert label in text
@@ -341,7 +343,7 @@ class TestPutRefusesUnsafeFilename:
             },
             client,
         )
-        assert not result.isError
+        assert not result.is_error
         client.put_wiki_attachment.assert_called_once()
 
     def test_description_says_refused(self):
@@ -350,7 +352,7 @@ class TestPutRefusesUnsafeFilename:
             for s in WIKI_ATTACHMENT_SPECS
             if s.tool.name == "wiki_attachment_put"
         )
-        desc = spec.tool.inputSchema["properties"]["filename"][
+        desc = spec.tool.input_schema["properties"]["filename"][
             "description"
         ]
         assert "refused" in desc
@@ -378,11 +380,13 @@ class TestGet:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         assert out_file.read_bytes() == payload
-        assert result.structuredContent["bytes_written"] == len(payload)
-        assert result.structuredContent["filename"] == "diagram.png"
-        assert result.structuredContent["page_name"] == "WikiStart"
+        assert result.structured_content["bytes_written"] == len(
+            payload
+        )
+        assert result.structured_content["filename"] == "diagram.png"
+        assert result.structured_content["page_name"] == "WikiStart"
 
         client.get_wiki_attachment.assert_called_once_with(
             "WikiStart/diagram.png"
@@ -418,7 +422,7 @@ class TestGet:
             {"filename": "x", "output_path": str(out_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
     async def test_get_missing_filename(self, tmp_path):
@@ -429,7 +433,7 @@ class TestGet:
             {"page_name": "WikiStart", "output_path": str(out_file)},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "filename is required" in result.content[0].text
 
     async def test_get_missing_output_path(self):
@@ -439,7 +443,7 @@ class TestGet:
             {"page_name": "WikiStart", "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "output_path is required" in result.content[0].text
 
     async def test_get_invalid_output_path(self):
@@ -454,7 +458,7 @@ class TestGet:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "validation_error" in result.content[0].text
 
     async def test_get_xmlrpc_fault_translated(self, tmp_path):
@@ -473,7 +477,7 @@ class TestGet:
             },
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert not out_file.exists()
 
@@ -502,8 +506,8 @@ class TestList:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["count"] == 2
-        attachments = result.structuredContent["attachments"]
+        assert result.structured_content["count"] == 2
+        attachments = result.structured_content["attachments"]
         # Must be list[str] not list[dict]/list[tuple]
         assert all(isinstance(a, str) for a in attachments)
         assert attachments == [
@@ -530,7 +534,7 @@ class TestList:
             {"page_name": "WikiStart"},
             client,
         )
-        assert result.structuredContent["count"] == 0
+        assert result.structured_content["count"] == 0
         assert "no attachments" in result.content[0].text
         client.get_wiki_page_info.assert_called_once_with("WikiStart")
 
@@ -544,7 +548,7 @@ class TestList:
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "not_found" in text
         assert "NoSuchPage" in text
@@ -559,7 +563,7 @@ class TestList:
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "not_found" in text
         assert "NoSuchPage" in text
@@ -574,7 +578,7 @@ class TestList:
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_list", {"page_name": "NoSuchPage"}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
 
     async def test_list_missing_page_name(self):
@@ -582,7 +586,7 @@ class TestList:
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_list", {}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
 
@@ -605,14 +609,14 @@ class TestDelete:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is None or result.isError is False
+        assert result.is_error is None or result.is_error is False
         client.delete_wiki_attachment.assert_called_once_with(
             "WikiStart/diagram.png"
         )
-        assert result.structuredContent["page_name"] == "WikiStart"
-        assert result.structuredContent["filename"] == "diagram.png"
+        assert result.structured_content["page_name"] == "WikiStart"
+        assert result.structured_content["filename"] == "diagram.png"
         assert (
-            result.structuredContent["page_path"]
+            result.structured_content["page_path"]
             == "WikiStart/diagram.png"
         )
 
@@ -621,7 +625,7 @@ class TestDelete:
         result = await handle_wiki_attachment_tool(
             "wiki_attachment_delete", {"filename": "x"}, client
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "page_name is required" in result.content[0].text
 
     async def test_delete_missing_filename(self):
@@ -631,7 +635,7 @@ class TestDelete:
             {"page_name": "WikiStart"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "filename is required" in result.content[0].text
 
     async def test_delete_permission_denied(self):
@@ -646,7 +650,7 @@ class TestDelete:
             {"page_name": "WikiStart", "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
         assert "WIKI_DELETE" in result.content[0].text
 
@@ -663,7 +667,7 @@ class TestDelete:
             {"page_name": "WikiStart", "filename": "x"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
         assert "WIKI_DELETE" in result.content[0].text
 
@@ -693,7 +697,7 @@ class TestDelete:
             {"page_name": "PermissionNotes", "filename": "x.png"},
             client,
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not_found" in result.content[0].text
         assert "permission_denied" not in result.content[0].text
 
@@ -708,7 +712,7 @@ async def test_unknown_tool_name():
     result = await handle_wiki_attachment_tool(
         "wiki_attachment_unknown", {}, client
     )
-    assert result.isError is True
+    assert result.is_error is True
     assert "validation_error" in result.content[0].text
 
 
@@ -754,10 +758,10 @@ async def test_live_round_trip(tmp_path):
             "wiki_attachment_list", {"page_name": page_name}, client
         )
         assert (
-            empty_result.isError is None
-            or empty_result.isError is False
+            empty_result.is_error is None
+            or empty_result.is_error is False
         )
-        assert empty_result.structuredContent["count"] == 0
+        assert empty_result.structured_content["count"] == 0
 
         # Push
         push_result = await handle_wiki_attachment_tool(
@@ -771,14 +775,15 @@ async def test_live_round_trip(tmp_path):
             client,
         )
         assert (
-            push_result.isError is None or push_result.isError is False
+            push_result.is_error is None
+            or push_result.is_error is False
         )
 
         # List -- confirm it appears
         list_result = await handle_wiki_attachment_tool(
             "wiki_attachment_list", {"page_name": page_name}, client
         )
-        paths = list_result.structuredContent["attachments"]
+        paths = list_result.structured_content["attachments"]
         assert f"{page_name}/{filename}" in paths
 
         # Get -- confirm byte-identical retrieval
@@ -792,7 +797,9 @@ async def test_live_round_trip(tmp_path):
             },
             client,
         )
-        assert get_result.isError is None or get_result.isError is False
+        assert (
+            get_result.is_error is None or get_result.is_error is False
+        )
         assert out_file.read_bytes() == payload
 
         # Delete -- the row's own assertion; the page delete below
@@ -802,7 +809,9 @@ async def test_live_round_trip(tmp_path):
             {"page_name": page_name, "filename": filename},
             client,
         )
-        assert del_result.isError is None or del_result.isError is False
+        assert (
+            del_result.is_error is None or del_result.is_error is False
+        )
     finally:
         try:
             client.delete_wiki_page(page_name)
@@ -831,7 +840,7 @@ async def test_live_list_missing_page_is_not_found():
     result = await handle_wiki_attachment_tool(
         "wiki_attachment_list", {"page_name": page_name}, client
     )
-    assert result.isError is True
+    assert result.is_error is True
     text = result.content[0].text
     assert "not_found" in text
     assert page_name in text

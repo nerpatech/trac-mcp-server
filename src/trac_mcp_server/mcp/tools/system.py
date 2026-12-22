@@ -22,12 +22,12 @@ SYSTEM_TOOLS = [
         name="get_server_time",
         description="Get current Trac server time for temporal reasoning and coordination. Returns server timestamp in both ISO 8601 and Unix timestamp formats.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
             "required": [],
@@ -67,7 +67,7 @@ async def _handle_get_server_time(
 
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text_content)],
-            structuredContent=structured_json,
+            structured_content=structured_json,
         )
 
     except Exception as e:

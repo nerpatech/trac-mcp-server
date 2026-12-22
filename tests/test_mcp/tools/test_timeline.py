@@ -42,7 +42,7 @@ class TimelineToolDefinitionTestCase(unittest.TestCase):
         self.assertEqual("timeline_search", TIMELINE_TOOLS[0].name)
 
     def test_flagged_read_only(self):
-        self.assertTrue(TIMELINE_TOOLS[0].annotations.readOnlyHint)
+        self.assertTrue(TIMELINE_TOOLS[0].annotations.read_only_hint)
 
     def test_permissions_match_the_server_side_requirement(self):
         self.assertEqual(
@@ -59,7 +59,7 @@ class TimelineToolDefinitionTestCase(unittest.TestCase):
         dispatch.
         """
         for tool in TIMELINE_TOOLS:
-            schema = tool.inputSchema
+            schema = tool.input_schema
             for name in schema.get("required", []):
                 self.assertIn(
                     name,
@@ -72,13 +72,13 @@ class TimelineToolDefinitionTestCase(unittest.TestCase):
 class TimelineValidationTestCase(unittest.TestCase):
     def test_requires_start_and_stop(self):
         result = run(_handle_search(MagicMock(), {}))
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("start", text_of(result))
         self.assertIn("stop", text_of(result))
 
     def test_requires_stop_when_only_start_given(self):
         result = run(_handle_search(MagicMock(), {"start": 100}))
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("stop", text_of(result))
         self.assertNotIn("start", text_of(result))
 
@@ -173,7 +173,7 @@ class TimelineHappyPathTestCase(unittest.TestCase):
         self.assertIn("Ticket #7 created", body)
         self.assertIn("alice", body)
         self.assertEqual(
-            result.structuredContent["events"],
+            result.structured_content["events"],
             [
                 {
                     "kind": "ticket",
@@ -185,7 +185,7 @@ class TimelineHappyPathTestCase(unittest.TestCase):
                 }
             ],
         )
-        self.assertEqual(result.structuredContent["total"], 1)
+        self.assertEqual(result.structured_content["total"], 1)
 
     def test_no_events_says_so(self):
         client = MagicMock()
@@ -195,7 +195,7 @@ class TimelineHappyPathTestCase(unittest.TestCase):
             _handle_search(client, {"start": 100, "stop": 200})
         )
         self.assertIn("No timeline events", text_of(result))
-        self.assertEqual(result.structuredContent["total"], 0)
+        self.assertEqual(result.structured_content["total"], 0)
 
 
 class TimelineFaultTranslationTestCase(unittest.TestCase):
@@ -209,7 +209,7 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         result = run(
             _handle_search(client, {"start": 100, "stop": 200})
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("tracrpc_comment", text_of(result))
 
     def test_method_not_found_code_is_enough(self):
@@ -224,7 +224,7 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         result = run(
             _handle_search(client, {"start": 100, "stop": 200})
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("tracrpc_comment", text_of(result))
 
     def test_missing_get_events_is_explained(self):
@@ -240,7 +240,7 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         result = run(
             _handle_search(client, {"start": 100, "stop": 200})
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("tracrpc_comment", text_of(result))
 
     def test_a_resource_fault_naming_a_method_is_not_swallowed(self):
@@ -281,7 +281,7 @@ class TimelineFaultTranslationTestCase(unittest.TestCase):
         result = run(
             _handle_search(client, {"start": 100, "stop": 200})
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = text_of(result)
         self.assertIn("Error (validation_error)", text)
         self.assertIn(message, text)

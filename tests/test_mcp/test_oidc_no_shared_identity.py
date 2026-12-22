@@ -165,7 +165,7 @@ def _call_tool(spec, reply: bytes) -> _Transport:
             handle_call_tool(
                 spec.tool.name,
                 {
-                    **_arguments_for(spec.tool.inputSchema),
+                    **_arguments_for(spec.tool.input_schema),
                     **_EXTRA_ARGUMENTS.get(spec.tool.name, {}),
                 },
             )
@@ -245,13 +245,13 @@ def test_list_instances_reports_the_one_endpoint_and_stays_offline(
 
     scrape.assert_not_called()
     assert transport.sent == []
-    assert not result.isError
-    assert result.structuredContent["default"] == TRAC_URL
+    assert not result.is_error
+    assert result.structured_content["default"] == TRAC_URL
     assert [
-        e["url"] for e in result.structuredContent["configured"]
+        e["url"] for e in result.structured_content["configured"]
     ] == [TRAC_URL]
-    assert "discovered" not in result.structuredContent
-    assert result.structuredContent["write_gate"] is True
+    assert "discovered" not in result.structured_content
+    assert result.structured_content["write_gate"] is True
 
 
 def test_list_instances_reports_a_disabled_write_gate():
@@ -284,7 +284,7 @@ def test_list_instances_reports_a_disabled_write_gate():
 
     scrape.assert_not_called()
     assert transport.sent == []
-    assert result.structuredContent["write_gate"] is False
+    assert result.structured_content["write_gate"] is False
     assert (
         "write_gate: false -- OFF on this daemon"
         in result.content[0].text
@@ -310,7 +310,7 @@ def test_unknown_tool_without_authorization_header_is_unknown_tool(
     finally:
         request_ctx.reset(token)
 
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert "unknown_tool" in text, text
     assert "Authorization" not in text, text
@@ -363,7 +363,7 @@ def test_user_activity_takes_the_account_from_the_callers_token(
     finally:
         request_ctx.reset(token)
 
-    assert result.structuredContent["username"] == "alice"
+    assert result.structured_content["username"] == "alice"
     assert {authorization for _, authorization in transport.sent} == {
         f"Bearer {bearer}"
     }
@@ -374,4 +374,4 @@ def test_user_activity_takes_the_account_from_the_callers_token(
     ]
     assert timeline and timeline[0]["authors"] == ["alice"]
     # The XML-RPC reply is no RSS: the tool falls back to the scan.
-    assert result.structuredContent["ticket_source"] == "changetime"
+    assert result.structured_content["ticket_source"] == "changetime"

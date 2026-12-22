@@ -77,7 +77,7 @@ class TestIdenticalWikiWriteLive:
             )
         )
 
-        assert not result.isError, _text(result)
+        assert not result.is_error, _text(result)
         assert _text(result).splitlines()[0] == (
             f"Wiki page '{page}' unchanged: content identical to "
             f"version {info['version']}. Trac stored nothing."
@@ -104,8 +104,8 @@ class TestIdenticalWikiWriteLive:
             )
         )
 
-        assert not result.isError, _text(result)
-        sc = result.structuredContent
+        assert not result.is_error, _text(result)
+        sc = result.structured_content
         assert sc["action"] == "unchanged"
         assert sc["version"] == info["version"]
         after = client.get_wiki_page_info(page)
