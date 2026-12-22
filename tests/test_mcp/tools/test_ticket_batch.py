@@ -1,6 +1,8 @@
 """Tests for batch ticket tool handlers."""
 
 import asyncio
+import threading
+import time
 import unittest
 import xmlrpc.client
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,6 +22,7 @@ from trac_mcp_server.mcp.tools.ticket_batch import (
 from trac_mcp_server.mcp.tools.ticket_write import (
     workflow_field_refusal,
 )
+from trac_mcp_server.mcp.tools.write_gate import GateItemResult
 
 
 class TestTicketBatchToolSchemas(unittest.TestCase):
@@ -1267,6 +1270,156 @@ class TestHandleTicketBatchToolDispatcher(unittest.TestCase):
         mock_handler.assert_awaited_once_with(self.mock_client, {})
 
 
+class _LockingClient:
+    """Fake client modelling Trac's optimistic lock (ticket #308):
+    ``update_ticket`` reads the ticket's ts, takes a while, and raises a
+    Fault if the ts moved in between, else bumps it and stores the
+    comment."""
+
+    def __init__(self, barrier_comments=()):
+        self.config = MagicMock()
+        self.config.max_batch_size = 500
+        self.config.write_gate = False
+        self.stored: dict[int, list[str]] = {}
+        #: Writes that started while another write to the same ticket
+        #: was still in flight.
+        self.overlaps: list[str] = []
+        self._ts: dict[int, int] = {}
+        self._in_flight: set[int] = set()
+        self._lock = threading.Lock()
+        self._barrier_comments = set(barrier_comments)
+        self._barrier = threading.Barrier(
+            max(len(self._barrier_comments), 1), timeout=5
+        )
+
+    def update_ticket(self, ticket_id, comment="", attributes=None):
+        with self._lock:
+            read_ts = self._ts.get(ticket_id, 0)
+            if ticket_id in self._in_flight:
+                self.overlaps.append(comment)
+            self._in_flight.add(ticket_id)
+        try:
+            if comment in self._barrier_comments:
+                # Passes only if the other parties are in flight too.
+                self._barrier.wait()
+            time.sleep(0.02)
+            if comment.startswith("bad"):
+                raise RuntimeError("refused by the fake")
+            with self._lock:
+                if self._ts.get(ticket_id, 0) != read_ts:
+                    raise xmlrpc.client.Fault(
+                        1,
+                        "This ticket has been modified since you "
+                        "started editing",
+                    )
+                self._ts[ticket_id] = read_ts + 1
+                self.stored.setdefault(ticket_id, []).append(comment)
+        finally:
+            with self._lock:
+                self._in_flight.discard(ticket_id)
+        return []
+
+
+def _update_on(client, items):
+    """One ticket_batch_update call; ``items`` is (ticket_id, comment),
+    a ticket_id of None leaving the key out."""
+    return _handle_batch_update(
+        client,
+        {
+            "updates": [
+                {"comment": c}
+                if t is None
+                else {"ticket_id": t, "comment": c}
+                for t, c in items
+            ]
+        },
+    )
+
+
+async def test_308_items_for_one_ticket_all_land_in_the_given_order():
+    client = _LockingClient()
+
+    result = await _update_on(
+        client, [(7, "one"), (7, "two"), (7, "three")]
+    )
+
+    sc = result.structuredContent
+    assert sc["updated"] == [7, 7, 7], sc["failed"]
+    assert sc["failed"] == []
+    assert client.stored == {7: ["one", "two", "three"]}
+
+
+async def test_308_tickets_run_in_parallel_and_one_ticket_never_does():
+    # The barrier releases only when both tickets' first writes are in
+    # flight at once; run one after the other, it times out and fails.
+    client = _LockingClient(barrier_comments={"a1", "b1"})
+
+    result = await _update_on(
+        client, [(1, "a1"), (1, "a2"), (2, "b1"), (2, "b2")]
+    )
+
+    sc = result.structuredContent
+    assert sc["updated"] == [1, 1, 2, 2], sc["failed"]
+    assert client.overlaps == []
+    assert client.stored == {1: ["a1", "a2"], 2: ["b1", "b2"]}
+
+
+async def test_308_interleaved_input_is_reported_in_input_order():
+    client = _LockingClient()
+
+    result = await _update_on(
+        client,
+        [(1, "a1"), (2, "b1"), (1, "bad a2"), (None, "x"), (2, "b2")],
+    )
+
+    sc = result.structuredContent
+    assert sc["updated"] == [1, 2, 2], sc["failed"]
+    assert [f["id"] for f in sc["failed"]] == [1, 0]
+    assert sc["failed"][1]["error"] == "ticket_id is required"
+    text = result.content[0].text
+    assert (
+        "Updated:\n  - #1\n  - #2\n  - #2\n\nFailed:\n  - #1: " in text
+    ), text
+    assert client.stored == {1: ["a1"], 2: ["b1", "b2"]}
+
+
+async def test_308_a_failed_item_does_not_stop_the_later_ones():
+    client = _LockingClient()
+
+    result = await _update_on(
+        client, [(3, "bad first"), (3, "second"), (3, "third")]
+    )
+
+    sc = result.structuredContent
+    assert sc["updated"] == [3, 3], sc["failed"]
+    assert len(sc["failed"]) == 1
+    assert "refused by the fake" in sc["failed"][0]["error"]
+    assert client.stored == {3: ["second", "third"]}
+
+
+async def test_308_an_item_that_raises_leaves_the_others_attempted():
+    """gate_item is called outside ``_update_one``'s try, so it can
+    raise out of an item: every other item is still attempted, the same
+    ticket's later ones included, and the exception then propagates."""
+    client = _LockingClient()
+
+    async def gate(_client, fields, *_args, **_kwargs):
+        if fields["comment"] == "boom":
+            raise KeyError("gate broke")
+        return GateItemResult()
+
+    with patch(
+        "trac_mcp_server.mcp.tools.ticket_batch.gate_item", gate
+    ):
+        with pytest.raises(KeyError, match="gate broke"):
+            await _update_on(
+                client,
+                [(4, "boom"), (4, "a2"), (4, "a3"), (5, "b1")],
+            )
+
+    assert client.stored == {4: ["a2", "a3"], 5: ["b1"]}
+
+
 @pytest.mark.live
 async def test_live_batch_update_action_and_bare_status():
     """Real Trac (/trac_test), ticket #261: an item with action +
@@ -1318,6 +1471,50 @@ async def test_live_batch_update_action_and_bare_status():
     finally:
         client.delete_ticket(resolved_id)
         client.delete_ticket(refused_id)
+
+
+@pytest.mark.live
+async def test_live_batch_update_two_items_one_ticket():
+    """Real Trac (/trac_test), ticket #308: two items for one ticket are
+    applied one after the other, so both land and the second may cite
+    the first's comment."""
+    from tests.live_helpers import trac_test_config
+
+    client = TracClient(trac_test_config())
+    ticket_id = client.create_ticket(
+        "#308 live test: batch same ticket",
+        "Throwaway; deleted by the test.",
+        attributes={"owner": "agent_rpc"},
+    )
+    try:
+        result = await _handle_batch_update(
+            client,
+            {
+                "updates": [
+                    {"ticket_id": ticket_id, "comment": "first"},
+                    {
+                        "ticket_id": ticket_id,
+                        "comment": "second, after comment:1",
+                    },
+                ]
+            },
+        )
+        sc = result.structuredContent
+        assert sc["succeeded"] == 2, result.content[0].text
+        assert sc["failed_count"] == 0
+
+        comments = []
+        for entry in client.get_ticket_changelog(ticket_id):
+            if entry[2] == "comment" and entry[4]:
+                parsed = TracClient.parse_comment_number(entry[3])
+                assert parsed is not None, entry
+                comments.append((parsed.cnum, entry[4]))
+        assert comments == [
+            (1, "first"),
+            (2, "second, after comment:1"),
+        ]
+    finally:
+        client.delete_ticket(ticket_id)
 
 
 @pytest.mark.live

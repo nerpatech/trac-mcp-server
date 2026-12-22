@@ -915,7 +915,7 @@ Each ticket object (no other keys allowed):
 
 ## ticket_batch_update
 
-**Description:** Update multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Comments are TracWiki and are stored byte-for-byte. A status change needs `action` per item, like `ticket_update` (e.g. `action='resolve'` with `resolution='fixed'`, or `action='reopen'`): an item with a status, a non-empty resolution or `action_*` keys but no action is refused, and nothing is written for it (`resolution=""` alone is allowed and clears a stale resolution).
+**Description:** Update multiple tickets in a single batch operation. Best-effort: all items attempted, per-item results reported. Items for the same ticket are applied one after another in the order given. Comments are TracWiki and are stored byte-for-byte. A status change needs `action` per item, like `ticket_update` (e.g. `action='resolve'` with `resolution='fixed'`, or `action='reopen'`): an item with a status, a non-empty resolution or `action_*` keys but no action is refused, and nothing is written for it (`resolution=""` alone is allowed and clears a stale resolution).
 
 **Parameters:**
 
@@ -985,6 +985,7 @@ Each update object:
 - Batch size limited by `TRAC_MAX_BATCH_SIZE` (default 500, max 10000)
 - Concurrent calls to Trac bounded by `TRAC_MAX_PARALLEL_REQUESTS`
 - Comments are TracWiki and are stored byte-for-byte
+- Items for the same ticket are applied one after another in the order given; different tickets run in parallel. A failed or refused item does not stop the later items of its ticket. So a `comment:N` link may cite the comment of an earlier item in the batch, while one citing the comment a later item will create is refused as dangling
 - An item with a `status`, a non-empty `resolution` or `action_*` keys but no `action` (a null or empty `action` counts as none) is refused: it is listed under `failed` with the same text `ticket_update` returns, nothing is written for it, and the other items still run. `resolution=""` alone is allowed and clears a stale resolution
 - A `resolution` alongside an `action` is remapped onto the action's own resolution field (the `ticket_actions` lookup `ticket_update` does, run through the same `TRAC_MAX_PARALLEL_REQUESTS` limit). An action the ticket does not offer, or one that takes no resolution (e.g. `accept`), is refused for that item like the cases above. When the lookup itself fails the item is still sent and succeeds with a warning, listed under `warnings` in the structured output and under the item in the text
 

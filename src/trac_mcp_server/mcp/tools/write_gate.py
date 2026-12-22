@@ -372,19 +372,12 @@ async def known_comment_numbers(
     client: TracClient,
     ticket_id: int,
     *,
-    pending_writes: int = 1,
     runner: Callable[..., Awaitable[Any]] = run_sync,
 ) -> frozenset[int] | None:
     """Ticket #105. The comment numbers ``ticket_id`` has right now,
     plus the number this write's own comment will become.
 
-    Ticket #271: ``pending_writes`` is how many ``ticket.update`` calls
-    on this ticket may land before the comment being checked does -- the
-    one being checked included. A batch with several items on one
-    ticket reads the changelog before any of them writes, in an
-    undefined order, so the numbers max+1 .. max+``pending_writes`` are
-    all possible for this write's own comment. The default, 1, is every
-    single write. ``runner`` runs the changelog call: the batch tools
+    ``runner`` (ticket #271) runs the changelog call: the batch tools
     pass ``run_sync_limited`` (the same bridge as ``run_sync``), and
     either way the lookup waits for a TRAC_MAX_PARALLEL_REQUESTS slot
     before it starts.
@@ -431,9 +424,7 @@ async def known_comment_numbers(
         max_cnum = max(max_cnum, cnum)
         if newvalue:
             known.add(cnum)
-    known.update(
-        range(max_cnum + 1, max_cnum + 1 + max(pending_writes, 1))
-    )
+    known.add(max_cnum + 1)
     return frozenset(known)
 
 
@@ -550,7 +541,6 @@ async def gate_item(
     ticket_id: int | None = None,
     new_ticket: bool = False,
     wiki_page: str | None = None,
-    pending_writes: int = 1,
     runner: Callable[..., Awaitable[Any]] = run_sync,
 ) -> GateItemResult:
     """Gate several fields of one write, refusing on the first failure.
@@ -595,13 +585,11 @@ async def gate_item(
     Omitted by every caller with no target (milestone): no lookup, and
     those links stay errors.
 
-    ``pending_writes`` and ``runner``, ticket #271, are for the batch
-    tools: how many writes to this ticket may land first (see
-    :func:`known_comment_numbers`), and the runner for the changelog and
-    attachment lookups -- ``run_sync_limited``, the same bridge as
-    ``run_sync``, so they wait for a TRAC_MAX_PARALLEL_REQUESTS slot like
-    any RPC. Both reach those two lookups only; the render and probe path
-    is :func:`check_write`'s (the render takes a slot; the link probes use
+    ``runner``, ticket #271, is for the batch tools: the runner for the
+    changelog and attachment lookups -- ``run_sync_limited``, the same
+    bridge as ``run_sync``, so they wait for a
+    TRAC_MAX_PARALLEL_REQUESTS slot like any RPC. It reaches those two
+    lookups only; the render and probe path is :func:`check_write`'s (the render takes a slot; the link probes use
     ``run_local``, outside the limit).
 
     With the gate off (ticket #153) nothing is checked and the result
@@ -623,7 +611,6 @@ async def gate_item(
         comment_numbers = await known_comment_numbers(
             client,
             ticket_id,
-            pending_writes=pending_writes,
             runner=runner,
         )
 
