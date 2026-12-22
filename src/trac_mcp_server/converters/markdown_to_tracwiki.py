@@ -721,15 +721,23 @@ def _typed_ref_link(
     """mistune's `ref_link` rule (a reference definition), checked against
     the typed text. One that is none as typed is read with a NUL for each
     placeholder, which mistune refuses in a title or destination: the
-    definition without its title, or no definition."""
+    definition without its title, or no definition.
+
+    No definition either, so the line stays as text: a label that holds a
+    placeholder, which no reference can match (each span has its own
+    number), and a `^` label, a footnote's (`_reject_unrepresentable_footnotes`
+    leaves an orphan as typed)."""
 
     def rule(block: Any, m: re.Match[str], state: Any) -> int | None:
         last = state.last_token()
         if last and last["type"] == "paragraph":
             # A paragraph's next line, not a definition.
             return block.parse_ref_link(m, state)
+        label = m.group("reflink_1")
+        if label.startswith("^") or placeholders.pattern.search(label):
+            return None
         refs = state.env["ref_links"]
-        key = unikey(m.group("reflink_1"))
+        key = unikey(label)
         known = key in refs
         end = block.parse_ref_link(m, state)
         if end is None or not placeholders.pattern.search(

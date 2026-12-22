@@ -19,6 +19,7 @@ import pytest
 from mistune.helpers import parse_link
 from mistune.util import escape_url
 
+from trac_mcp_server.converters import common
 from trac_mcp_server.converters import markdown_to_tracwiki as mod
 from trac_mcp_server.converters.common import Stash
 from trac_mcp_server.converters.markdown_to_tracwiki import (
@@ -371,6 +372,52 @@ def test_a_surviving_placeholder_is_refused(monkeypatch):
 def test_the_tag_is_derived_from_the_document():
     assert re.fullmatch(r"\d{12}", Stash("a").tag)
     assert Stash("a").tag == Stash("a").tag != Stash("b").tag
+
+
+def test_a_tag_that_occurs_in_the_document_is_replaced(monkeypatch):
+    attempts = []
+
+    def fake(document, attempt):
+        attempts.append(attempt)
+        assert len(attempts) < 10, "the tag is not re-derived"
+        return f"{attempt:012d}"
+
+    monkeypatch.setattr(common, "_stash_tag", fake)
+    taken = "a \x01WK000000000000 \x01WK000000000001 `b`"
+    assert Stash(taken).tag == "000000000002"
+    assert attempts == [0, 1, 2]
+    assert markdown_to_tracwiki(taken) == taken
+
+
+# -- A label that is no reference label (#336) ------------------------------
+#
+# A label holding a stashed span never resolved (each span has its own
+# number), and `^` opens a footnote, so neither is read as a definition:
+# the text stays.
+@pytest.mark.parametrize(
+    "markdown, expected",
+    [
+        (
+            '[`a`]: https://e.com/doc "The `a` function"\n\n'
+            "See [`a`] and [text][`a`].",
+            '[`a`]: https://e.com/doc "The `a` function"\n\n'
+            "See [`a`] and [text][`a`].",
+        ),
+        (
+            "[`cfg`]: <https://e.com/`cfg`>\n\nSee [`cfg`].",
+            "[`cfg`]: <https://e.com/`cfg`>\n\nSee [`cfg`].",
+        ),
+        (
+            '[`a`]: https://e.com/doc "a y"\n\nSee [`a`].',
+            '[`a`]: https://e.com/doc "a y"\n\nSee [`a`].',
+        ),
+        ('[^1]: see "a `b`"\n\nx', '[!^1]: see "a `b`"\n\nx'),
+        ("[^1]: <`cmd`>\n\nx", "[!^1]: <`cmd`>\n\nx"),
+        ('[^1]: see "a b"\n\nx', '[!^1]: see "a b"\n\nx'),
+    ],
+)
+def test_a_line_with_such_a_label_stays_as_text(markdown, expected):
+    assert markdown_to_tracwiki(markdown) == expected
 
 
 # -- Only this document's placeholders are placeholders (#336) --------------

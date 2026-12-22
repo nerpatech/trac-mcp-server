@@ -299,6 +299,15 @@ def is_link_target(candidate: str) -> bool:
     return scheme in TRACLINK_SCHEMES or scheme in URL_SCHEMES
 
 
+def _stash_tag(document: str, attempt: int) -> str:
+    """12 digits derived from `document` and `attempt`."""
+    source = document if not attempt else f"{attempt}:{document}"
+    digest = hashlib.sha256(
+        source.encode("utf-8", "surrogatepass")
+    ).hexdigest()
+    return f"{int(digest, 16) % 10**12:012d}"
+
+
 class Stash(list[str]):
     """The text hidden from mistune while it parses one document
     (`markdown_to_tracwiki._stash_bracket_syntax`), entry `n` standing in
@@ -312,10 +321,11 @@ class Stash(list[str]):
 
     def __init__(self, document: str = "") -> None:
         super().__init__()
-        digest = hashlib.sha256(
-            document.encode("utf-8", "surrogatepass")
-        ).hexdigest()
-        self.tag = f"{int(digest, 16) % 10**12:012d}"
+        attempt = 0
+        self.tag = _stash_tag(document, attempt)
+        while f"\x01WK{self.tag}" in document:
+            attempt += 1
+            self.tag = _stash_tag(document, attempt)
         self.pattern = re.compile(rf"\x01WK{self.tag}(\d+)\x01")
         # Entries whose stored text is a rendering: what was typed.
         self._typed: dict[int, str] = {}
