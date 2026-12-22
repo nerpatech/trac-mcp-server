@@ -57,6 +57,7 @@ MCP tool responses can include both `content` (text) and `structuredContent` (JS
 | `wiki_file_pull` | `page_name`, `file_path`, `format`, `version`, `bytes_written`, `converted` |
 | `wiki_file_detect_format` | `file_path`, `format`, `encoding`, `size_bytes` |
 | `timeline_search` | `events[]` (each: `kind`, `date`, `author`, `title`, `description`, `url`), `total`, `showing` |
+| `user_activity` | `username`, `other_case_usernames[]`, `period` (`from`, `to`), `tickets_scanned`, `ticket_source`, `total`, `by_kind`, `comments`, `tickets`, `complete`, `activities[]` (each: `time`, `kind`; ticket entries `ticket`, `summary`, `url`; `ticket_change` also `fields[]`, optional `comment`, `attachments[]`; `wiki_edit` instead `page`, `version`, `comment`, `url`) |
 
 ## Schema Details
 
