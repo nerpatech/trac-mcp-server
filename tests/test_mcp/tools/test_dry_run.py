@@ -14,14 +14,17 @@ The seeded defect is the same dead wiki link ``test_write_gate`` uses.
 """
 
 import asyncio
-import inspect
 import xmlrpc.client
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import jsonschema
+import mcp.types as types
 import pytest
 
+from trac_mcp_server.config_schema import ServerConfig
+from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.tools import ALL_SPECS
 from trac_mcp_server.mcp.tools.registry import with_strict_schema
 from trac_mcp_server.mcp.tools.ticket_comment import (
@@ -499,15 +502,34 @@ def test_a_schema_without_dry_run_refuses_it_as_an_unknown_argument(
         )
 
 
-def test_the_sdk_validates_tool_input_by_default():
-    """The old-daemon safety rests on this default; pin it rather than
-    trust it."""
-    from mcp.server.lowlevel.server import Server
+def test_an_undeclared_argument_never_reaches_a_handler(monkeypatch):
+    """The old-daemon safety rests on this: an argument the schema does
+    not declare is refused before any handler runs."""
 
-    param = inspect.signature(Server.call_tool).parameters[
-        "validate_input"
-    ]
-    assert param.default is True
+    async def must_not_run(name, arguments):
+        raise AssertionError("the handler ran")
+
+    registry = server_module.build_registry(
+        server_module.advertised_specs(ServerConfig(), []),
+        None,
+        ServerConfig(),
+    )
+    monkeypatch.setattr(server_module, "_registry", registry)
+    monkeypatch.setattr(server_module, "handle_call_tool", must_not_run)
+    entry = server_module.server.get_request_handler("tools/call")
+    assert entry is not None
+    result = asyncio.run(
+        entry.handler(
+            SimpleNamespace(request=None, lifespan_context={}),
+            types.CallToolRequestParams(
+                name="ticket_update",
+                arguments={"ticket_id": 1, "not_declared": True},
+            ),
+        )
+    )
+    assert result.is_error
+    assert result.content[0].text.startswith("Input validation error:")
+    assert "not_declared" in result.content[0].text
 
 
 def test_batch_tools_do_not_take_dry_run():

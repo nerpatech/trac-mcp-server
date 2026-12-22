@@ -17,6 +17,7 @@ Both shapes of the pipeline are covered: with the ``instance`` parameter
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import mcp.types as types
 import pytest
@@ -43,30 +44,20 @@ def _pipeline(with_instance: bool) -> list[ToolSpec]:
 
 def _served_tools(specs: list[ToolSpec]) -> list[types.Tool]:
     """The tools ``tools/list`` answers with, over ``specs``, through the
-    SDK's request handler (so whatever it does to a tool is included).
-
-    The handler also refills the SDK server's tool cache, which its
-    call_tool validates arguments against; the cache is put back with the
-    registry, so a seeded schema cannot leak into a later test."""
+    handler registered with the SDK."""
     previous = server_module._registry
-    previous_cache = dict(server_module.server._tool_cache)
     server_module.set_registry(
         build_registry(specs, None, ServerConfig())
     )
     try:
-        handler = server_module.server.request_handlers[
-            types.ListToolsRequest
-        ]
-        result = asyncio.run(
-            handler(types.ListToolsRequest(method="tools/list"))
-        )
+        entry = server_module.server.get_request_handler("tools/list")
+        assert entry is not None
+        ctx = SimpleNamespace(request=None, lifespan_context={})
+        result = asyncio.run(entry.handler(ctx, None))
     finally:
         server_module.set_registry(previous)
-        server_module.server._tool_cache.clear()
-        server_module.server._tool_cache.update(previous_cache)
-    root = result.root
-    assert isinstance(root, types.ListToolsResult)
-    return root.tools
+    assert isinstance(result, types.ListToolsResult)
+    return result.tools
 
 
 def _top_level_combinators(tools: list[types.Tool]) -> list[str]:
@@ -134,18 +125,9 @@ def test_the_gate_fires_on_a_seeded_combinator(key):
     ]
 
 
-def test_served_tools_leaves_the_sdk_tool_cache_as_it_found_it():
-    """A seeded listing must not leave its schema in the SDK server's tool
-    cache, where a later in-process call_tool would validate against it."""
-    cache = server_module.server._tool_cache
-    sentinel = types.Tool(
-        name="sentinel",
-        input_schema={"type": "object", "properties": {}},
-    )
-    cache["sentinel"] = sentinel
-    try:
-        before = dict(cache)
-        _served_tools(_seeded(_pipeline(with_instance=True), "allOf"))
-        assert cache == before
-    finally:
-        cache.pop("sentinel", None)
+def test_served_tools_leaves_the_registry_as_it_found_it():
+    """A seeded listing must not leave its schema in the server's registry,
+    where a later in-process call would be validated against it."""
+    before = server_module._registry
+    _served_tools(_seeded(_pipeline(with_instance=True), "allOf"))
+    assert server_module._registry is before
