@@ -24,7 +24,6 @@ import mcp.server.stdio
 import mcp.types as types
 from mcp.server import NotificationOptions, Server, ServerRequestContext
 from mcp.server.models import InitializationOptions
-from mcp.server.runner import serve_loop
 from mcp.shared.exceptions import MCPError
 from pydantic import AnyUrl, TypeAdapter, UrlConstraints
 from pydantic_core import Url
@@ -57,6 +56,7 @@ from .errors import StartupError
 from .http_app import run_http
 from .lifespan import server_lifespan
 from .oidc import OidcClientCache, extract_bearer_token
+from .protocol_gate import serve_stdio
 from .resources.wiki import (
     handle_list_wiki_resource_templates,
     handle_list_wiki_resources,
@@ -943,20 +943,14 @@ async def _run_stdio() -> None:
                 experimental_capabilities={},
             ),
         )
-        # ``serve_loop``, not ``Server.run``: the latter's loop also
-        # speaks 2026-07-28 and locks onto the client's first request.
-        # The rest is what ``Server.run`` does around its loop.
-        async with server.lifespan(server) as state:
-            try:
-                await serve_loop(
-                    server,
-                    read_stream,
-                    write_stream,
-                    lifespan_state={**state, _STDIO_STATE: True},
-                    init_options=init_options,
-                )
-            finally:
-                await write_stream.aclose()
+        # Not ``server.run``: see ``protocol_gate``.
+        await serve_stdio(
+            server,
+            read_stream,
+            write_stream,
+            init_options,
+            {_STDIO_STATE: True},
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:

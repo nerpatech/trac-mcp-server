@@ -36,6 +36,7 @@ from .oidc import (
     _exp_has_passed,
     extract_bearer_token,
 )
+from .protocol_gate import handle_http
 
 # sse-starlette's shutdown flag. If a future release moves or drops
 # ``AppStatus`` the shutdown check below is treated as False, so the
@@ -422,8 +423,10 @@ class _SessionManagerASGIApp:
                 completed = True
             await send(message)
 
-        await self._session_manager.handle_request(
-            scope, receive, tracking_send
+        # Behind the auth middlewares, so an unauthenticated request is
+        # 401 whatever protocol it asks for.
+        await handle_http(
+            self._session_manager, scope, receive, tracking_send
         )
         if (
             scope.get("method") == "GET"
