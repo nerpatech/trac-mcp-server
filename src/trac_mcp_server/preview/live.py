@@ -1,9 +1,13 @@
 """Fetching and scoping live-rendered ticket/wiki pages (ticket #55).
 
-No MCP knowledge -- these two functions turn a live Trac page into
+No MCP knowledge -- these functions turn a live Trac page into
 :class:`RenderedSection` objects that ``extract_facts``/``build_verify_
 warnings`` can consume unchanged, the same way ``convert_preview`` feeds
 them a dry-run render (ticket #56).
+
+Each kind of page has a ``read_*`` function, which makes the requests,
+and a parse function, which does the lxml work with no client, so a
+caller holds a request slot only for the former (ticket #311).
 """
 
 import re
@@ -80,15 +84,47 @@ def _absolutize(element, base_url: str) -> str:
     return str(lxml_html.tostring(element, encoding="unicode"))
 
 
-def fetch_wiki_render(
+@dataclass(frozen=True, slots=True)
+class WikiPageRender:
+    """What :func:`read_wiki_page` read: a wiki page's rendered HTML and
+    stored source, and the URL its links are resolved against."""
+
+    base_url: str
+    html: str
+    tracwiki: str
+
+
+@dataclass(frozen=True, slots=True)
+class TicketPage:
+    """What :func:`read_ticket_page` read. ``changelog`` is None when
+    comments were not asked for."""
+
+    ticket_id: int
+    base_url: str
+    html: str
+    description_source: str
+    changelog: list | None
+
+
+def read_wiki_page(
     client: TracClient, page_name: str, version: int | None = None
-) -> RenderedSection:
-    """Fetch a wiki page's live render, paired with its stored source.
+) -> WikiPageRender:
+    """Read a wiki page's live render and its stored source.
 
     Args:
         client: TracClient for the instance to fetch from.
         page_name: Wiki page name.
         version: Optional specific version (default: latest).
+    """
+    html = client.get_wiki_page_html(page_name, version)
+    tracwiki = client.get_wiki_page(page_name, version)
+    return WikiPageRender(
+        base_url=client.config.trac_url, html=html, tracwiki=tracwiki
+    )
+
+
+def wiki_section(render: WikiPageRender) -> RenderedSection:
+    """A wiki page's render, paired with its stored source.
 
     Returns:
         A single ``"page"`` :class:`RenderedSection`. ``wiki.getPageHTML``
@@ -96,40 +132,30 @@ def fetch_wiki_render(
         chrome and already-absolute external hrefs, so no scoping is
         needed here -- unlike a ticket page.
     """
-    html = client.get_wiki_page_html(page_name, version)
-    tracwiki = client.get_wiki_page(page_name, version)
-    tree = lxml_html.fromstring(html)
-    absolutized = _absolutize(tree, client.config.trac_url)
+    tree = lxml_html.fromstring(render.html)
     return RenderedSection(
         kind="page",
         ref=None,
-        html=absolutized,
-        tracwiki=tracwiki,
+        html=_absolutize(tree, render.base_url),
+        tracwiki=render.tracwiki,
         source_paired=True,
     )
 
 
-def fetch_ticket_sections(
+def read_ticket_page(
     client: TracClient, ticket_id: int, include_comments: bool = True
-) -> list[RenderedSection]:
-    """Fetch a ticket's live render, scoped and paired section by section.
+) -> TicketPage:
+    """Read a ticket's live page and the sources it is paired with.
 
     Args:
         client: TracClient for the instance to fetch from.
         ticket_id: Ticket number.
-        include_comments: Whether to also scope and pair each comment.
-
-    Returns:
-        One ``"description"`` section, followed by one ``"comment"``
-        section per changelog entry that actually carries comment text
-        (a field-only change, e.g. "status changed", has no comment div
-        and is skipped) -- only when ``include_comments`` is True.
+        include_comments: Whether to also read the changelog, the comment
+            sources.
 
     Raises:
-        RenderCheckError: If the description selector matches nothing --
-            a Trac template change, not a legitimately empty ticket
-            (Trac always renders a description div, even for one that's
-            blank).
+        TicketNotFoundError: If the page answers HTTP 404.
+        requests.HTTPError: Any other error status.
     """
     base_url = client.config.trac_url.rstrip("/")
     response = client.session.get(
@@ -139,34 +165,61 @@ def fetch_ticket_sections(
     if response.status_code == 404:
         raise TicketNotFoundError(f"Ticket #{ticket_id} not found.")
     response.raise_for_status()
-    tree = lxml_html.fromstring(response.text)
+    ticket_data = client.get_ticket(ticket_id)
+    return TicketPage(
+        ticket_id=ticket_id,
+        base_url=base_url,
+        html=response.text,
+        description_source=ticket_data[3].get("description", ""),
+        changelog=(
+            client.get_ticket_changelog(ticket_id)
+            if include_comments
+            else None
+        ),
+    )
+
+
+def ticket_sections(page: TicketPage) -> list[RenderedSection]:
+    """A ticket page's render, scoped and paired section by section.
+
+    Returns:
+        One ``"description"`` section, followed by one ``"comment"``
+        section per changelog entry that actually carries comment text
+        (a field-only change, e.g. "status changed", has no comment div
+        and is skipped) -- only when the page was read with comments.
+
+    Raises:
+        RenderCheckError: If the description selector matches nothing --
+            a Trac template change, not a legitimately empty ticket
+            (Trac always renders a description div, even for one that's
+            blank).
+    """
+    base_url = page.base_url
+    tree = lxml_html.fromstring(page.html)
 
     desc_nodes = tree.xpath(_DESCRIPTION_XPATH)
     if not desc_nodes:
         raise RenderCheckError(
-            f"Could not locate the description in ticket #{ticket_id}'s "
-            "rendered page (selector matched nothing) -- Trac's ticket "
-            "template may have changed."
+            "Could not locate the description in ticket "
+            f"#{page.ticket_id}'s rendered page (selector matched "
+            "nothing) -- Trac's ticket template may have changed."
         )
-
-    ticket_data = client.get_ticket(ticket_id)
-    description_source = ticket_data[3].get("description", "")
 
     sections = [
         RenderedSection(
             kind="description",
             ref=None,
             html=_absolutize(desc_nodes[0], base_url),
-            tracwiki=description_source,
+            tracwiki=page.description_source,
             source_paired=True,
         )
     ]
 
-    if not include_comments:
+    if page.changelog is None:
         return sections
 
     comment_source_by_number: dict[str, str] = {}
-    for entry in client.get_ticket_changelog(ticket_id):
+    for entry in page.changelog:
         field, oldvalue, newvalue = entry[2], entry[3], entry[4]
         if field == "comment" and newvalue:
             # The HTML's trac-change-N- id carries the comment's own

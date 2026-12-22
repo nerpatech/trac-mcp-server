@@ -518,7 +518,7 @@ class TestUndeclaredReadIsVerbatim(unittest.TestCase):
 
     def test_wiki_search_snippets(self):
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             mock_run_sync.return_value = [
                 {"name": "P", "snippet": READ_BAIT_LINE}
@@ -701,7 +701,7 @@ class TestRemovedParametersBreakLoudly(unittest.TestCase):
 
     def test_wiki_search_rejects_raw_false(self):
         with patch(
-            "trac_mcp_server.mcp.tools.wiki_read.run_sync"
+            "trac_mcp_server.mcp.tools.wiki_read._search_wiki_pages"
         ) as mock_run_sync:
             result = asyncio.run(
                 _handle_wiki_search(

@@ -1330,7 +1330,10 @@ async def test_render_check_runs_its_checks_off_the_loop(monkeypatch):
         source_paired=True,
     )
     monkeypatch.setattr(
-        render_check, "fetch_wiki_render", lambda *a, **k: section
+        render_check, "read_wiki_page", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        render_check, "wiki_section", lambda *a, **k: section
     )
     names = ["extract_facts", "_section_result"]
     seen = _record_threads(monkeypatch, render_check, names)
@@ -1359,7 +1362,10 @@ async def test_ticket_render_check_runs_section_results_off_the_loop(
         for kind, ref in (("description", None), ("comment", "1"))
     ]
     monkeypatch.setattr(
-        render_check, "fetch_ticket_sections", lambda *a, **k: sections
+        render_check, "read_ticket_page", lambda *a, **k: None
+    )
+    monkeypatch.setattr(
+        render_check, "ticket_sections", lambda *a, **k: sections
     )
     names = ["extract_facts", "_section_result"]
     seen = _record_threads(monkeypatch, render_check, names)

@@ -22,8 +22,12 @@ from .live import (
     RenderCheckError,
     RenderedSection,
     TicketNotFoundError,
-    fetch_ticket_sections,
-    fetch_wiki_render,
+    TicketPage,
+    WikiPageRender,
+    read_ticket_page,
+    read_wiki_page,
+    ticket_sections,
+    wiki_section,
 )
 from .verify import build_verify_warnings
 
@@ -44,6 +48,10 @@ __all__ = [
     "RenderedSection",
     "RenderCheckError",
     "TicketNotFoundError",
-    "fetch_ticket_sections",
-    "fetch_wiki_render",
+    "TicketPage",
+    "WikiPageRender",
+    "read_ticket_page",
+    "read_wiki_page",
+    "ticket_sections",
+    "wiki_section",
 ]

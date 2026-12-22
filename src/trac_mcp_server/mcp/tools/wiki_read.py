@@ -19,7 +19,7 @@ import mcp.types as types
 
 from ...core.async_utils import run_local, run_sync, run_sync_limited
 from ...core.client import TracClient
-from ...core.wiki_search import tokenize
+from ...core.wiki_search import search_pages, tokenize
 from .errors import (
     build_error_response,
     compact_time,
@@ -358,6 +358,29 @@ async def _handle_get(
     )
 
 
+async def _search_wiki_pages(
+    client: TracClient, query: str, prefix: str | None
+) -> list[dict[str, Any]]:
+    """``client.search_wiki_pages``, holding a request slot only while it
+    makes requests (#311).
+
+    ``wiki_search_turn`` is waited for on the event loop, so a search
+    waiting for another one's cache refresh holds neither a slot nor a
+    thread, and searches on one cold client still fill the cache once.
+
+    A cancelled search gives up the turn while its thread may still run.
+    The next search then reads on its own, and because the cache is
+    replaced and never mutated, the worst case is one extra read or a
+    page that is read again at the next search.
+    """
+    async with client.wiki_search_turn:
+        update = await run_sync(client.read_wiki_search_updates)
+        index = await run_local(
+            client.wiki_search_index, update, prefix
+        )
+    return await run_local(search_pages, index, query)
+
+
 async def _handle_search(
     client: TracClient, args: dict
 ) -> types.CallToolResult:
@@ -407,9 +430,7 @@ async def _handle_search(
 
     # Search wiki pages: every page that scores above zero within the
     # prefix, ranked; the paging below slices that list.
-    results = await run_sync(
-        client.search_wiki_pages, query, prefix or None
-    )
+    results = await _search_wiki_pages(client, query, prefix or None)
 
     if not results:
         if prefix:

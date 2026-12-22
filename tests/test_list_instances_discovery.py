@@ -25,7 +25,8 @@ from trac_mcp_server.mcp.tools.instances import (
 from trac_mcp_server.mcp.tools.registry import ToolRegistry
 from trac_mcp_server.preview.live import (
     RenderCheckError,
-    fetch_ticket_sections,
+    read_ticket_page,
+    ticket_sections,
 )
 
 HOST = "https://trac.example.org"
@@ -389,7 +390,9 @@ class TestRenderCheckFetchTimeout:
         with pytest.raises(RenderCheckError):
             # The empty page has no description node: the fetch has still
             # happened, which is all this test reads.
-            fetch_ticket_sections(client, 5, include_comments=False)
+            ticket_sections(
+                read_ticket_page(client, 5, include_comments=False)
+            )
 
         client.session.get.assert_called_once()
         assert client.session.get.call_args.kwargs["timeout"] == (
