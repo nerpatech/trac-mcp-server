@@ -273,7 +273,7 @@ def _get(client: TracClient, url: str, timeout: float):
         requests.TooManyRedirects: The chain is longer than the bound.
     """
     session = client.session
-    origin = requests.Request("GET", url).prepare().url
+    origin = requests.Request("GET", url).prepare().url or url
     # `Session.request` merges the environment (REQUESTS_CA_BUNDLE,
     # CURL_CA_BUNDLE, proxies, cert) into the settings for one request;
     # `Session.send`, which the later hops go through, does not. Merged

@@ -185,15 +185,17 @@ class ScopedSession(requests.Session):
         # Prepared, like every `request.url` it is compared with: an IDN
         # host is punycoded by preparation, and the raw form would never
         # match its own requests (review finding 2, #118).
-        self.own_url = requests.Request("GET", own_url).prepare().url
+        self.own_url = (
+            requests.Request("GET", own_url).prepare().url or own_url
+        )
         self.scope = scope
         self.max_redirects = MAX_REDIRECTS
 
     def send(self, request, **kwargs):
-        if self.scope is not None and not in_scope(
-            request.url, self.scope
-        ):
-            raise DestinationOutOfScope(request.url)
-        if self.should_strip_auth(self.own_url, request.url):
+        # "" (no URL) is out of every scope and off every origin.
+        url = request.url or ""
+        if self.scope is not None and not in_scope(url, self.scope):
+            raise DestinationOutOfScope(url)
+        if self.should_strip_auth(self.own_url, url):
             request.headers.pop("Authorization", None)
         return super().send(request, **kwargs)

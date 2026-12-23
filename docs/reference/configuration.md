@@ -232,6 +232,8 @@ TRAC_MAX_BATCH_SIZE=500
 
 Environment variables set in the shell take precedence over values in `.env`.
 
+Newer python-dotenv versions than the one in `constraints/deploy.txt` (a plain `pip install` gets them) read two forms differently: from 1.2.3 a quoted value ending in a single backslash (`'abc\'` or `"abc\"`) is dropped with only a parse warning, and from 1.2.4 an unquoted value after `= ` that starts with `#` (`P= #secret`) becomes empty with no warning. Write a final backslash in a quoted value as `\\`, and quote a value that starts with `#`.
+
 ## MCP Client Configuration
 
 When an MCP client (Claude Desktop, Claude Code, etc.) launches `trac-mcp-server`, it passes environment variables in the client configuration. Config files are an alternative to passing environment variables in the MCP client config -- if you have a `.trac_mcp/config.yml` in the working directory, the server will use it automatically.
