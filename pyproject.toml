@@ -24,8 +24,10 @@ authors = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "requests",
-    "python-dotenv",
+    # The offline suite has run with every floor below installed at once, and
+    # with the newest versions the caps allow (Trac #280).
+    "requests>=2.32.5,<3",
+    "python-dotenv>=1.2.1,<2",
     # Only 3.4 is supported and tested (the pin in constraints/deploy.txt).
     # The converter's bracket rules use 3.4 internals (`state.brackets`,
     # `Bracket`, the `link_close` rule, the opener token's shape); 3.3 fails
@@ -38,18 +40,31 @@ dependencies = [
     # and the request-context and protocol-gate code depends on SDK
     # internals that a minor may move (Trac #343).
     "mcp>=2.4,<2.5",
-    # Imported directly (the CLI's HTTP client; tool argument validation).
+    # Imported directly, though `mcp`, `requests` and `pydantic` pull them in
+    # too. `mcp` and `pydantic` pin mcp-types and pydantic-core exactly, so
+    # those two follow them.
     "httpx2",
     "jsonschema",
-    "PyYAML>=6.0",
+    "mcp-types>=2.4,<2.5",
+    "anyio>=4.12.1,<5",
+    "urllib3>=2.6.3,<3",
+    "pydantic-core",
+    "PyYAML>=6.0.1",
     "lxml>=5.0.0",
     "pydantic>=2.0.0",
     "charset-normalizer>=3.0.0",
     "pyperclip>=1.8.2",
-    "starlette>=0.40.0",
+    # No cap: `mcp` sets none, and starlette's security fixes land only in
+    # new versions (Trac #345). The weekly Upstream workflow runs the newest.
+    "starlette>=0.52.1",
     "uvicorn>=0.30.0",
-    "sse-starlette>=1.6.1",
-    "markdownify>=1.2",
+    # 3.7.1 and later end a POST stream cut by a shutdown as if it were
+    # complete, so an aborted tool call reads as a 200 with no result (see
+    # `_SessionManagerASGIApp` in mcp/http_app.py, Trac #280).
+    "sse-starlette>=3.2.0,<3.7.1",
+    # Capped: the HTML converter subclasses its internals (`process_tag`,
+    # `parent_tags`, the `convert_*` signatures).
+    "markdownify>=1.2,<2",
     "beautifulsoup4>=4.12",
 ]
 

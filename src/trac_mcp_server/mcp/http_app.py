@@ -343,8 +343,11 @@ class _SessionManagerASGIApp:
     incomplete, uvicorn logs its ERROR for that one stuck stream and
     closes the transport, as before the fix.
 
-    Drop the completion once sse-starlette completes the response itself
-    on shutdown.
+    ``sse-starlette`` 3.7.1 and later send the closing message themselves
+    on shutdown, for a POST as well as a GET, which is the clean 200 with
+    no result described above. So ``pyproject.toml`` caps it below 3.7.1
+    (Trac /trac_mcp_server #280); raising the cap needs a way to keep a
+    cut POST incomplete first.
     """
 
     def __init__(
