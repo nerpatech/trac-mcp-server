@@ -59,6 +59,7 @@ _SHUTDOWN_CLOSE_TIMEOUT = 1.0
 
 # Session limits, see ``build_http_app``: the idle timeout is in seconds.
 _SESSION_IDLE_TIMEOUT = 24 * 60 * 60
+_OIDC_SESSION_IDLE_TIMEOUT = 30 * 60
 _MAX_SESSIONS = 10_000
 
 
@@ -438,6 +439,11 @@ def build_http_app(
             *server_config.allowed_origins,
         ],
     )
+    idle_timeout = (
+        _OIDC_SESSION_IDLE_TIMEOUT
+        if server_config.oidc_rpc_url
+        else _SESSION_IDLE_TIMEOUT
+    )
     session_manager = StreamableHTTPSessionManager(
         app=mcp_server,
         json_response=False,
@@ -448,8 +454,11 @@ def build_http_app(
         # because clients keep sessions open for hours. The idle clock
         # runs only while no request is in flight and no GET stream is
         # open; an expired session answers 404, the same as after a
-        # daemon restart, and the client initializes a new one.
-        session_idle_timeout=_SESSION_IDLE_TIMEOUT,
+        # daemon restart, and the client initializes a new one. In OIDC
+        # mode it is 30 minutes: the token is not verified here, so anyone
+        # who reaches the endpoint can fill the cap, and new clients are
+        # refused until those sessions idle out.
+        session_idle_timeout=idle_timeout,
         max_sessions=_MAX_SESSIONS,
         # The SDK would refuse a body over 4 MiB; attachments are
         # uploaded inline as base64.
