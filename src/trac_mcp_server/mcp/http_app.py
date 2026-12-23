@@ -57,6 +57,10 @@ logger = logging.getLogger(__name__)
 # ``_SessionManagerASGIApp``.
 _SHUTDOWN_CLOSE_TIMEOUT = 1.0
 
+# Session limits, see ``build_http_app``: the idle timeout is in seconds.
+_SESSION_IDLE_TIMEOUT = 24 * 60 * 60
+_MAX_SESSIONS = 10_000
+
 
 class BearerAuthMiddleware:
     """Pure-ASGI middleware requiring ``Authorization: Bearer <token>``.
@@ -439,11 +443,16 @@ def build_http_app(
         json_response=False,
         stateless=False,
         security_settings=security_settings,
-        # mcp 2.x would close a session idle for 30 minutes, cap sessions
-        # and refuse a body over 4 MiB. Clients keep sessions open for
-        # hours, and attachments are uploaded inline as base64.
-        session_idle_timeout=None,
-        max_sessions=None,
+        # Sessions are bounded (GHSA-84m7-p3x7-pcfv): in OIDC mode any
+        # bearer token opens one. 24 h rather than the SDK's 30 minutes
+        # because clients keep sessions open for hours. The idle clock
+        # runs only while no request is in flight and no GET stream is
+        # open; an expired session answers 404, the same as after a
+        # daemon restart, and the client initializes a new one.
+        session_idle_timeout=_SESSION_IDLE_TIMEOUT,
+        max_sessions=_MAX_SESSIONS,
+        # The SDK would refuse a body over 4 MiB; attachments are
+        # uploaded inline as base64.
         max_request_body_size=sys.maxsize,
     )
 
