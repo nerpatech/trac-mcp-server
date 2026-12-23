@@ -80,12 +80,12 @@ def _diff(versions, client=None, **args):
 
 
 def _ok(result):
-    assert not result.isError, result.content[0].text
-    return result.structuredContent
+    assert not result.is_error, result.content[0].text
+    return result.structured_content
 
 
 def _error_text(result):
-    assert result.isError
+    assert result.is_error
     return result.content[0].text
 
 
@@ -416,9 +416,9 @@ class TestDeletedVersionsAndFaults:
                 FakeWikiClient(self.VERSIONS), {"page_name": PAGE}
             )
         )
-        assert not result.isError, result.content[0].text
+        assert not result.is_error, result.content[0].text
         assert [
-            r["version"] for r in result.structuredContent["revisions"]
+            r["version"] for r in result.structured_content["revisions"]
         ] == [4, 2, 1]
 
 
@@ -563,9 +563,9 @@ class TestRoundTrip:
 class TestToolDefinition:
     def test_registered_read_only_with_wiki_view(self):
         tool = next(t for t in WIKI_TOOLS if t.name == "wiki_diff")
-        assert tool.annotations.readOnlyHint is True
-        assert tool.annotations.destructiveHint is False
-        assert tool.inputSchema["required"] == ["page_name"]
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
+        assert tool.input_schema["required"] == ["page_name"]
         for name in (
             "from_version",
             "to_version",
@@ -573,7 +573,7 @@ class TestToolDefinition:
             "context",
             "max_chars",
         ):
-            assert name in tool.inputSchema["properties"]
+            assert name in tool.input_schema["properties"]
         spec = next(
             s for s in WIKI_READ_SPECS if s.tool.name == "wiki_diff"
         )

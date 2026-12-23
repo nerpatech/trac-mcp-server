@@ -281,7 +281,7 @@ async def _handle_conventions(
                 text=json.dumps(result, ensure_ascii=False, indent=2),
             )
         ],
-        structuredContent=result,
+        structured_content=result,
     )
 
 
@@ -299,12 +299,12 @@ WIKI_CONVENTIONS_TOOLS = [
             "Bodies are TracWiki, byte-for-byte."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
             "required": [],

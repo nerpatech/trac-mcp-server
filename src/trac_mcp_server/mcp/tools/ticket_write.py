@@ -62,12 +62,12 @@ def _build_ticket_create_tool() -> types.Tool:
         name="ticket_create",
         description="Create a new ticket. The description is TracWiki and is stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "summary": {
@@ -130,12 +130,12 @@ TICKET_WRITE_TOOLS = [
         name="ticket_update",
         description="Update ticket attributes and/or add comments. Comment and description are TracWiki and are stored byte-for-byte -- nothing is converted, so hand-authored markup survives exactly as written. Pass base_ts (the change token returned by ticket_get) to enable optimistic locking: the update is rejected with a version_conflict error, naming what changed, if the ticket was modified since that token was read. Omitting base_ts skips conflict detection entirely -- the write always succeeds even if the ticket changed underneath you, so always read the ticket first and pass its base_ts back. The result carries the ticket's new change token (_ts, also in structuredContent): pass it as base_ts on your next ticket_update to the same ticket instead of calling ticket_get again. Any other write to the ticket moves _ts too without returning it (ticket_comment_reply, ticket_comment_edit, ticket_batch_update, another session), so after one of those, re-read with ticket_get. Set reply_to to quote an earlier comment. To correct or remove a comment you already posted, use ticket_comment_edit or ticket_comment_delete instead of posting a second comment; this tool only ever adds new ones. When a comment is added, the result names its comment number (comment_number, for ticket_render_check comment=N or ticket_comment_edit) and whether Trac stored it byte-for-byte as sent (comment_stored_matches, with the first difference if not), so no ticket_changelog or ticket_get read-back is needed. CR and CRLF line endings are folded to LF in transport before Trac stores the text; that is reported as comment_line_endings_folded, not as a mismatch. An update that stores nothing (a blank comment with no field change, or an unmoved _ts) says so and carries no comment_number. Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -236,12 +236,12 @@ TICKET_WRITE_TOOLS = [
             "(ticket #291)."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "ticket_id": {
@@ -376,7 +376,7 @@ async def _handle_create(
     # the write-gate notes would otherwise never reach the model.
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=message)],
-        structuredContent={"ticket_id": ticket_id, "message": message},
+        structured_content={"ticket_id": ticket_id, "message": message},
     )
 
 
@@ -889,7 +889,7 @@ async def _handle_update(
     # the text block.
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=message)],
-        structuredContent={
+        structured_content={
             "ticket_id": ticket_id,
             "_ts": new_ts,
             "comment_number": comment_number,
@@ -1103,8 +1103,7 @@ async def _find_posted_comment(
             ),
             _COMMENT_LOOKUP_WALL_TIMEOUT,
         )
-    # One class from 3.11; two on 3.10, which the package still supports.
-    except (asyncio.TimeoutError, TimeoutError):
+    except TimeoutError:
         return _PostedComment(
             failure=(
                 _LOOKUP_NO_SLOT if budget.waiting else _LOOKUP_TIMED_OUT
@@ -1155,7 +1154,7 @@ async def _lookup_posted_comment(
         changelog = await run_sync_deadline(
             budget, client.get_ticket_changelog, ticket_id
         )
-    except (asyncio.TimeoutError, TimeoutError):
+    except TimeoutError:
         return _PostedComment(failure=_LOOKUP_TIMED_OUT)
     except Exception:
         return _PostedComment(failure="changelog unreadable")

@@ -35,8 +35,8 @@ URL = "http://trac.example:8000/bcs"
 def _result(text="ok", structured=None, is_error=False):
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
-        isError=is_error,
+        structured_content=structured,
+        is_error=is_error,
     )
 
 
@@ -69,9 +69,9 @@ class TestAnnotate:
             _result(structured={"id": 1}), URL, explicit=True
         )
 
-        assert result.structuredContent["instance"] == "/bcs"
+        assert result.structured_content["instance"] == "/bcs"
         assert (
-            result.structuredContent["instance_source"]
+            result.structured_content["instance_source"]
             == SOURCE_EXPLICIT
         )
 
@@ -79,7 +79,7 @@ class TestAnnotate:
         result = annotate(_result(structured={}), URL, explicit=False)
 
         assert (
-            result.structuredContent["instance_source"]
+            result.structured_content["instance_source"]
             == SOURCE_DEFAULT
         )
         assert SOURCE_DEFAULT in _marker(result)
@@ -93,8 +93,8 @@ class TestAnnotate:
             explicit=True,
         )
 
-        assert result.structuredContent["instance"] == "mine"
-        assert result.structuredContent["instance_source"] == "x"
+        assert result.structured_content["instance"] == "mine"
+        assert result.structured_content["instance_source"] == "x"
 
     def test_marker_is_appended_as_its_own_block(self):
         payload = json.dumps([{"name": "server"}])
@@ -119,7 +119,7 @@ class TestAnnotate:
             explicit=False,
         )
 
-        assert result.isError
+        assert result.is_error
         assert (
             _marker(result) == "[instance: /auto_pm (server_default)]"
         )
@@ -132,7 +132,7 @@ class TestAnnotate:
         )
 
         assert len(result.content) == 1
-        assert "instance" not in result.structuredContent
+        assert "instance" not in result.structured_content
 
 
 class TestDispatchAnnotates:
@@ -171,9 +171,9 @@ class TestDispatchAnnotates:
             )
         )
 
-        assert result.structuredContent["instance"] == "/auto_pm"
+        assert result.structured_content["instance"] == "/auto_pm"
         assert (
-            result.structuredContent["instance_source"]
+            result.structured_content["instance_source"]
             == SOURCE_DEFAULT
         )
 
@@ -194,9 +194,9 @@ class TestDispatchAnnotates:
             )
         )
 
-        assert result.structuredContent["instance"] == "/bcs"
+        assert result.structured_content["instance"] == "/bcs"
         assert (
-            result.structuredContent["instance_source"]
+            result.structured_content["instance_source"]
             == SOURCE_EXPLICIT
         )
 
@@ -236,7 +236,7 @@ class TestDispatchAnnotates:
                 handle_call_tool("x", {"instance": "/bcs"})
             )
 
-        assert result.isError
+        assert result.is_error
         assert len(result.content) == 1
         text = result.content[0].text
         assert "unknown_tool" in text
@@ -260,6 +260,6 @@ class TestDispatchAnnotates:
             handle_call_tool("wiki_get", {"instance": "nope"})
         )
 
-        assert result.isError
+        assert result.is_error
         assert len(result.content) == 1
         assert "[instance:" not in result.content[0].text

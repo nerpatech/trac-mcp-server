@@ -30,12 +30,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "permission. Component must not already exist."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -63,12 +63,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "(name, description, owner). Requires TICKET_VIEW."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
         },
@@ -81,12 +81,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "TICKET_ADMIN permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "enum_type": {
@@ -112,12 +112,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "Trac's configured order. Requires TICKET_VIEW permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "enum_type": {
@@ -139,12 +139,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -163,12 +163,12 @@ TICKET_ADMIN_TOOLS: list[types.Tool] = [
             "TICKET_ADMIN permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "enum_type": {

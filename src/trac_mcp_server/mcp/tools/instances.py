@@ -58,12 +58,12 @@ INSTANCE_TOOLS = [
             "tool to target that project."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "discover": {
@@ -227,7 +227,7 @@ def _single_endpoint_result(
     )
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -259,7 +259,7 @@ async def _handle_list_instances(
                     "initialized.",
                 )
             ],
-            isError=True,
+            is_error=True,
         )
 
     # Ticket #153: the write gate's kill switch is a per-daemon setting
@@ -389,7 +389,7 @@ async def _handle_list_instances(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text="\n".join(lines))],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

@@ -290,7 +290,7 @@ def test_a_server_error_on_the_second_fetch_writes_nothing(
 def test_a_transport_failure_on_the_second_fetch_writes_nothing(
     tmp_path, monkeypatch, capsys
 ):
-    import httpx
+    import httpx2
     from mcp.client.session import ClientSession
 
     real = ClientSession.call_tool
@@ -300,7 +300,7 @@ def test_a_transport_failure_on_the_second_fetch_writes_nothing(
         if name == "wiki_attachment_get":
             fetches.append(arguments["filename"])
             if len(fetches) == 2:
-                raise httpx.ConnectError("connection reset")
+                raise httpx2.ConnectError("connection reset")
         return await real(self, name, arguments, *a, **k)
 
     monkeypatch.setattr(ClientSession, "call_tool", flaky)
@@ -454,9 +454,9 @@ def _fake_call_tool(content, structured, attachments=None):
     async def call(url, token, name, arguments):
         if name == "wiki_file_pull":
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="Pulled")],
-                structuredContent={
+                structured_content={
                     "content": content,
                     "version": 1,
                     "format": "markdown",
@@ -466,24 +466,24 @@ def _fake_call_tool(content, structured, attachments=None):
         data = (attachments or {}).get(arguments["filename"])
         if isinstance(data, str):
             return SimpleNamespace(
-                isError=True,
+                is_error=True,
                 content=[SimpleNamespace(text=data)]
                 if data != "<no content>"
                 else [],
-                structuredContent=None,
+                structured_content=None,
             )
         if data is None:
             return SimpleNamespace(
-                isError=True,
+                is_error=True,
                 content=[
                     SimpleNamespace(text="Error (not_found): gone\n")
                 ],
-                structuredContent=None,
+                structured_content=None,
             )
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Fetched")],
-            structuredContent={
+            structured_content={
                 "content_base64": base64.b64encode(data).decode()
             },
         )

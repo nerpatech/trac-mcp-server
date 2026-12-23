@@ -103,12 +103,12 @@ USER_ACTIVITY_TOOLS = [
             "call again with it as username."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "date_from": {
@@ -656,7 +656,7 @@ async def _handle_user_activity(
                 type="text", text=json.dumps(result, ensure_ascii=False)
             )
         ],
-        structuredContent=result,
+        structured_content=result,
     )
 
 

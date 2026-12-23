@@ -12,15 +12,20 @@ Note: Resources capability enables wiki page access via MCP resource protocol.
 
 import argparse
 import asyncio
+import functools
 import logging
 import sys
-from typing import TYPE_CHECKING, cast
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import TYPE_CHECKING, Annotated, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
+import jsonschema
 import mcp.server.stdio
 import mcp.types as types
-from mcp.server import NotificationOptions, Server
+from mcp.server import NotificationOptions, Server, ServerRequestContext
 from mcp.server.models import InitializationOptions
+from mcp.shared.exceptions import MCPError
+from pydantic import AnyUrl, TypeAdapter, UrlConstraints
 from pydantic_core import Url
 
 from .. import __version__
@@ -32,10 +37,12 @@ from ..config_schema import ServerConfig
 from ..core.async_utils import run_local
 from ..core.client import TracClient
 from ..instances import (
+    MISSING_REQUEST,
     IdentityRequiredError,
     InstanceNotAllowedError,
     InstanceRegistry,
     UnknownInstanceError,
+    current_request,
     load_declared_instances,
 )
 from ..instances import caller_identity as _caller_identity
@@ -49,6 +56,7 @@ from .errors import StartupError
 from .http_app import run_http
 from .lifespan import server_lifespan
 from .oidc import OidcClientCache, extract_bearer_token
+from .protocol_gate import serve_stdio
 from .resources.wiki import (
     handle_list_wiki_resource_templates,
     handle_list_wiki_resources,
@@ -77,9 +85,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Initialize server instance
 _SERVER_VERSION = format_server_version(__version__, release_sha())
-server = Server("trac-mcp-server", version=_SERVER_VERSION)
+# The ``Server`` itself is built below, after the handlers it takes.
 
 # Global instance registry (initialized in lifespan)
 _instances: InstanceRegistry | None = None
@@ -92,14 +99,6 @@ _registry: ToolRegistry | None = None
 # "OIDC per-user mode is not active" -- the normal InstanceRegistry path is
 # used unconditionally in that case, same as before this mode existed.
 _oidc_cache: OidcClientCache | None = None
-# Ticket #102: `_caller_identity` (imported above as an alias for
-# `instances.caller_identity`) is called at the two dispatch sites below
-# to resolve the in-flight HTTP request's bearer-token identity, if any.
-# It depends on the mcp SDK setting `request_context.request` for every
-# message -- see its docstring for the exact mechanism and the note to
-# re-verify this on any `mcp` version bump.
-
-
 # ---------------------------------------------------------------------------
 # Ping tool (always available, no Trac permission required)
 # ---------------------------------------------------------------------------
@@ -127,7 +126,7 @@ async def _handle_ping(
         # the dict carries everything the text does.
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
-            structuredContent={
+            structured_content={
                 "message": text,
                 "api_version": version,
                 "write_gate": write_gate,
@@ -141,7 +140,7 @@ async def _handle_ping(
                     text=f"Trac connection failed: {e}. Check TRAC_URL, TRAC_USERNAME, TRAC_PASSWORD.",
                 )
             ],
-            isError=True,
+            is_error=True,
         )
 
 
@@ -150,12 +149,12 @@ PING_SPEC = ToolSpec(
         name="ping",
         description="Test Trac MCP server connectivity and return API version",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {},
             "required": [],
@@ -266,14 +265,13 @@ async def _resolve_client(instance: str | None) -> TracClient:
                 "per-user authentication is configured -- this deployment "
                 "serves only its single configured Trac endpoint."
             )
-        try:
-            # The SDK types the request as a bare TypeVar; over HTTP it is
-            # the Starlette request, and over stdio it is None.
-            request = cast(
-                "Request | None", server.request_context.request
+        request = current_request.get()
+        if request is MISSING_REQUEST:
+            raise IdentityRequiredError(
+                "This request's HTTP request is not available, so its "
+                "access token cannot be read."
             )
-        except LookupError:
-            request = None
+        request = cast("Request | None", request)
         auth_header = (
             request.headers.get("authorization") if request else None
         )
@@ -289,7 +287,6 @@ async def _resolve_client(instance: str | None) -> TracClient:
 # ---------------------------------------------------------------------------
 
 
-@server.list_tools()
 async def handle_list_tools() -> list[types.Tool]:
     """List available Trac tools.
 
@@ -310,7 +307,6 @@ def _wiki_resources_served() -> bool:
     return get_registry().has_tool("wiki_get")
 
 
-@server.list_resources()
 async def handle_list_resources() -> list[types.Resource]:
     """List available Trac resources.
 
@@ -322,7 +318,6 @@ async def handle_list_resources() -> list[types.Resource]:
     return await handle_list_wiki_resources()
 
 
-@server.list_resource_templates()
 async def handle_list_resource_templates() -> list[
     types.ResourceTemplate
 ]:
@@ -336,7 +331,6 @@ async def handle_list_resource_templates() -> list[
     return await handle_list_wiki_resource_templates()
 
 
-@server.read_resource()  # pyright: ignore[reportArgumentType]  # MCP Url type mismatch
 async def handle_read_resource(uri: Url) -> str:
     """Read a Trac resource by URI.
 
@@ -403,7 +397,6 @@ def _instance_from_query(query: str | None) -> str | None:
     return values[0] if values else None
 
 
-@server.call_tool()
 async def handle_call_tool(
     name: str, arguments: dict | None
 ) -> types.CallToolResult:
@@ -494,6 +487,200 @@ async def handle_call_tool(
     if _oidc_cache is not None:
         return result
     return annotate(result, url, explicit)
+
+
+# ---------------------------------------------------------------------------
+# SDK adapters
+#
+# ``Server`` takes one ``(ctx, params)`` callable per method and returns
+# what it is given. These adapters give the handlers above the behaviour a
+# client saw from mcp 1.x's decorators (Trac /trac_mcp_server #343): tool
+# arguments checked against the advertised schema, a handler's exception
+# turned into a tool error result or a JSON-RPC error, and the plain
+# return values wrapped in result models.
+# ---------------------------------------------------------------------------
+
+
+# The URI type mcp 1.x validated ``resources/read`` with: same
+# normalisation, and an invalid URI is still "Invalid request parameters".
+_RESOURCE_URI = TypeAdapter(
+    Annotated[AnyUrl, UrlConstraints(host_required=False)]
+)
+
+
+def _wire_error(error: Exception) -> MCPError:
+    """The JSON-RPC error mcp 1.x answered for a handler's exception."""
+    return MCPError(code=0, message=str(error))
+
+
+def _tool_error(message: str) -> types.CallToolResult:
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=message)],
+        is_error=True,
+    )
+
+
+def _served_input_schema(name: str) -> dict | None:
+    """The input schema of ``name`` as served, or None for a tool this
+    registry does not serve: ``handle_call_tool`` answers that one
+    ``unknown_tool``, and validating first would reveal a hidden tool."""
+    for tool in get_registry().list_tools():
+        if tool.name == name:
+            return tool.input_schema
+    return None
+
+
+# Marks the lifespan state ``_run_stdio`` serves with. Anything without
+# the mark is taken for HTTP, so a missing request object fails closed.
+_STDIO_STATE = "trac_stdio"
+
+
+def _in_request_context(
+    handler: Callable[[ServerRequestContext, Any], Awaitable[Any]],
+) -> Callable[[ServerRequestContext, Any], Awaitable[Any]]:
+    """Make this request's HTTP request current while ``handler`` runs.
+
+    Every adapter below is registered through this: ``caller_identity``
+    and the OIDC client lookup read what it sets. It is the only place
+    that sets ``current_request``; see the comment there.
+    """
+
+    @functools.wraps(handler)
+    async def wrapped(ctx: ServerRequestContext, params: Any) -> Any:
+        request: Any = ctx.request
+        state = ctx.lifespan_context
+        if request is None and not (
+            isinstance(state, dict) and state.get(_STDIO_STATE)
+        ):
+            request = MISSING_REQUEST
+        token = current_request.set(request)
+        try:
+            return await handler(ctx, params)
+        finally:
+            current_request.reset(token)
+
+    wrapped.sets_current_request = True  # pyright: ignore[reportAttributeAccessIssue]
+    return wrapped
+
+
+# asyncio holds only weak references to tasks, and ``_run_stdio`` waits
+# for these.
+_running_calls: set[asyncio.Task] = set()
+
+
+async def _run_to_the_end(
+    ctx: ServerRequestContext,
+    name: str,
+    call: Coroutine[Any, Any, types.CallToolResult],
+) -> types.CallToolResult:
+    """``call``, not cancelled when the connection closes under it, so a
+    batch is not left half stored. ``notifications/cancelled`` stops it."""
+    task = asyncio.ensure_future(call)
+    _running_calls.add(task)
+    task.add_done_callback(_running_calls.discard)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # The SDK sets this before cancelling for that notification only.
+        # No public accessor; test_call_outlives_connection.py pins it.
+        if ctx.session._request_outbound.cancel_requested.is_set():  # pyright: ignore[reportAttributeAccessIssue]
+            task.cancel()
+        elif not task.done():
+            logger.info(
+                "The client of a running %s call went away; "
+                "the call runs to its end",
+                name,
+            )
+        raise
+
+
+async def _on_call_tool(
+    ctx: ServerRequestContext, params: types.CallToolRequestParams
+) -> types.CallToolResult:
+    arguments = params.arguments or {}
+    try:
+        schema = _served_input_schema(params.name)
+        if schema is not None:
+            try:
+                jsonschema.validate(instance=arguments, schema=schema)
+            except jsonschema.ValidationError as e:
+                # The text is part of the protocol with the CLI, which
+                # recognises an older daemon by it.
+                return _tool_error(
+                    f"Input validation error: {e.message}"
+                )
+        return await _run_to_the_end(
+            ctx, params.name, handle_call_tool(params.name, arguments)
+        )
+    except Exception as e:
+        return _tool_error(str(e))
+
+
+async def _on_list_tools(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListToolsResult:
+    try:
+        return types.ListToolsResult(tools=await handle_list_tools())
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_list_resources(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListResourcesResult:
+    try:
+        return types.ListResourcesResult(
+            resources=await handle_list_resources()
+        )
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_list_resource_templates(
+    ctx: ServerRequestContext,
+    params: types.PaginatedRequestParams | None,
+) -> types.ListResourceTemplatesResult:
+    try:
+        return types.ListResourceTemplatesResult(
+            resource_templates=await handle_list_resource_templates()
+        )
+    except Exception as e:
+        raise _wire_error(e) from e
+
+
+async def _on_read_resource(
+    ctx: ServerRequestContext, params: types.ReadResourceRequestParams
+) -> types.ReadResourceResult:
+    # Outside the ``try``: a pydantic error here is INVALID_PARAMS.
+    uri = _RESOURCE_URI.validate_python(params.uri)
+    try:
+        # AnyUrl has the ``scheme``/``host``/``query``/``str()`` of the
+        # ``Url`` the handler is typed with.
+        text = await handle_read_resource(cast("Url", uri))
+    except Exception as e:
+        raise _wire_error(e) from e
+    return types.ReadResourceResult(
+        contents=[
+            types.TextResourceContents(
+                uri=str(uri), text=text, mime_type="text/plain"
+            )
+        ]
+    )
+
+
+server = Server(
+    "trac-mcp-server",
+    version=_SERVER_VERSION,
+    on_list_tools=_in_request_context(_on_list_tools),
+    on_call_tool=_in_request_context(_on_call_tool),
+    on_list_resources=_in_request_context(_on_list_resources),
+    on_list_resource_templates=_in_request_context(
+        _on_list_resource_templates
+    ),
+    on_read_resource=_in_request_context(_on_read_resource),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -789,7 +976,17 @@ async def _run_stdio() -> None:
                 experimental_capabilities={},
             ),
         )
-        await server.run(read_stream, write_stream, init_options)
+        # Not ``server.run``: see ``protocol_gate``.
+        await serve_stdio(
+            server,
+            read_stream,
+            write_stream,
+            init_options,
+            {_STDIO_STATE: True},
+        )
+        # Calls still running at EOF; the process must not end under them.
+        if _running_calls:
+            await asyncio.wait(set(_running_calls))
 
 
 def build_parser() -> argparse.ArgumentParser:

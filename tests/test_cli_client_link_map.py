@@ -52,9 +52,9 @@ def sent(monkeypatch, reply):
         if "link_rewrites" in arguments:
             structured["link_rewrites_source"] = "call"
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Pulled ...")],
-            structuredContent=structured,
+            structured_content=structured,
         )
 
     monkeypatch.setattr(cli, "call_tool", _call)
@@ -190,9 +190,9 @@ def test_html_is_a_choice_and_writes_the_servers_document(
         "<body>\n<h1>P</h1>\n</body></html>\n"
     )
     reply["result"] = SimpleNamespace(
-        isError=False,
+        is_error=False,
         content=[SimpleNamespace(text="Pulled ...")],
-        structuredContent={
+        structured_content={
             "content": document,
             "version": 3,
             "format": "html",
@@ -266,14 +266,14 @@ def test_html_with_an_old_daemon_refusing_link_rewrites_is_named(
     isolated_config, sent, reply, tmp_path, capsys
 ):
     reply["result"] = SimpleNamespace(
-        isError=True,
+        is_error=True,
         content=[
             SimpleNamespace(
                 text="Input validation error: Additional properties "
                 "are not allowed ('link_rewrites' was unexpected)"
             )
         ],
-        structuredContent=None,
+        structured_content=None,
     )
     rc = _pull(tmp_path, "--format", "html", "--link-map", "/a/=/b/")
     assert rc == cli.EXIT_TOOL_ERROR
@@ -288,9 +288,9 @@ def test_html_from_a_server_that_ignores_the_map_warns_unconfirmed(
 ):
     # A server that predates #219 answers html with source "none".
     reply["result"] = SimpleNamespace(
-        isError=False,
+        is_error=False,
         content=[SimpleNamespace(text="Pulled ...")],
-        structuredContent={
+        structured_content={
             "content": "<p>x</p>",
             "version": 1,
             "format": "html",
@@ -508,9 +508,9 @@ def test_through_the_server_html_hrefs_follow_the_flags_map(
 
 def _error(text):
     return SimpleNamespace(
-        isError=True,
+        is_error=True,
         content=[SimpleNamespace(text=text)],
-        structuredContent=None,
+        structured_content=None,
     )
 
 
@@ -614,9 +614,9 @@ def test_a_reply_that_does_not_confirm_the_map_warns(
     isolated_config, sent, reply, tmp_path, capsys
 ):
     reply["result"] = SimpleNamespace(
-        isError=False,
+        is_error=False,
         content=[SimpleNamespace(text="Pulled ...")],
-        structuredContent={"content": "# P\n", "version": 1},
+        structured_content={"content": "# P\n", "version": 1},
     )
     rc = _pull(tmp_path, "--link-map", "/a/=/b/")
     assert rc == cli.EXIT_OK

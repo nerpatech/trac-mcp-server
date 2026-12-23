@@ -8,7 +8,7 @@ This guide covers installing and configuring trac-mcp-server for use with MCP cl
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11 or higher
 - Access to a Trac instance with the XML-RPC plugin enabled
 - Trac credentials (username and password)
 
@@ -87,7 +87,7 @@ trac-mcp-server supports three configuration sources: CLI flags, environment var
 | `TRAC_PASSWORD` | Yes, unless `TRAC_MCP_OIDC_RPC_URL` is set | -- | Trac password |
 | `TRAC_INSECURE` | No | `false` | Skip SSL verification (development only) |
 | `TRAC_DEBUG` | No | `false` | Enable debug logging (YAML `trac.debug`); `TRAC_DEBUG=true` beats `LOG_LEVEL`, and `LOG_LEVEL` beats YAML `trac.debug` |
-| `TRAC_MAX_PARALLEL_REQUESTS` | No | `5` | Max concurrent XML-RPC calls to Trac per server process, shared by all instances and callers (one unreachable instance can hold slots others wait for). A call waits for a slot before it starts, one cancelled or timed out while waiting sends nothing (except a `wiki_search` cache refresh: once its search has started it, it goes on and makes its read requests, at most one per client), and one that times out while running keeps its slot until its request ends. The write gate's link probes and the live-preview page fetch are not counted; `ticket_render_check`'s ticket-page fetch runs together with that tool's RPCs and is counted; `ping` is not counted, so a full queue never reads as Trac being down. A batch occupies at most N slots (queue places) at a time, so single calls from other callers interleave. Waiting for a slot has no time limit, so a write queues until one is free; a client that times out and retries without cancelling the first call can therefore post twice. On Python 3.10 the wait is not strictly first-come-first-served, so an old waiter can occasionally be passed by a newer call (production runs 3.12); and because the limit is one per process, a stalled instance can hold every slot, so calls to healthy instances queue behind it |
+| `TRAC_MAX_PARALLEL_REQUESTS` | No | `5` | Max concurrent XML-RPC calls to Trac per server process, shared by all instances and callers (one unreachable instance can hold slots others wait for). A call waits for a slot before it starts, one cancelled or timed out while waiting sends nothing (except a `wiki_search` cache refresh: once its search has started it, it goes on and makes its read requests, at most one per client), and one that times out while running keeps its slot until its request ends. The write gate's link probes and the live-preview page fetch are not counted; `ticket_render_check`'s ticket-page fetch runs together with that tool's RPCs and is counted; `ping` is not counted, so a full queue never reads as Trac being down. A batch occupies at most N slots (queue places) at a time, so single calls from other callers interleave. Waiting for a slot has no time limit, so a write queues until one is free; a client that times out and retries without cancelling the first call can therefore post twice. Because the limit is one per process, a stalled instance can hold every slot, so calls to healthy instances queue behind it |
 | `TRAC_MAX_BATCH_SIZE` | No | `500` | Max items per batch operation (1-10000) |
 | `TRAC_RPC_TIMEOUT` | No | `60` | Read timeout in seconds for XML-RPC requests (5-300) |
 | `TRAC_ALLOWED_INSTANCES` | No | -- | Comma-separated instances (`/path` on the `TRAC_URL` host, or absolute URL) the default identity may reach; unset = unrestricted. `TRAC_URL` must be on the list (ticket #110) |
@@ -335,7 +335,7 @@ For common issues and solutions, see [Troubleshooting Reference](reference/troub
 
 **Quick diagnostic steps:**
 
-1. Verify Python version: `python --version` (must be 3.10+)
+1. Verify Python version: `python --version` (must be 3.11+)
 2. Verify installation: `trac-mcp-server --version`
 3. Enable debug logging: set `TRAC_DEBUG=true` in your environment or `.env` file
 4. Check log file: `$XDG_STATE_HOME/trac-mcp-server/server.log`, or `~/.local/state/trac-mcp-server/server.log` when `XDG_STATE_HOME` is unset or not an absolute path (default location for stdio; the http transport has no log file unless `--log-file`, `LOG_FILE` or `logging.file` is set)

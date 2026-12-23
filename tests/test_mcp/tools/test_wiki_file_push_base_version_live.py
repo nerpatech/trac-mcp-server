@@ -88,7 +88,7 @@ class TestPushBaseVersionLive:
             base_version=read_at,
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         text = _text(result)
         assert "Error (version_conflict)" in text
         assert f"version {current}" in text
@@ -105,9 +105,9 @@ class TestPushBaseVersionLive:
 
         result = _push(client, name, new_body, base_version=read_at)
 
-        assert not result.isError, _text(result)
-        assert result.structuredContent["action"] == "updated"
-        assert result.structuredContent["version"] == read_at + 1
+        assert not result.is_error, _text(result)
+        assert result.structured_content["action"] == "updated"
+        assert result.structured_content["version"] == read_at + 1
         assert client.get_wiki_page(name) == new_body
 
     def test_a_base_version_for_a_deleted_page_is_not_a_create(
@@ -121,7 +121,7 @@ class TestPushBaseVersionLive:
             client, name, self.BODY + "My edit.\n", base_version=read_at
         )
 
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "Error (version_conflict)" in _text(result)
         assert "does not exist" in _text(result)
         # Not recreated: Trac either faults or answers an empty info.

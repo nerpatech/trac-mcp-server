@@ -193,7 +193,7 @@ def test_prefix_pages_after_the_tenth_match_are_still_found(
     only then applied ``prefix``: every ``Rules/`` page came later."""
     client = make_client(mock_config, store_wiki)
     result = search(client, "Source:", prefix="Rules/", limit=50)
-    assert not result.isError
+    assert not result.is_error
     assert "Found 10 wiki pages" in result.content[0].text
     assert all(n.startswith("Rules/") for n in shown_names(result))
     assert len(shown_names(result)) == 10

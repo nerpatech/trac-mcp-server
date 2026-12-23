@@ -20,9 +20,10 @@ import os
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from .config import (
@@ -38,6 +39,9 @@ from .config_loader import (
 )
 from .config_schema import build_config, require_credentials_pair
 from .core.client import TracClient
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
 logger = logging.getLogger(__name__)
 
@@ -281,54 +285,75 @@ def _parse_identity_instances(
     )
 
 
+class _MissingRequest:
+    """The type of :data:`MISSING_REQUEST`."""
+
+    def __repr__(self) -> str:
+        return "MISSING_REQUEST"
+
+
+# A request that is not from stdio and yet has no HTTP request object: the
+# caller cannot be told from any other, so it is refused.
+MISSING_REQUEST = _MissingRequest()
+
+# The HTTP request behind the MCP request being handled; None outside a
+# request and on stdio. Set ONLY by the ``on_*`` adapters' wrapper in
+# ``mcp/server.py``, from that request's own ``ctx.request``, and reset
+# when the handler returns (Trac /trac_mcp_server #343).
+#
+# NEVER set it in ASGI middleware. A session's server task is started by
+# the session's first request, and a task keeps the context it was started
+# with, so a value set there leaks the first caller's identity to every
+# later caller of that session. (mcp 2.4 copies the sending request's
+# context onto each message, which hides the leak today; that is an SDK
+# internal and nothing here may depend on it.)
+current_request: "ContextVar[Request | _MissingRequest | None]" = (
+    ContextVar("trac_mcp_current_request", default=None)
+)
+
+
 def caller_identity() -> "Identity | None":
     """The bearer-token identity of the in-flight MCP request, if any.
 
-    Reads the mcp SDK's own per-message contextvar directly
-    (``mcp.server.lowlevel.server.request_ctx`` -- the exact thing
-    ``Server.request_context`` wraps) rather than going through a
-    particular ``Server`` instance, so both ``mcp/server.py``'s tool
-    dispatch and ``mcp/tools/instances.py``'s ``list_instances`` handler
-    -- which never sees a ``Server`` object, only a ``TracClient`` -- can
-    call this the same way without a circular import between the two.
+    Reads :data:`current_request`, so ``mcp/server.py``'s tool dispatch
+    and ``mcp/tools/instances.py``'s ``list_instances`` handler -- which
+    never sees a ``Server`` object, only a ``TracClient`` -- can call this
+    the same way without a circular import between the two.
 
     Returns ``None``:
-    - outside a request (``request_ctx.get()`` raises ``LookupError`` --
-      e.g. a unit test calling a handler directly);
-    - on the ``stdio`` transport, where ``.request`` is always ``None``
-      (there is no HTTP request to carry a scope);
+    - outside a request (e.g. a unit test calling a handler directly);
+    - on the ``stdio`` transport (there is no HTTP request to carry a
+      scope);
     - over http with no bearer identity (the legacy static token, or no
       auth configured at all) -- the caller then gets the default
       instance's own configured credentials, exactly as before this
       ticket.
 
     Raises :class:`IdentityRequiredError` (Trac /trac_mcp_server #268,
-    defence in depth): over http, when identities are configured on the
-    serving app but the request carries no ``scope["trac_auth"]`` mark.
-    ``BearerAuthMiddleware`` marks every request it admits (``"static"``
-    or ``"identity"``) and 401s the rest, so an unmarked request means
-    the middleware did not run -- and handing it ``None`` would mean the
-    default credentials. The "identities are configured" fact is read
-    off ``scope["app"].state`` (set by ``build_http_app``): the request's
-    own app, so it needs no module global and cannot be stale across two
-    apps in one process, and it does not depend on the middleware that
-    is being cross-checked.
-
-    NOTE: relies on the mcp SDK setting ``request_context.request`` to
-    the Starlette ``Request`` handling the in-flight message (see
-    ``streamable_http.py``'s three
-    ``ServerMessageMetadata(request_context=request)`` call sites).
-    Re-verify this on any ``mcp`` version bump.
+    defence in depth): when a request that is not from stdio carries no
+    HTTP request object; and over http, when identities are configured on
+    the serving app but the request carries no ``scope["trac_auth"]``
+    mark. ``BearerAuthMiddleware`` marks every request it admits
+    (``"static"`` or ``"identity"``) and 401s the rest, so an unmarked
+    request means the middleware did not run -- and handing it ``None``
+    would mean the default credentials. The "identities are configured"
+    fact is read off ``scope["app"].state`` (set by ``build_http_app``):
+    the request's own app, so it needs no module global and cannot be
+    stale across two apps in one process, and it does not depend on the
+    middleware that is being cross-checked.
     """
-    from mcp.server.lowlevel.server import request_ctx
-
-    try:
-        context = request_ctx.get()
-    except LookupError:
-        return None
-    request = context.request
+    request = current_request.get()
     if request is None:
         return None
+    if isinstance(request, _MissingRequest):
+        logger.warning(
+            "Refusing a request that reached tool dispatch without its "
+            "HTTP request"
+        )
+        raise IdentityRequiredError(
+            "This request's caller cannot be established, so it is not "
+            "served with the server's default credentials."
+        )
     scope = request.scope
     if scope.get("trac_auth") is None and _identities_configured(scope):
         logger.warning(

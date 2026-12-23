@@ -113,7 +113,9 @@ def test_ids_found_missing_and_invalid():
         }
     )
 
-    result = _run(client, {"values": "#1, 2, 3, abc"}).structuredContent
+    result = _run(
+        client, {"values": "#1, 2, 3, abc"}
+    ).structured_content
 
     assert result["values_checked"] == 4
     assert result["found_count"] == 2
@@ -139,7 +141,7 @@ def test_ids_only_missing_skips_details_and_applies_scope():
             "only_missing": True,
             "query": "status!=closed",
         },
-    ).structuredContent
+    ).structured_content
 
     assert result["missing"] == ["2"]
     assert "found" not in result
@@ -164,7 +166,7 @@ def test_text_matches_whole_words_only():
 
     result = _run(
         client, {"values": "login, export", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["missing"] == ["export"]
     assert [hit["id"] for hit in result["found"]["login"]] == [5]
@@ -183,7 +185,7 @@ def _text_queries(values, match_field="keywords", tickets=None):
         _client(tickets or {}, search),
         {"values": values, "match_field": match_field},
     )
-    return queries, result.structuredContent
+    return queries, result.structured_content
 
 
 def test_text_query_escapes_separators():
@@ -299,7 +301,7 @@ def test_term_with_a_pipe_is_found_end_to_end():
     result = _run(
         _client(tickets, search),
         {"values": "foo|bar", "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
 
     assert queries == [r"summary~=foo\|bar&max=0"]
     assert [hit["id"] for hit in result["found"]["foo|bar"]] == [7]
@@ -323,7 +325,7 @@ def test_match_field_must_be_a_field_name(match_field):
 
     result = _run(client, {"values": "x", "match_field": match_field})
 
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in result.content[0].text
     assert "match_field" in result.content[0].text
     client.search_tickets.assert_not_called()
@@ -338,7 +340,7 @@ def test_match_field_must_be_a_text_field_of_the_instance(match_field):
 
     result = _run(client, {"values": "x", "match_field": match_field})
 
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert "validation_error" in text
     assert f"'{match_field}'" in text
@@ -353,7 +355,7 @@ def test_match_field_accepts_a_custom_text_field():
 
     result = _run(client, {"values": "x", "match_field": "ref"})
 
-    assert not result.isError
+    assert not result.is_error
     client.search_tickets.assert_called_once_with("ref~=x&max=0")
 
 
@@ -404,7 +406,7 @@ def test_query_may_not_override_the_chunk_in_id_mode(query, key):
 
     result = _run(client, {"values": "1", "query": query})
 
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert "validation_error" in text
     assert f"'{key}'" in text
@@ -424,7 +426,7 @@ def test_query_may_not_repeat_the_match_field_in_text_mode():
         },
     )
 
-    assert result.isError
+    assert result.is_error
     assert "'summary'" in result.content[0].text
     client.search_tickets.assert_not_called()
 
@@ -441,7 +443,7 @@ def test_query_may_use_id_in_text_mode_and_escaped_ampersand():
         },
     )
 
-    assert not result.isError
+    assert not result.is_error
     client.search_tickets.assert_called_once_with(
         r"summary~=x&max=0&id=5&status=a\&max=3&&"
     )
@@ -464,7 +466,7 @@ def test_a_failed_get_ticket_in_id_mode_is_reported_not_raised():
 
     client.get_ticket.side_effect = get_ticket
 
-    result = _run(client, {"values": "3, 2, 1, 9"}).structuredContent
+    result = _run(client, {"values": "3, 2, 1, 9"}).structured_content
 
     assert result["failed_ids"] == [2]
     assert sorted(result["found"]) == ["1", "2", "3"]
@@ -478,7 +480,7 @@ def test_a_failed_get_ticket_in_id_mode_is_reported_not_raised():
 
     only_missing = _run(
         client, {"values": "3, 2, 1, 9", "only_missing": True}
-    ).structuredContent
+    ).structured_content
     assert only_missing["found_count"] == 3
     assert only_missing["missing"] == ["9"]
 
@@ -501,7 +503,7 @@ def test_a_failed_get_ticket_in_text_mode_is_not_post_filtered():
 
     result = _run(
         client, {"values": "login", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["failed_ids"] == [6, 7]
     assert [hit["id"] for hit in result["found"]["login"]] == [5]
@@ -521,7 +523,7 @@ def test_a_ticket_in_several_text_batches_is_fetched_once():
     result = _run(
         client,
         {"values": _batched_values(30), "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
 
     assert client.search_tickets.call_count == 2
     assert sorted(
@@ -548,7 +550,7 @@ def test_load_calls_get_tickets_once_per_chunk_with_uncached_ids():
     result = _run(
         client,
         {"values": _batched_values(30), "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
 
     assert client.search_tickets.call_count == 2
     assert [c.args[0] for c in client.get_tickets.call_args_list] == [
@@ -578,9 +580,9 @@ def test_a_get_tickets_that_raises_is_reported_not_raised():
         client,
         {"values": "x, z", "match_field": "summary"},
     )
-    result = outcome.structuredContent
+    result = outcome.structured_content
 
-    assert not outcome.isError
+    assert not outcome.is_error
     assert result["failed_ids"] == [5, 6]
     assert result["unresolved"] == ["x", "z"]
     assert client.get_tickets.call_count == 1
@@ -590,7 +592,7 @@ def test_a_get_tickets_that_raises_in_id_mode_is_reported_not_raised():
     client = _client({1: {"summary": "One"}, 2: {"summary": "Two"}})
     client.get_tickets.side_effect = RuntimeError("boom")
 
-    result = _run(client, {"values": "1, 2"}).structuredContent
+    result = _run(client, {"values": "1, 2"}).structured_content
 
     assert result["failed_ids"] == [1, 2]
     assert result["found"]["1"] == {
@@ -609,12 +611,12 @@ def test_load_fetches_in_chunks_of_the_batch_size():
 
     result = _run(client, {"values": _id_mode_values(120)})
 
-    assert not result.isError
+    assert not result.is_error
     calls = [c.args[0] for c in client.get_tickets.call_args_list]
     assert [len(c) for c in calls] == [50, 50, 20]
     assert sorted(i for c in calls for i in c) == list(range(1, 121))
-    assert result.structuredContent["failed_ids"] == []
-    assert result.structuredContent["found_count"] == 120
+    assert result.structured_content["failed_ids"] == []
+    assert result.structured_content["found_count"] == 120
 
 
 def test_a_chunk_that_raises_fails_only_its_own_ids(caplog):
@@ -632,11 +634,11 @@ def test_a_chunk_that_raises_fails_only_its_own_ids(caplog):
     with caplog.at_level("WARNING"):
         result = _run(client, {"values": _id_mode_values(120)})
 
-    assert not result.isError
-    assert result.structuredContent["failed_ids"] == list(
+    assert not result.is_error
+    assert result.structured_content["failed_ids"] == list(
         range(51, 101)
     )
-    found = result.structuredContent["found"]
+    found = result.structured_content["found"]
     assert found["1"]["summary"] == "T1"
     assert found["120"]["summary"] == "T120"
     assert "summary" not in found["75"]
@@ -660,7 +662,7 @@ def test_a_malformed_get_tickets_entry_counts_as_failed():
 
     result = _run(
         client, {"values": "x", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["failed_ids"] == [6, 7]
     assert [hit["id"] for hit in result["found"]["x"]] == [5]
@@ -673,7 +675,7 @@ def test_a_failed_ticket_is_not_retried_within_the_call():
     result = _run(
         client,
         {"values": _batched_values(30), "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
 
     assert client.get_ticket.call_count == 1
     assert result["failed_ids"] == [5]
@@ -693,7 +695,7 @@ def test_unmatched_value_with_a_failed_candidate_is_unresolved():
 
     result = _run(
         client, {"values": "login, export", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["unresolved"] == ["export"]
     assert result["missing"] == []
@@ -723,7 +725,7 @@ def test_unresolved_is_per_batch_and_omitted_when_empty():
     result = _run(
         client,
         {"values": _batched_values(16), "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
 
     assert result["unresolved"] == [f"v{i}" for i in range(15)]
     assert result["missing"] == ["v15"]
@@ -732,7 +734,7 @@ def test_unresolved_is_per_batch_and_omitted_when_empty():
     clean = _run(
         _client(tickets, lambda q: [6]),
         {"values": "z", "match_field": "summary"},
-    ).structuredContent
+    ).structured_content
     assert "unresolved" not in clean
     assert clean["missing"] == ["z"]
 
@@ -744,7 +746,7 @@ def test_a_requested_url_field_cannot_replace_the_url():
 
     result = _run(
         client, {"values": "4", "fields": "url,summary"}
-    ).structuredContent
+    ).structured_content
 
     hit = result["found"]["4"]
     assert hit["url"] == "https://trac.example/proj/ticket/4"
@@ -754,7 +756,7 @@ def test_a_requested_url_field_cannot_replace_the_url():
 def test_unset_fields_are_empty_strings_not_null():
     client = _client({1: {"summary": "First", "status": None}})
 
-    result = _run(client, {"values": "1"}).structuredContent
+    result = _run(client, {"values": "1"}).structured_content
 
     assert result["found"]["1"]["status"] == ""
 
@@ -766,7 +768,7 @@ def test_text_mode_unset_match_field_is_empty_not_the_word_none():
 
     result = _run(
         client, {"values": "none", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["missing"] == ["none"]
 
@@ -776,7 +778,7 @@ def test_a_requested_id_field_does_not_blank_the_id():
 
     result = _run(
         client, {"values": "4", "fields": "id,summary"}
-    ).structuredContent
+    ).structured_content
 
     assert result["found"]["4"] == {
         "id": 4,
@@ -790,8 +792,8 @@ def test_numbers_are_ascii_decimal_with_at_most_one_hash():
 
     result = _run(client, {"values": "1, 2, ², ##5, #, ١"})
 
-    assert not result.isError
-    out = result.structuredContent
+    assert not result.is_error
+    out = result.structured_content
     assert out["not_a_ticket_number"] == ["²", "##5", "#", "١"]
     assert out["found_count"] == 2
     client.search_tickets.assert_called_once_with("id=1|2&max=0")
@@ -804,8 +806,8 @@ def test_long_digit_strings_are_not_ticket_numbers(digits):
 
     result = _run(client, {"values": f"1, {long}, #{long}"})
 
-    assert not result.isError
-    out = result.structuredContent
+    assert not result.is_error
+    out = result.structured_content
     assert out["not_a_ticket_number"] == [long, f"#{long}"]
     assert out["found_count"] == 1
     client.search_tickets.assert_called_once_with("id=1&max=0")
@@ -814,7 +816,7 @@ def test_long_digit_strings_are_not_ticket_numbers(digits):
 def test_eighteen_digits_is_still_a_ticket_number():
     client = _client({}, lambda q: [])
 
-    result = _run(client, {"values": "9" * 18}).structuredContent
+    result = _run(client, {"values": "9" * 18}).structured_content
 
     assert "not_a_ticket_number" not in result
     assert result["missing"] == ["9" * 18]
@@ -823,7 +825,7 @@ def test_eighteen_digits_is_still_a_ticket_number():
 def test_empty_json_list_is_an_empty_values_error():
     result = _run(_client({}), {"values": "[]"})
 
-    assert result.isError
+    assert result.is_error
     assert "values is empty" in result.content[0].text
 
 
@@ -832,7 +834,7 @@ def test_each_hit_carries_the_ticket_url_in_text_mode():
 
     result = _run(
         client, {"values": "login", "match_field": "summary"}
-    ).structuredContent
+    ).structured_content
 
     assert (
         result["found"]["login"][0]["url"]
@@ -843,5 +845,5 @@ def test_each_hit_carries_the_ticket_url_in_text_mode():
 def test_empty_values_is_a_validation_error():
     result = _run(_client({}), {"values": " , "})
 
-    assert result.isError
+    assert result.is_error
     assert "values is empty" in result.content[0].text

@@ -38,12 +38,12 @@ MILESTONE_TOOLS = [
             "Requires MILESTONE_VIEW permission."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "prefix": {
@@ -69,12 +69,12 @@ MILESTONE_TOOLS = [
         name="milestone_get",
         description="Get milestone details by name. Returns name, due date, completion date, and description as stored: TracWiki, byte-for-byte. Requires MILESTONE_VIEW permission.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -89,12 +89,12 @@ MILESTONE_TOOLS = [
         name="milestone_create",
         description="Create a new milestone. Requires TICKET_ADMIN permission. Attributes: due (ISO 8601 date), completed (ISO 8601 date or 0), description (string).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -127,12 +127,12 @@ MILESTONE_TOOLS = [
         name="milestone_update",
         description="Update an existing milestone. Requires TICKET_ADMIN permission. Attributes: due (ISO 8601 date), completed (ISO 8601 date or 0), description (string).",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -165,12 +165,12 @@ MILESTONE_TOOLS = [
         name="milestone_delete",
         description="Delete a milestone by name. Requires TICKET_ADMIN permission. Warning: This cannot be undone.",
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=False,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "name": {
@@ -210,7 +210,7 @@ async def _handle_list(
         )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text)],
-            structuredContent={"milestones": []},
+            structured_content={"milestones": []},
         )
 
     if not details:
@@ -221,7 +221,7 @@ async def _handle_list(
                     type="text", text="\n".join(milestones)
                 )
             ],
-            structuredContent={"milestones": milestones},
+            structured_content={"milestones": milestones},
         )
 
     loaded = (
@@ -290,7 +290,7 @@ async def _handle_list(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent={
+        structured_content={
             "milestones": [name for name, _ in listed],
             "details": rows,
             "failed": failed,
@@ -359,7 +359,7 @@ async def _handle_get(
                 type="text", text="\n".join(response_lines)
             )
         ],
-        structuredContent=milestone_json,
+        structured_content=milestone_json,
     )
 
 

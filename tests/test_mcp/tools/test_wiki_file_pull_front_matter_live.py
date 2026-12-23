@@ -49,8 +49,8 @@ def test_pull_front_matter_names_the_page_and_push_refuses_it():
             )
         )
 
-        assert not pulled.isError, pulled.content
-        content = pulled.structuredContent["content"]
+        assert not pulled.is_error, pulled.content
+        content = pulled.structured_content["content"]
         assert content.startswith("---\n"), content[:200]
         raw, rest = split_front_matter(content)
         meta = yaml.safe_load(raw)
@@ -73,7 +73,7 @@ def test_pull_front_matter_names_the_page_and_push_refuses_it():
             )
         )
 
-        assert refused.isError
+        assert refused.is_error
         assert "validation_error" in refused.content[0].text
         assert client.get_wiki_page_info(page)["version"] == version
 
@@ -90,7 +90,7 @@ def test_pull_front_matter_names_the_page_and_push_refuses_it():
             )
         )
 
-        assert not forced.isError, forced.content
+        assert not forced.is_error, forced.content
         assert client.get_wiki_page_info(page)["version"] == version + 1
         assert "trac_page" not in client.get_wiki_page(page)
     finally:

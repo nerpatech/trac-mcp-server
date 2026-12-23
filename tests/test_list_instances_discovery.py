@@ -144,7 +144,7 @@ class TestDiscoveryOffTheLoop:
 
         result = asyncio.run(scenario())
 
-        assert "discovered" in result.structuredContent
+        assert "discovered" in result.structured_content
         # A blocked loop would have ticked once (before the scrape) and
         # once after; a free one ticks about every 0.05 s through 0.3 s.
         assert len(ticks) >= 4, ticks
@@ -183,7 +183,7 @@ class TestSessionReadOnTheWorkerThread:
 
         loop_thread, result = asyncio.run(scenario())
 
-        assert "discovered" in result.structuredContent
+        assert "discovered" in result.structured_content
         assert reads, "the client's session was never read"
         assert loop_thread not in reads, (reads, loop_thread)
         assert reads == fetched_on
@@ -203,7 +203,7 @@ class TestDiscoveryUsesTheClientSession:
 
         session.get.assert_called_once_with(HOST, timeout=(10, 10))
         assert {
-            e["path"] for e in result.structuredContent["discovered"]
+            e["path"] for e in result.structured_content["discovered"]
         } == {
             "/trac_mcp_server",
             "/bcs",
@@ -293,7 +293,7 @@ class TestDiscoveryForAScopedCaller:
             base64.b64decode(sent[0].headers["Authorization"][6:])
             == b"cloud_rpc:cloud-pw"
         )
-        structured = result.structuredContent
+        structured = result.structured_content
         assert [e["path"] for e in structured["discovered"]] == [
             "/trac_test"
         ]

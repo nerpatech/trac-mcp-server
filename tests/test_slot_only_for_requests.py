@@ -498,7 +498,7 @@ async def test_parsing_a_rendered_page_holds_no_slot(
     finally:
         gate.release()
     result = await done(task)
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
 
 
 # -- live ---------------------------------------------------------------
@@ -528,4 +528,4 @@ async def test_a_live_search_splitting_holds_no_slot(monkeypatch):
     finally:
         gate.release()
     result = await asyncio.wait_for(task, GATE_TIMEOUT)
-    assert not result.isError, result.content
+    assert not result.is_error, result.content

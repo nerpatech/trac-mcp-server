@@ -924,9 +924,9 @@ class TestUsingLine:
     ):
         async def _ok(url, token, name, arguments):
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="ok")],
-                structuredContent={"description": "d"},
+                structured_content={"description": "d"},
             )
 
         monkeypatch.setattr(cli, "call_tool", _ok)
@@ -1714,7 +1714,7 @@ class TestExitSentOutcomeUnknown:
         after the calls answered."""
         import contextlib
 
-        import httpx
+        import httpx2
 
         calls: list[str] = []
 
@@ -1722,22 +1722,25 @@ class TestExitSentOutcomeUnknown:
             async def call_tool(self, name, arguments):
                 calls.append(name)
                 if name == fail_on:
-                    raise error or httpx.ReadError("connection reset")
+                    raise error or httpx2.ReadError("connection reset")
                 return SimpleNamespace(
-                    isError=False,
+                    is_error=False,
                     content=[
                         SimpleNamespace(text="Created ticket #9: s")
                     ],
-                    structuredContent={"_ts": "1", "comment_number": 3},
+                    structured_content={
+                        "_ts": "1",
+                        "comment_number": 3,
+                    },
                 )
 
         @contextlib.asynccontextmanager
         async def _open(url, token):
             if fail_open:
-                raise httpx.ConnectError("refused")
+                raise httpx2.ConnectError("refused")
             yield _Session()
             if fail_on_exit:
-                raise httpx.ReadError("stream reset at teardown")
+                raise httpx2.ReadError("stream reset at teardown")
 
         monkeypatch.setattr(cli, "_mcp_session", _open)
         return calls
@@ -1847,12 +1850,12 @@ class TestExitSentOutcomeUnknown:
     def test_a_refused_write_request_stays_3(
         self, tmp_path, monkeypatch, status
     ):
-        import httpx
+        import httpx2
 
-        response = httpx.Response(
-            status, request=httpx.Request("POST", "http://x/mcp")
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "http://x/mcp")
         )
-        error = httpx.HTTPStatusError(
+        error = httpx2.HTTPStatusError(
             "refused", request=response.request, response=response
         )
         self._session(monkeypatch, fail_on="ticket_create", error=error)
@@ -1862,29 +1865,16 @@ class TestExitSentOutcomeUnknown:
     def test_a_proxy_error_after_the_send_is_5(
         self, tmp_path, monkeypatch, status
     ):
-        import httpx
+        import httpx2
 
-        response = httpx.Response(
-            status, request=httpx.Request("POST", "http://x/mcp")
+        response = httpx2.Response(
+            status, request=httpx2.Request("POST", "http://x/mcp")
         )
-        error = httpx.HTTPStatusError(
+        error = httpx2.HTTPStatusError(
             "bad gateway", request=response.request, response=response
         )
         self._session(monkeypatch, fail_on="ticket_create", error=error)
         assert self._create(tmp_path) == cli.EXIT_SENT_OUTCOME_UNKNOWN
-
-    def test_the_sdks_session_terminated_stays_3(
-        self, tmp_path, monkeypatch
-    ):
-        # What the SDK raises for a 404 on a request.
-        from mcp.shared.exceptions import McpError
-        from mcp.types import ErrorData
-
-        error = McpError(
-            ErrorData(code=32600, message="Session terminated")
-        )
-        self._session(monkeypatch, fail_on="ticket_create", error=error)
-        assert self._create(tmp_path) == cli.EXIT_CONNECT_ERROR
 
     def test_a_failure_before_the_write_is_sent_stays_3(
         self, tmp_path, monkeypatch, capsys
@@ -1928,9 +1918,9 @@ class TestExitSentOutcomeUnknown:
         class _Session:
             async def call_tool(self, name, arguments):
                 return SimpleNamespace(
-                    isError=True,
+                    is_error=True,
                     content=[SimpleNamespace(text="Error (x): no")],
-                    structuredContent={},
+                    structured_content={},
                 )
 
         @contextlib.asynccontextmanager
@@ -2426,7 +2416,7 @@ class TestRealSubstrate:
                     {"page_name": "P", "file_path": str(secret)},
                 )
             )
-        assert result.isError is True
+        assert result.is_error is True
         assert "file_access is 'off'" in result.content[0].text
         assert trac.pages == {}
 
@@ -2440,9 +2430,9 @@ def test_inline_payloads_never_carry_a_path(tmp_path, monkeypatch):
     async def _record(url, token, name, arguments):
         sent.append((name, arguments))
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="ok")],
-            structuredContent={},
+            structured_content={},
         )
 
     monkeypatch.setattr(cli, "call_tool", _record)
@@ -2488,9 +2478,9 @@ def _recording_call_tool(monkeypatch):
     async def _record(url, token, name, arguments):
         sent.append((name, arguments))
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Created page P")],
-            structuredContent={},
+            structured_content={},
         )
 
     monkeypatch.setattr(cli, "call_tool", _record)
@@ -2966,8 +2956,8 @@ def test_live_ticket_comment_edit_long_body_and_expect_file(
                             },
                         )
                     )
-                    ts = (got.structuredContent or {}).get("_ts")
-                    if got.isError:
+                    ts = (got.structured_content or {}).get("_ts")
+                    if got.is_error:
                         left = "ticket_get returned an error"
                     elif not ts:
                         left = "ticket_get returned no _ts"
@@ -2984,7 +2974,7 @@ def test_live_ticket_comment_edit_long_body_and_expect_file(
                                 },
                             )
                         )
-                        if deleted.isError:
+                        if deleted.is_error:
                             left = "ticket_delete returned an error"
                 except Exception as exc:
                     left = f"{type(exc).__name__}: {exc}"
@@ -3057,9 +3047,9 @@ def test_result_without_payload_is_a_tool_error(
 ):
     async def _old_server(url, token, name, arguments):
         return SimpleNamespace(
-            isError=False,
+            is_error=False,
             content=[SimpleNamespace(text="Pulled ...")],
-            structuredContent=None,
+            structured_content=None,
         )
 
     monkeypatch.setattr(cli, "call_tool", _old_server)
@@ -3345,9 +3335,9 @@ class TestTicketBodies:
         async def _record(url, token, name, arguments):
             sent.append((name, arguments))
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="Created ticket #9: S")],
-                structuredContent=None,
+                structured_content=None,
             )
 
         monkeypatch.setattr(cli, "call_tool", _record)
@@ -3637,9 +3627,9 @@ class TestTicketBodies:
                 },
             }.get(name, {})
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="ok")],
-                structuredContent=structured,
+                structured_content=structured,
             )
 
         monkeypatch.setattr(cli, "call_tool", _record)
@@ -3692,9 +3682,9 @@ class TestTicketCommentNumberFromServer:
                 },
             }[name]
             return SimpleNamespace(
-                isError=False,
+                is_error=False,
                 content=[SimpleNamespace(text="ok")],
-                structuredContent=structured,
+                structured_content=structured,
             )
 
         monkeypatch.setattr(cli, "call_tool", _record)
@@ -3954,9 +3944,9 @@ class TestTicketCommentEdit:
                 else:
                     structured = {"changelog": item}
             return SimpleNamespace(
-                isError=is_error,
+                is_error=is_error,
                 content=[SimpleNamespace(text=text)],
-                structuredContent=structured,
+                structured_content=structured,
             )
 
         monkeypatch.setattr(cli, "call_tool", _record)

@@ -50,8 +50,8 @@ def test_pull_markdown_is_trac_rendered_html_translated():
     try:
         result = asyncio.run(_handle_pull(client, {"page_name": page}))
 
-        assert not result.isError, result.content
-        sc = result.structuredContent
+        assert not result.is_error, result.content
+        sc = result.structured_content
         assert sc["format"] == "markdown"
         assert sc["converted"] is True
         assert (
@@ -70,8 +70,8 @@ def test_pull_markdown_is_trac_rendered_html_translated():
                 client, {"page_name": page, "format": "tracwiki"}
             )
         )
-        assert raw.structuredContent["content"] == _BODY
-        assert raw.structuredContent["warnings"] == []
+        assert raw.structured_content["content"] == _BODY
+        assert raw.structured_content["warnings"] == []
     finally:
         try:
             client.delete_wiki_page(page)

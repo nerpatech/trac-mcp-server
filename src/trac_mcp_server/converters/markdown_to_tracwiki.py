@@ -1062,8 +1062,7 @@ def _link_forms_at_uncached(
 #     InterTrac prefix makes a link (measured: an unknown prefix renders as
 #     text) and known prefixes are short, so a longer run left bare still
 #     renders as text; the bound caps the lazy prefix against the hex run.
-# Possessive quantifiers would also work but need Python 3.11, and
-# pyproject allows 3.10; an id run is followed by a character that is
+# No possessive quantifiers: an id run is followed by a character that is
 # never part of an id, so backtracking into it fails at once.
 _NUMERIC_BRACKET_LINK_RE = re.compile(
     r"\[[A-Za-z.+-]{0,32}?[^\S\n]*"

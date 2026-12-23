@@ -122,7 +122,7 @@ class TestResourcesFollowWikiGet:
     def test_list_resource_templates(self, serve, client, filt, served):
         serve(**filt)
         templates = asyncio.run(handle_list_resource_templates())
-        assert [t.uriTemplate for t in templates] == (
+        assert [t.uri_template for t in templates] == (
             ["trac://wiki/{page_name}"] if served else []
         )
 
@@ -164,9 +164,9 @@ class TestPageTemplate:
         assert not any("{" in str(r.uri) for r in resources)
         assert len(templates) == 1
         template = templates[0]
-        assert template.uriTemplate == "trac://wiki/{page_name}"
+        assert template.uri_template == "trac://wiki/{page_name}"
         assert template.name == "Wiki Page"
-        assert template.mimeType == "text/plain"
+        assert template.mime_type == "text/plain"
         assert "TracWiki" in template.description
         assert "version=" in template.description
 
@@ -381,7 +381,7 @@ def test_wiki_file_pull_formats_under_each_shipped_profile(
         return
     handler.assert_not_called()
     assert not client.method_calls
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert text.startswith("Error (permission_denied): ")
     assert "wiki_file_pull format=" in text
@@ -444,7 +444,7 @@ def test_user_activity_include_wiki_under_each_shipped_profile(
         return
     handler.assert_not_called()
     assert not client.method_calls
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert text.startswith("Error (permission_denied): ")
     assert "user_activity include_wiki=true" in text
@@ -477,7 +477,7 @@ def _synthetic(
         tool=types.Tool(
             name="synth",
             description="d",
-            inputSchema={
+            input_schema={
                 "type": "object",
                 "properties": {
                     "mode": {"type": "string", "default": "rich"},
@@ -508,7 +508,7 @@ class TestArgumentPermissionsRule:
     def test_value_from_the_call_is_refused(self):
         spec, handler = _synthetic(RULE)
         result, client = _call(spec, self.ALLOWED, {"mode": "rich"})
-        assert result.isError
+        assert result.is_error
         assert "permission_denied" in result.content[0].text
         assert (
             "synth mode=rich needs TICKET_VIEW"
@@ -520,7 +520,7 @@ class TestArgumentPermissionsRule:
     def test_value_from_the_schema_default_is_refused(self):
         spec, handler = _synthetic(RULE)
         result, _ = _call(spec, self.ALLOWED, {})
-        assert result.isError
+        assert result.is_error
         assert (
             "synth mode=rich needs TICKET_VIEW"
             in result.content[0].text
@@ -530,7 +530,7 @@ class TestArgumentPermissionsRule:
     def test_none_arguments_use_the_default_too(self):
         spec, handler = _synthetic(RULE)
         result, _ = _call(spec, self.ALLOWED, None)
-        assert result.isError
+        assert result.is_error
         handler.assert_not_called()
 
     def test_value_without_a_rule_is_dispatched(self):
@@ -543,7 +543,7 @@ class TestArgumentPermissionsRule:
         spec, handler = _synthetic(RULE)
         result, _ = _call(spec, self.ALLOWED, {"other": "rich"})
         # mode omitted -> default "rich" is still refused ...
-        assert result.isError
+        assert result.is_error
         spec2, handler2 = _synthetic({("other", "x"): frozenset({"T"})})
         result, _ = _call(spec2, self.ALLOWED, {"mode": "rich"})
         assert result == "dispatched"
@@ -589,7 +589,7 @@ def test_the_package_exports_the_template_names():
 
     assert "WIKI_RESOURCE_TEMPLATES" in resources.__all__
     assert "handle_list_wiki_resource_templates" in resources.__all__
-    assert [t.uriTemplate for t in WIKI_RESOURCE_TEMPLATES] == [
+    assert [t.uri_template for t in WIKI_RESOURCE_TEMPLATES] == [
         "trac://wiki/{page_name}"
     ]
     assert asyncio.run(handle_list_wiki_resource_templates()) == (

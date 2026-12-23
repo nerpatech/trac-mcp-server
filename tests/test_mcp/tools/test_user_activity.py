@@ -218,7 +218,7 @@ class FakeClient:
 
 def call(client, **args):
     result = asyncio.run(HANDLER(client, args))
-    return result.structuredContent
+    return result.structured_content
 
 
 def test_activities_of_one_day(stamps):
@@ -416,7 +416,7 @@ def test_unknown_user_and_bad_dates():
         },
     ):
         result = asyncio.run(HANDLER(client, args))
-        assert result.isError, args
+        assert result.is_error, args
 
 
 @pytest.mark.parametrize(
@@ -536,7 +536,7 @@ def test_period_and_dates_out_of_range():
         result = asyncio.run(
             HANDLER(client, {**args, "username": "alice"})
         )
-        assert result.isError, args
+        assert result.is_error, args
         assert "validation_error" in result.content[0].text, args
     # 92 days pass, 93 do not.
     ok = call(
@@ -555,7 +555,7 @@ def test_period_and_dates_out_of_range():
             },
         )
     )
-    assert too_long.isError
+    assert too_long.is_error
     assert ok["username"] == "alice"
 
 
@@ -576,7 +576,7 @@ def test_username_with_query_syntax_is_refused(name):
     result = asyncio.run(
         HANDLER(client, {"date_from": "2026-11-05", "username": name})
     )
-    assert result.isError and client.queries == []
+    assert result.is_error and client.queries == []
 
 
 def case_client():

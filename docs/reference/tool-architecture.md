@@ -110,7 +110,7 @@ TICKET_READ_TOOLS = [
     types.Tool(
         name="ticket_search",
         description="Search tickets with filtering...",
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": { ... },
             "required": [],
@@ -131,7 +131,7 @@ async def _handle_search(client: TracClient, args: dict) -> types.CallToolResult
     # ... validate, call client, build response
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=response_text)],
-        structuredContent=structured_data,
+        structured_content=structured_data,
     )
 ```
 
@@ -322,7 +322,7 @@ Error responses follow a consistent structure:
 ```python
 CallToolResult(
     content=[TextContent(text="Error (error_type): message\n\nAction: corrective action")],
-    isError=True,
+    is_error=True,
 )
 ```
 

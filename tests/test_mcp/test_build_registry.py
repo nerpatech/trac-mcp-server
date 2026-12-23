@@ -40,7 +40,7 @@ def test_read_only_reaches_the_registry(capsys):
     assert "ticket_get" in names
     assert "ticket_update" not in names
     assert all(
-        spec.tool.annotations.readOnlyHint
+        spec.tool.annotations.read_only_hint
         for spec in SPECS
         if spec.tool.name in names
     )
@@ -85,7 +85,7 @@ def test_each_filter_reports_its_own_count(capsys):
     )
     err = capsys.readouterr().err
     read_only_count = len(
-        [s for s in SPECS if s.tool.annotations.readOnlyHint]
+        [s for s in SPECS if s.tool.annotations.read_only_hint]
     )
     assert f"Read-only mode: {read_only_count} of {len(SPECS)}" in err
     assert "Permissions file: perms.txt (" in err
@@ -213,7 +213,7 @@ _SERVED = {spec.tool.name for spec in ALL_SPECS}
 _READ_ONLY = {
     spec.tool.name
     for spec in ALL_SPECS
-    if spec.tool.annotations.readOnlyHint
+    if spec.tool.annotations.read_only_hint
 }
 
 

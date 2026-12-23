@@ -31,9 +31,9 @@ class TestSystemTools(unittest.TestCase):
         """Test get_server_time has empty schema (no parameters)."""
         get_tool = SYSTEM_TOOLS[0]
 
-        self.assertEqual(get_tool.inputSchema["type"], "object")
-        self.assertEqual(get_tool.inputSchema["properties"], {})
-        self.assertEqual(get_tool.inputSchema["required"], [])
+        self.assertEqual(get_tool.input_schema["type"], "object")
+        self.assertEqual(get_tool.input_schema["properties"], {})
+        self.assertEqual(get_tool.input_schema["required"], [])
 
 
 class TestGetServerTimeHandler(unittest.TestCase):
@@ -64,12 +64,12 @@ class TestGetServerTimeHandler(unittest.TestCase):
         )
 
         self.assertTrue(hasattr(result, "content"))
-        self.assertTrue(hasattr(result, "structuredContent"))
+        self.assertTrue(hasattr(result, "structured_content"))
 
         text_content = result.content[0].text
         self.assertIn("Server time:", text_content)
 
-        structured = result.structuredContent
+        structured = result.structured_content
         self.assertEqual(
             structured["server_time"], "2026-08-17T17:06:07+00:00"
         )
@@ -99,7 +99,7 @@ class TestGetServerTimeHandler(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("Error", result.content[0].text)
         self.assertIn("Date header", result.content[0].text)
 

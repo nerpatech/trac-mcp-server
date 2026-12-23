@@ -40,7 +40,7 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
             if t.name == "ticket_batch_create"
         )
         self.assertEqual(tool.name, "ticket_batch_create")
-        schema = tool.inputSchema
+        schema = tool.input_schema
         self.assertEqual(schema["required"], ["tickets"])
         tickets_prop = schema["properties"]["tickets"]
         self.assertEqual(tickets_prop["type"], "array")
@@ -58,7 +58,7 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
             if t.name == "ticket_batch_delete"
         )
         self.assertEqual(tool.name, "ticket_batch_delete")
-        schema = tool.inputSchema
+        schema = tool.input_schema
         self.assertEqual(schema["required"], ["tickets"])
         self.assertNotIn("ticket_ids", schema["properties"])
         prop = schema["properties"]["tickets"]
@@ -87,7 +87,7 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
             if t.name == "ticket_batch_update"
         )
         self.assertEqual(tool.name, "ticket_batch_update")
-        schema = tool.inputSchema
+        schema = tool.input_schema
         self.assertEqual(schema["required"], ["updates"])
         updates_prop = schema["properties"]["updates"]
         self.assertEqual(updates_prop["type"], "array")
@@ -105,7 +105,9 @@ class TestTicketBatchToolSchemas(unittest.TestCase):
             for t in TICKET_BATCH_TOOLS
             if t.name == "ticket_batch_update"
         )
-        item_schema = tool.inputSchema["properties"]["updates"]["items"]
+        item_schema = tool.input_schema["properties"]["updates"][
+            "items"
+        ]
         props = item_schema["properties"]
         self.assertEqual(props["action"]["type"], "string")
         self.assertIn(
@@ -172,7 +174,7 @@ class TestHandleBatchCreate(unittest.TestCase):
             self.assertIsInstance(result, types.CallToolResult)
             self.assertIn("3/3 succeeded", result.content[0].text)
             self.assertIn("0 failed", result.content[0].text)
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 3)
             self.assertEqual(sc["failed_count"], 0)
             self.assertEqual(len(sc["created"]), 3)
@@ -229,7 +231,7 @@ class TestHandleBatchCreate(unittest.TestCase):
             completed, ["Ticket A", "Ticket B", "Ticket C"]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["succeeded"], 3)
         self.assertEqual(
             [(c["summary"], c["id"]) for c in sc["created"]],
@@ -270,7 +272,7 @@ class TestHandleBatchCreate(unittest.TestCase):
             self.assertIsInstance(result, types.CallToolResult)
             self.assertIn("1/2 succeeded", result.content[0].text)
             self.assertIn("1 failed", result.content[0].text)
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 1)
             self.assertEqual(sc["failed_count"], 1)
             self.assertEqual(len(sc["created"]), 1)
@@ -283,7 +285,7 @@ class TestHandleBatchCreate(unittest.TestCase):
         result = asyncio.run(_handle_batch_create(self.mock_client, {}))
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
         self.assertIn(
             "tickets list is required", result.content[0].text
@@ -296,7 +298,7 @@ class TestHandleBatchCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
 
     def test_batch_create_exceeds_max_batch_size(self):
@@ -311,7 +313,7 @@ class TestHandleBatchCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
         self.assertIn(
             "Batch size 3 exceeds maximum 2", result.content[0].text
@@ -339,7 +341,7 @@ class TestHandleBatchCreate(unittest.TestCase):
                 )
             )
 
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 1)
             self.assertEqual(sc["failed_count"], 1)
             self.assertEqual(
@@ -368,7 +370,7 @@ class TestHandleBatchCreate(unittest.TestCase):
                 )
             )
 
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 1)
             self.assertEqual(sc["failed_count"], 1)
             self.assertEqual(
@@ -460,7 +462,7 @@ class TestHandleBatchDelete(unittest.TestCase):
 
         self.assertIsInstance(result, types.CallToolResult)
         self.assertIn("3/3 succeeded", result.content[0].text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["succeeded"], 3)
         self.assertEqual(sc["failed_count"], 0)
         self.assertEqual(sc["deleted"], [1, 2, 3])
@@ -476,7 +478,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             ]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["deleted"], [1, 3])
         self.assertEqual(sc["succeeded"], 2)
         self.assertEqual(sc["failed_count"], 1)
@@ -490,7 +492,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             [{"ticket_id": 1}, {"ticket_id": 2, "base_ts": "200"}]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["deleted"], [2])
         self.assertEqual(sc["failed"][0]["id"], 1)
         self.assertIn("base_ts", sc["failed"][0]["error"])
@@ -507,7 +509,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             [5, {"base_ts": "1"}, {"ticket_id": 2, "base_ts": "200"}]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["deleted"], [2])
         self.assertEqual(sc["failed_count"], 2)
         self.assertEqual([f["id"] for f in sc["failed"]], [None, None])
@@ -522,7 +524,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             ]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["deleted"], [1])
         self.assertEqual(sc["failed"][0]["id"], 99)
         self.assertNotIn(99, self._deleted_ids())
@@ -537,7 +539,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             ]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["deleted"], [1])
         self.assertEqual(sc["failed"][0]["id"], 2)
         self.assertIn("was NOT deleted", sc["failed"][0]["error"])
@@ -560,7 +562,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             ]
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["succeeded"], 2)
         self.assertEqual(sc["failed_count"], 1)
         self.assertEqual(sc["deleted"], [1, 3])
@@ -570,14 +572,14 @@ class TestHandleBatchDelete(unittest.TestCase):
         """Missing tickets returns validation error."""
         result = asyncio.run(_handle_batch_delete(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
 
     def test_batch_delete_empty_list(self):
         """Empty tickets list returns validation error."""
         result = self._run([])
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
         self.assertIn("tickets", result.content[0].text)
 
@@ -588,7 +590,7 @@ class TestHandleBatchDelete(unittest.TestCase):
             [{"ticket_id": i, "base_ts": "1"} for i in (1, 2, 3)]
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn(
             "Batch size 3 exceeds maximum 2", result.content[0].text
         )
@@ -626,7 +628,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
 
             self.assertIsInstance(result, types.CallToolResult)
             self.assertIn("2/2 succeeded", result.content[0].text)
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 2)
             self.assertEqual(sc["failed_count"], 0)
             self.assertEqual(sc["updated"], [1, 2])
@@ -656,7 +658,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                 )
             )
 
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 1)
             self.assertEqual(sc["failed_count"], 1)
             self.assertIn(5, sc["updated"])
@@ -667,7 +669,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
         """Missing updates key returns validation error."""
         result = asyncio.run(_handle_batch_update(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
 
     def test_batch_update_empty_list(self):
@@ -676,7 +678,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             _handle_batch_update(self.mock_client, {"updates": []})
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("validation_error", result.content[0].text)
 
     def test_batch_update_missing_ticket_id(self):
@@ -698,7 +700,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                 )
             )
 
-            sc = result.structuredContent
+            sc = result.structured_content
             self.assertEqual(sc["succeeded"], 1)
             self.assertEqual(sc["failed_count"], 1)
             self.assertIn(
@@ -779,8 +781,8 @@ class TestHandleBatchUpdate(unittest.TestCase):
             attrs["action_resolve_resolve_resolution"], "fixed"
         )
         self.assertNotIn("resolution", attrs)
-        self.assertEqual(result.structuredContent["updated"], [9])
-        self.assertEqual(result.structuredContent["warnings"], [])
+        self.assertEqual(result.structured_content["updated"], [9])
+        self.assertEqual(result.structured_content["warnings"], [])
 
     def test_batch_update_explicit_action_field_passes_through(self):
         """An explicit action_<a>_<a>_<field> key is forwarded as given
@@ -837,7 +839,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                 )
             )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [2])
         self.assertEqual(sc["failed_count"], 1)
         self.assertEqual(sc["failed"][0]["id"], 1)
@@ -866,7 +868,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                 )
             )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [])
         self.assertEqual(sc["failed"][0]["id"], 3)
         self.assertEqual(
@@ -919,7 +921,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             actions_raise=True,
         )
 
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [4])
         self.assertEqual(sc["failed_count"], 0)
         self.assertEqual(sc["warnings"][0]["id"], 4)
@@ -1013,7 +1015,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                         },
                     ]
                 )
-                sc = result.structuredContent
+                sc = result.structured_content
                 self.assertEqual(sc["failed"][0]["id"], 1)
                 self.assertIn("'status'", sc["failed"][0]["error"])
                 self.assertEqual(list(calls), [2])
@@ -1028,7 +1030,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
                 }
             ]
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [])
         self.assertIn(
             "action_resolve_resolve_resolution",
@@ -1040,7 +1042,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
         result, mock_rsl, calls = self._run_batch(
             [{"ticket_id": 6, "resolution": ""}]
         )
-        self.assertEqual(result.structuredContent["updated"], [6])
+        self.assertEqual(result.structured_content["updated"], [6])
         self.assertEqual(calls[6], {"resolution": ""})
 
     def test_batch_update_empty_resolution_with_action_no_warning(self):
@@ -1048,7 +1050,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             [{"ticket_id": 6, "action": "reopen", "resolution": ""}],
             actions=self._accept_and_resolve_actions(),
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [6])
         self.assertEqual(sc["warnings"], [])
         self.assertEqual(
@@ -1071,7 +1073,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             ],
             actions=self._accept_and_resolve_actions(),
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [8])
         self.assertEqual(sc["failed"][0]["id"], 7)
         self.assertIn(
@@ -1092,7 +1094,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             ],
             actions=self._accept_and_resolve_actions(),
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [])
         error = sc["failed"][0]["error"]
         self.assertIn("'bogus' is not available", error)
@@ -1111,7 +1113,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             ],
             actions_raise=True,
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["updated"], [4])
         self.assertIn(
             "could not find an input field",
@@ -1134,7 +1136,7 @@ class TestHandleBatchUpdate(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn(
             "Batch size 2 exceeds maximum 1", result.content[0].text
         )
@@ -1343,7 +1345,7 @@ async def test_308_items_for_one_ticket_all_land_in_the_given_order():
         client, [(7, "one"), (7, "two"), (7, "three")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [7, 7, 7], sc["failed"]
     assert sc["failed"] == []
     assert client.stored == {7: ["one", "two", "three"]}
@@ -1358,7 +1360,7 @@ async def test_308_tickets_run_in_parallel_and_one_ticket_never_does():
         client, [(1, "a1"), (1, "a2"), (2, "b1"), (2, "b2")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [1, 1, 2, 2], sc["failed"]
     assert client.overlaps == []
     assert client.stored == {1: ["a1", "a2"], 2: ["b1", "b2"]}
@@ -1372,7 +1374,7 @@ async def test_308_interleaved_input_is_reported_in_input_order():
         [(1, "a1"), (2, "b1"), (1, "bad a2"), (None, "x"), (2, "b2")],
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [1, 2, 2], sc["failed"]
     assert [f["id"] for f in sc["failed"]] == [1, 0]
     assert sc["failed"][1]["error"] == "ticket_id is required"
@@ -1390,7 +1392,7 @@ async def test_308_a_failed_item_does_not_stop_the_later_ones():
         client, [(3, "bad first"), (3, "second"), (3, "third")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [3, 3], sc["failed"]
     assert len(sc["failed"]) == 1
     assert "refused by the fake" in sc["failed"][0]["error"]
@@ -1454,7 +1456,7 @@ async def test_live_batch_update_action_and_bare_status():
                 ]
             },
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["updated"] == [resolved_id], result.content[0].text
         assert sc["warnings"] == []
         assert [f["id"] for f in sc["failed"]] == [refused_id]
@@ -1499,7 +1501,7 @@ async def test_live_batch_update_two_items_one_ticket():
                 ]
             },
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["succeeded"] == 2, result.content[0].text
         assert sc["failed_count"] == 0
 
@@ -1546,7 +1548,7 @@ async def test_live_batch_delete_base_ts_per_item():
                 ]
             },
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["deleted"] == [good_id], result.content[0].text
         assert [f["id"] for f in sc["failed"]] == [stale_id]
         assert "was NOT deleted" in sc["failed"][0]["error"]

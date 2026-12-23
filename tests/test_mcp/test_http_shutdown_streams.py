@@ -27,7 +27,7 @@ import sys
 import time
 
 import anyio
-import httpx
+import httpx2
 import pytest
 from sse_starlette.sse import AppStatus
 
@@ -85,7 +85,9 @@ async def _drive(
 
     app = _SessionManagerASGIApp(_FakeSessionManager(script, raises))
     await app(
-        {"type": scope_type, "method": method}, receive, send or record
+        {"type": scope_type, "method": method, "headers": []},
+        receive,
+        send or record,
     )
     return recorded
 
@@ -142,7 +144,11 @@ class TestCompletionOnShutdown:
             )
         )
         with pytest.raises(RuntimeError, match="x"):
-            await app({"type": "http", "method": "GET"}, None, send)
+            await app(
+                {"type": "http", "method": "GET", "headers": []},
+                None,
+                send,
+            )
         assert recorded == [_START, _chunk(True)]
 
     async def test_non_http_scope_is_passed_through(self, should_exit):
@@ -214,21 +220,21 @@ logging.getLogger("uvicorn").setLevel(logging.WARNING)
 config = ServerConfig(
     transport="http", host="127.0.0.1", port=int(sys.argv[1]), path="/mcp"
 )
-server = Server("t")
+async def list_tools(ctx, params):
+    return types.ListToolsResult(
+        tools=[
+            types.Tool(
+                name="block",
+                description="never returns",
+                input_schema={"type": "object"},
+            )
+        ]
+    )
 
-@server.list_tools()
-async def list_tools():
-    return [
-        types.Tool(
-            name="block",
-            description="never returns",
-            inputSchema={"type": "object"},
-        )
-    ]
-
-@server.call_tool()
-async def call_tool(name, arguments):
+async def call_tool(ctx, params):
     await anyio.sleep_forever()
+
+server = Server("t", on_list_tools=list_tools, on_call_tool=call_tool)
 
 asyncio.run(run_http(server, config))
 """
@@ -256,7 +262,7 @@ _SHUTTING_DOWN = "StreamableHTTP session manager shutting down"
 
 
 async def _wait_healthy(
-    client: httpx.AsyncClient, base: str, proc
+    client: httpx2.AsyncClient, base: str, proc
 ) -> None:
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -264,14 +270,14 @@ async def _wait_healthy(
         try:
             if (await client.get(f"{base}/healthz")).status_code == 200:
                 return
-        except httpx.TransportError:
+        except httpx2.TransportError:
             pass
         await asyncio.sleep(0.1)
     raise AssertionError("server never became healthy")
 
 
 async def _open_session(
-    client: httpx.AsyncClient, url: str
+    client: httpx2.AsyncClient, url: str
 ) -> dict[str, str]:
     """Initialize a session; returns its headers."""
     init = await client.post(url, json=_INIT, headers=_ACCEPT)
@@ -289,7 +295,7 @@ async def _open_session(
     return session
 
 
-async def _open_stream(client: httpx.AsyncClient, url: str, stack):
+async def _open_stream(client: httpx2.AsyncClient, url: str, stack):
     """Initialize a session and open its standalone GET stream (kept
     open); returns the streaming response."""
     session = await _open_session(client, url)
@@ -305,7 +311,7 @@ async def _open_stream(client: httpx.AsyncClient, url: str, stack):
 
 
 async def _open_blocked_call(
-    client: httpx.AsyncClient, url: str, stack
+    client: httpx2.AsyncClient, url: str, stack
 ):
     """Initialize a session and stream a ``tools/call`` that never
     returns, until its response headers arrive (SSE 200)."""
@@ -321,11 +327,11 @@ async def _open_blocked_call(
 
 
 async def _drain(response) -> BaseException | None:
-    """Read a stream to its end; the httpx error it ended with, if any."""
+    """Read a stream to its end; the httpx2 error it ended with, if any."""
     try:
         async for _ in response.aiter_raw():
             pass
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         return exc
     return None
 
@@ -351,7 +357,7 @@ async def _sigterm_with_open_streams(
     get_ends: list = []
     post_end: BaseException | None = None
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx2.AsyncClient(timeout=10) as client:
             await _wait_healthy(client, base, proc)
             async with contextlib.AsyncExitStack() as stack:
                 gets = [
@@ -415,5 +421,5 @@ async def test_sigterm_leaves_an_aborted_post_as_an_error(tmp_path):
     )
     assert _SHUTTING_DOWN in output, output
     assert get_ends == [None] * _N_STREAMS, get_ends
-    assert isinstance(post_end, httpx.HTTPError), (post_end, output)
+    assert isinstance(post_end, httpx2.HTTPError), (post_end, output)
     assert output.count(_RETURNED) == 1, output

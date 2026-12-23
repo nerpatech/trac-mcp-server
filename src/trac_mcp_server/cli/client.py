@@ -712,25 +712,39 @@ def resolve_endpoint(
 # ---------------------------------------------------------------------------
 
 
+async def _raise_for_post_status(response) -> None:
+    """Raise a refused POST's HTTP status as ``httpx2.HTTPStatusError``.
+
+    The mcp 2.x client turns it into a JSON-RPC error without the status
+    ("Server returned an error response"). The status is what tells a
+    rejected token from a proxy failure, and a write that was refused from
+    one that may be stored (:func:`_refused_before_processing`)."""
+    if (
+        response.request.method == "POST"
+        and response.status_code >= 400
+    ):
+        response.raise_for_status()
+
+
 @contextlib.asynccontextmanager
 async def _mcp_session(url: str, token: str | None):
     """One initialised MCP session over streamable HTTP, for as many
     tool calls as the caller makes before leaving the block."""
-    import httpx
+    import httpx2
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
     headers = {"Authorization": f"Bearer {token}"} if token else {}
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         headers=headers,
-        timeout=httpx.Timeout(30.0, read=300.0),
-        follow_redirects=True,
+        timeout=httpx2.Timeout(30.0, read=300.0),
+        event_hooks={"response": [_raise_for_post_status]},
     ) as http:
-        async with streamable_http_client(url, http_client=http) as (
-            read,
-            write,
-            _get_session_id,
-        ):
+        # No event size limit: the SDK's 1 MiB default is below the
+        # server's own ``max_inline_bytes``.
+        async with streamable_http_client(
+            url, http_client=http, max_sse_event_size=None
+        ) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 yield session
@@ -887,7 +901,7 @@ def _payload(result, key: str):
     the server sent none (one older than Trac #111, or a proxy that
     strips structuredContent) -- not a KeyError reported as a transport
     failure."""
-    value = (result.structuredContent or {}).get(key)
+    value = (result.structured_content or {}).get(key)
     if value is None:
         raise CliError(
             f"the server's result carries no {key}; it may predate the "
@@ -949,7 +963,7 @@ def _read_body(
 
 
 def _sc(result) -> dict:
-    return result.structuredContent or {}
+    return result.structured_content or {}
 
 
 async def _lock_token(
@@ -970,7 +984,7 @@ async def _lock_token(
             {"ticket_id": args.ticket, "include_comments": False},
         ),
     )
-    if result.isError:
+    if result.is_error:
         return None, result
     ts = _sc(result).get("_ts")
     if ts is None or ts == "":
@@ -1036,7 +1050,7 @@ async def _ticket_update(
     if args.dry_run:
         # Nothing was stored: no comment number to read back.
         return _report_dry_run(result)
-    if describe or result.isError:
+    if describe or result.is_error:
         return _report(result)
 
     # The comment is stored. Report that first, so the tool's text and the
@@ -1054,7 +1068,7 @@ async def _ticket_update(
                 "ticket_changelog",
                 _with_instance(args, {"ticket_id": args.ticket}),
             )
-            if not changelog.isError:
+            if not changelog.is_error:
                 number = _comment_number(
                     _sc(changelog).get("changelog") or [], text
                 )
@@ -1115,7 +1129,7 @@ async def _read_comment_body(
         "ticket_changelog",
         _with_instance(args, {"ticket_id": args.ticket}),
     )
-    if result.isError:
+    if result.is_error:
         return None, result
     return _comment_body(_payload(result, "changelog"), args.cnum), None
 
@@ -1191,7 +1205,7 @@ async def _ticket_comment_edit(
     if args.dry_run:
         # Nothing was stored: no stored body to compare with the file.
         return _report_dry_run(result)
-    if result.isError:
+    if result.is_error:
         return _report(result)
 
     # The edit is stored. Report that first, so the tool's text and the
@@ -1274,7 +1288,7 @@ async def _ticket_create(
     rc = _report(result)
     if rc != EXIT_OK:
         return rc
-    ticket_id = (result.structuredContent or {}).get("ticket_id")
+    ticket_id = (result.structured_content or {}).get("ticket_id")
     if not isinstance(ticket_id, int) or isinstance(ticket_id, bool):
         # An older daemon sends no structuredContent: read the text.
         ticket_id = None
@@ -1307,7 +1321,7 @@ async def _ticket_pull(
                 {"ticket_id": args.ticket, "include_comments": False},
             ),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         body = _payload(result, "description")
         what = f"description of ticket #{args.ticket}"
@@ -1318,7 +1332,7 @@ async def _ticket_pull(
             "ticket_changelog",
             _with_instance(args, {"ticket_id": args.ticket}),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         body = _comment_body(
             _payload(result, "changelog"), args.comment
@@ -1474,7 +1488,7 @@ def _report_dry_run(result) -> int:
     old to know ``dry_run``, or a success that does not say ``passed`` --
     "not checked" must never read as clean."""
     text = _result_text(result)
-    if result.isError:
+    if result.is_error:
         if _refuses_dry_run(text):
             print(
                 f"trac-mcp: server does not support --dry-run: {text}",
@@ -1612,7 +1626,7 @@ async def _fetch_attachment(
     result = await session.call_tool(
         tool, _with_instance(args, arguments)
     )
-    if result.isError:
+    if result.is_error:
         text = _result_text(result)
         if text.lstrip().startswith("Error (not_found)"):
             return None
@@ -1738,7 +1752,7 @@ async def _run(
             _with_instance(args, arguments),
         )
         if (
-            result.isError
+            result.is_error
             and args.flavor != DEFAULT_FLAVOR
             and _refuses_flavor(_result_text(result))
         ):
@@ -1751,7 +1765,7 @@ async def _run(
                 EXIT_TOOL_ERROR,
             )
         if (
-            result.isError
+            result.is_error
             and args.base_version is not None
             and _refuses_base_version(_result_text(result))
         ):
@@ -1763,7 +1777,7 @@ async def _run(
                 EXIT_TOOL_ERROR,
             )
         if (
-            result.isError
+            result.is_error
             and args.force
             and _refuses_force(_result_text(result))
         ):
@@ -1836,7 +1850,7 @@ async def _run(
             "wiki_file_pull",
             _with_instance(args, arguments),
         )
-        if result.isError:
+        if result.is_error:
             if args.format == "html" and _refuses_format_html(
                 _result_text(result)
             ):
@@ -1857,7 +1871,7 @@ async def _run(
                     EXIT_TOOL_ERROR,
                 )
             return _report(result)
-        sc = result.structuredContent or {}
+        sc = result.structured_content or {}
         if (
             link_rewrites is not None
             and sc.get("link_rewrites_source") != "call"
@@ -1950,7 +1964,7 @@ async def _run(
             f"{realm}_attachment_get",
             _with_instance(args, arguments),
         )
-        if result.isError:
+        if result.is_error:
             return _report(result)
         data = base64.b64decode(_payload(result, "content_base64"))
         _write_bytes(args.file, data)
@@ -1967,7 +1981,7 @@ async def _run(
 
 def _report(result) -> int:
     text = _result_text(result)
-    if result.isError:
+    if result.is_error:
         print(text, file=sys.stderr)
         return EXIT_TOOL_ERROR
     print(text)
@@ -2297,8 +2311,7 @@ def _root_cause(exc: BaseException) -> BaseException:
     """The SDK's transport runs in anyio task groups, so a 401 or a
     refused connection arrives wrapped in ExceptionGroups. Unwrap to the
     first leaf -- the exception that actually says what went wrong."""
-    # Duck-typed: BaseExceptionGroup is builtin only from 3.11, and this
-    # package supports 3.10 (where anyio raises the backport's class).
+    # Duck-typed: anything carrying ``exceptions`` is unwrapped.
     while True:
         inner = getattr(exc, "exceptions", None)
         if not inner:
@@ -2307,9 +2320,9 @@ def _root_cause(exc: BaseException) -> BaseException:
 
 
 def _describe(exc: BaseException) -> str:
-    import httpx
+    import httpx2
 
-    if isinstance(exc, httpx.HTTPStatusError):
+    if isinstance(exc, httpx2.HTTPStatusError):
         status = exc.response.status_code
         hint = {
             401: " -- the bearer token was missing or rejected",
@@ -2317,28 +2330,21 @@ def _describe(exc: BaseException) -> str:
             404: " -- wrong URL path? (the endpoint is usually /mcp)",
         }.get(status, "")
         return f"HTTP {status} {exc.response.reason_phrase}{hint}"
-    if isinstance(exc, httpx.ConnectError):
+    if isinstance(exc, httpx2.ConnectError):
         return f"cannot connect ({exc})"
     return f"{type(exc).__name__}: {exc}"
 
 
 def _refused_before_processing(exc: BaseException) -> bool:
     """Whether ``exc`` is the server or a proxy refusing a request
-    outright (HTTP 401, 403 or 404, which the SDK reports for a 404 as
-    a "Session terminated" error), so the request was not processed and
+    outright (HTTP 401, 403 or 404), so the request was not processed and
     nothing was stored. Any other failure, a 502 or 504 included, may
     follow the daemon having processed it."""
-    import httpx
-    from mcp.shared.exceptions import McpError
+    import httpx2
 
-    if isinstance(exc, httpx.HTTPStatusError):
-        return exc.response.status_code in (401, 403, 404)
-    if isinstance(exc, McpError):
-        return (
-            exc.error.code == 32600
-            and exc.error.message == "Session terminated"
-        )
-    return False
+    return isinstance(
+        exc, httpx2.HTTPStatusError
+    ) and exc.response.status_code in (401, 403, 404)
 
 
 def main(

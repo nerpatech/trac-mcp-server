@@ -1,8 +1,8 @@
 """Tests for OIDC per-user auth wiring in mcp/server.py -- _resolve_client()
 and its effect on handle_call_tool()/handle_read_resource().
 
-These run outside a real ASGI request, so server.request_context.request
-raises LookupError exactly like a stdio call would -- that's the same
+These run outside a real ASGI request, so ``current_request`` is None,
+exactly as in a stdio call -- that's the same
 "no token available" case as a genuinely missing Authorization header, and
 it must fail the same way: no fallback to any shared identity. The
 "header present" path is covered end-to-end in
@@ -69,7 +69,7 @@ class TestResolveClientOidcMode:
             result = asyncio.run(handle_call_tool("ping", {}))
 
         mock_get_instances.assert_not_called()
-        assert result.isError
+        assert result.is_error
         assert "oidc" in result.content[0].text.lower()
 
     def test_instance_argument_rejected_in_oidc_mode(self):
@@ -86,7 +86,7 @@ class TestResolveClientOidcMode:
             )
 
         mock_get_instances.assert_not_called()
-        assert result.isError
+        assert result.is_error
         assert "instance" in result.content[0].text.lower()
 
     def test_instance_default_is_allowed_in_oidc_mode(self):
@@ -100,7 +100,7 @@ class TestResolveClientOidcMode:
 
         # Still fails (no request context to read a token from), but for
         # the "missing token" reason, not "instance not supported".
-        assert result.isError
+        assert result.is_error
         assert "instance" not in result.content[0].text.lower()
 
     def test_oidc_cache_none_uses_normal_instance_registry(self):
@@ -128,7 +128,7 @@ class TestResolveClientOidcMode:
             )
             result = asyncio.run(handle_call_tool("ping", {}))
 
-        assert not result.isError
+        assert not result.is_error
 
 
 class TestResolveClientOidcModeWikiResource:

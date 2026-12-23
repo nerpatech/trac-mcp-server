@@ -1305,7 +1305,7 @@ async def test_convert_preview_runs_its_cpu_work_off_the_loop(
         {"content": "some **text** and [a](b)", "check_targets": False},
     )
 
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     _assert_off_loop(seen, names)
 
 
@@ -1342,7 +1342,7 @@ async def test_render_check_runs_its_checks_off_the_loop(monkeypatch):
         _fake_client(), {"page_name": "P", "check_targets": True}
     )
 
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     _assert_off_loop(seen, names)
     # `_probe_all_sections` and `_section_result` each parse the section.
     assert len(seen["extract_facts"]) == 2
@@ -1374,7 +1374,7 @@ async def test_ticket_render_check_runs_section_results_off_the_loop(
         _fake_client(), {"ticket_id": 1, "check_targets": True}
     )
 
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     _assert_off_loop(seen, names)
     assert len(seen["_section_result"]) == 2
 
@@ -1466,7 +1466,7 @@ async def test_a_hostile_convert_preview_does_not_stall_the_loop(
     stop = True
     await task
 
-    assert not result.isError, result.content
+    assert not result.is_error, result.content
     assert len(gaps) > 5
     assert max(gaps) < LOOP_STALL_LIMIT_S, (
         f"the loop stalled for {max(gaps):.2f}s "

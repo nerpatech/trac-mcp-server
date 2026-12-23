@@ -142,17 +142,17 @@ class TestRenderCheckToolDefinitions(unittest.TestCase):
 
     def test_both_read_only(self):
         for tool in RENDER_CHECK_TOOLS:
-            self.assertTrue(tool.annotations.readOnlyHint)
+            self.assertTrue(tool.annotations.read_only_hint)
 
     def test_ticket_required_args(self):
         self.assertEqual(
-            TICKET_RENDER_CHECK_TOOL.inputSchema["required"],
+            TICKET_RENDER_CHECK_TOOL.input_schema["required"],
             ["ticket_id"],
         )
 
     def test_wiki_required_args(self):
         self.assertEqual(
-            WIKI_RENDER_CHECK_TOOL.inputSchema["required"],
+            WIKI_RENDER_CHECK_TOOL.input_schema["required"],
             ["page_name"],
         )
 
@@ -161,7 +161,7 @@ class TestRenderCheckToolDefinitions(unittest.TestCase):
         result is the point of this tool; raw HTML is the escape hatch."""
         for tool in RENDER_CHECK_TOOLS:
             self.assertFalse(
-                tool.inputSchema["properties"]["include_html"][
+                tool.input_schema["properties"]["include_html"][
                     "default"
                 ]
             )
@@ -196,12 +196,12 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
     def test_missing_ticket_id_is_validation_error(self):
         client = _mock_ticket_client("row01_clean")
         result = self._run(client, {})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_404_is_not_found(self):
         client = _mock_ticket_client("row01_clean", status_code=404)
         result = self._run(client, {"ticket_id": 999})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("not_found", result.content[0].text)
 
     def test_missing_description_div_is_server_error(self):
@@ -210,19 +210,19 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             "<html><body>nothing here</body></html>"
         )
         result = self._run(client, {"ticket_id": 1})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_clean_description_produces_no_warnings(self):
         client = _mock_ticket_client("row01_clean")
         result = self._run(
             client, {"ticket_id": 1, "check_targets": False}
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
-            result.structuredContent["stats"]["warnings"], 0
+            result.structured_content["stats"]["warnings"], 0
         )
         self.assertEqual(
-            result.structuredContent["stats"]["sections"], 1
+            result.structured_content["stats"]["sections"], 1
         )
 
     def test_defective_description_surfaces_warning(self):
@@ -232,7 +232,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
         )
         codes = [
             w["code"]
-            for s in result.structuredContent["sections"]
+            for s in result.structured_content["sections"]
             for w in s["warnings"]
         ]
         self.assertIn("missing_local_target", codes)
@@ -245,12 +245,14 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             client, {"ticket_id": 1, "check_targets": False}
         )
         kinds = [
-            s["kind"] for s in result.structuredContent["sections"]
+            s["kind"] for s in result.structured_content["sections"]
         ]
         self.assertEqual(kinds, ["description", "comment"])
         comment_codes = [
             w["code"]
-            for w in result.structuredContent["sections"][1]["warnings"]
+            for w in result.structured_content["sections"][1][
+                "warnings"
+            ]
         ]
         self.assertIn("link_ref_in_code_span", comment_codes)
 
@@ -267,7 +269,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             },
         )
         kinds = [
-            s["kind"] for s in result.structuredContent["sections"]
+            s["kind"] for s in result.structured_content["sections"]
         ]
         self.assertEqual(kinds, ["description"])
 
@@ -283,7 +285,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             client,
             {"ticket_id": 1, "check_targets": False, "comment": 2},
         )
-        sections = result.structuredContent["sections"]
+        sections = result.structured_content["sections"]
         self.assertEqual(
             [(s["kind"], s["ref"]) for s in sections],
             [("description", None), ("comment", "2")],
@@ -302,9 +304,9 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
                 "comment": 3,
             },
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         kinds = [
-            s["kind"] for s in result.structuredContent["sections"]
+            s["kind"] for s in result.structured_content["sections"]
         ]
         self.assertEqual(kinds, ["description"])
 
@@ -316,14 +318,14 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
             client,
             {"ticket_id": 1, "check_targets": False, "comment": 99},
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_include_html_false_omits_html(self):
         client = _mock_ticket_client("row01_clean")
         result = self._run(
             client, {"ticket_id": 1, "check_targets": False}
         )
-        section = result.structuredContent["sections"][0]
+        section = result.structured_content["sections"][0]
         self.assertIsNone(section["html"])
         self.assertFalse(section["html_truncated"])
 
@@ -337,7 +339,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
                 "include_html": True,
             },
         )
-        section = result.structuredContent["sections"][0]
+        section = result.structured_content["sections"][0]
         self.assertIsNotNone(section["html"])
 
     def test_links_grouped_by_realm(self):
@@ -345,7 +347,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
         result = self._run(
             client, {"ticket_id": 1, "check_targets": False}
         )
-        links = result.structuredContent["sections"][0]["links"]
+        links = result.structured_content["sections"][0]["links"]
         self.assertEqual(len(links["ticket"]), 1)
         self.assertEqual(links["ticket"][0]["text"], "#57")
 
@@ -358,10 +360,10 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
         result = self._run(
             client, {"ticket_id": 1, "check_targets": False}
         )
-        section = result.structuredContent["sections"][0]
+        section = result.structured_content["sections"][0]
         self.assertEqual(section["warnings"], [])
         self.assertEqual(
-            result.structuredContent["stats"]["warnings"], 0
+            result.structured_content["stats"]["warnings"], 0
         )
         entry = section["links"]["ticket"][0]
         self.assertEqual(entry["text"], "#57")
@@ -406,7 +408,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
         )
         (section,) = [
             s
-            for s in result.structuredContent["sections"]
+            for s in result.structured_content["sections"]
             if s["kind"] == "comment"
         ]
         return section
@@ -452,7 +454,7 @@ class TestTicketRenderCheckHandler(unittest.TestCase):
         result = self._run(
             client, {"ticket_id": 1, "check_targets": False}
         )
-        comment_section = result.structuredContent["sections"][1]
+        comment_section = result.structured_content["sections"][1]
         self.assertFalse(comment_section["source_paired"])
         codes = [w["code"] for w in comment_section["warnings"]]
         self.assertIn("source_not_paired", codes)
@@ -465,16 +467,16 @@ class TestWikiRenderCheckHandler(unittest.TestCase):
     def test_missing_page_name_is_validation_error(self):
         client = _mock_wiki_client("row01_clean")
         result = self._run(client, {})
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
 
     def test_clean_page_produces_no_warnings(self):
         client = _mock_wiki_client("row01_clean")
         result = self._run(
             client, {"page_name": "Foo", "check_targets": False}
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
-            result.structuredContent["stats"]["warnings"], 0
+            result.structured_content["stats"]["warnings"], 0
         )
 
     def test_defective_page_surfaces_warning(self):
@@ -484,7 +486,7 @@ class TestWikiRenderCheckHandler(unittest.TestCase):
         )
         codes = [
             w["code"]
-            for s in result.structuredContent["sections"]
+            for s in result.structured_content["sections"]
             for w in s["warnings"]
         ]
         self.assertIn("missing_local_target", codes)
@@ -503,7 +505,7 @@ class TestWikiRenderCheckHandler(unittest.TestCase):
         )
         codes = [
             w["code"]
-            for s in result.structuredContent["sections"]
+            for s in result.structured_content["sections"]
             for w in s["warnings"]
         ]
         self.assertIn("link_ref_in_code_span", codes)
@@ -513,7 +515,7 @@ class TestWikiRenderCheckHandler(unittest.TestCase):
         result = self._run(
             client, {"page_name": "Foo", "check_targets": False}
         )
-        sections = result.structuredContent["sections"]
+        sections = result.structured_content["sections"]
         self.assertEqual(len(sections), 1)
         self.assertEqual(sections[0]["kind"], "page")
         self.assertTrue(sections[0]["source_paired"])
@@ -545,7 +547,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
         result = self._wiki("row02_missing_local_target")
         missing = [
             link
-            for s in result.structuredContent["sections"]
+            for s in result.structured_content["sections"]
             for realm in s["links"].values()
             for link in realm
             if link["missing"]
@@ -571,7 +573,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
         baseline = asyncio.run(
             _handle_ticket_render_check(client, args)
         )
-        first_html = baseline.structuredContent["sections"][0]["html"]
+        first_html = baseline.structured_content["sections"][0]["html"]
         with patch(
             "trac_mcp_server.mcp.tools.render_check.MAX_TEXT_HTML_BYTES",
             len(first_html.encode("utf-8")) + 10,
@@ -580,7 +582,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
                 _handle_ticket_render_check(client, args)
             )
         text = result.content[0].text
-        sections = result.structuredContent["sections"]
+        sections = result.structured_content["sections"]
         self.assertIn("HTML [description]:", text)
         self.assertIn(sections[0]["html"], text)
         self.assertNotIn("HTML [comment 1]:", text)
@@ -648,7 +650,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
 
     def test_ticket_html_in_text_when_requested(self):
         result = self._ticket("row01_clean", include_html=True)
-        html = result.structuredContent["sections"][0]["html"]
+        html = result.structured_content["sections"][0]["html"]
         self.assertTrue(html)
         text = result.content[0].text
         self.assertIn("HTML [description]:", text)
@@ -664,7 +666,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
         ):
             result = self._ticket("row01_clean", include_html=True)
         self.assertTrue(
-            result.structuredContent["sections"][0]["html_truncated"]
+            result.structured_content["sections"][0]["html_truncated"]
         )
         self.assertIn(
             "HTML [description] (truncated at 50 bytes):",
@@ -730,7 +732,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
         self.assertIn("Missing links (1):", text)
         # The dead ticket is the one error; the line adds nothing to
         # either total.
-        stats = result.structuredContent["stats"]
+        stats = result.structured_content["stats"]
         self.assertEqual(stats["errors"], 1)
         self.assertEqual(stats["warnings"], 1)
         self.assertIn("1 error(s), 1 warning(s)", text)
@@ -875,7 +877,7 @@ class TestRenderCheckTextBlock(unittest.TestCase):
 
     def test_code_blocks_listed(self):
         result = self._wiki("row09_code_blocks_mixed")
-        blocks = result.structuredContent["sections"][0]["code_blocks"]
+        blocks = result.structured_content["sections"][0]["code_blocks"]
         self.assertTrue(blocks)
         text = result.content[0].text
         self.assertIn(f"Code blocks ({len(blocks)}):", text)
@@ -948,7 +950,7 @@ class TestTicketRefsStructured(unittest.TestCase):
             _tkt_anchor(57, "#57: defect: A (new)"),
             [f"again {_tkt_anchor(57, '#57: defect: A (new)')}"],
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(
             refs,
             [
@@ -979,7 +981,7 @@ class TestTicketRefsStructured(unittest.TestCase):
                 _tkt_anchor(9, "#9: defect: New (closed: fixed)"),
             ],
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(len(refs), 1, refs)
         self.assertEqual(refs[0]["ticket"], 9)
         self.assertEqual(
@@ -996,7 +998,7 @@ class TestTicketRefsStructured(unittest.TestCase):
                 _tkt_anchor(4, "#4: task: T (new)"),
             ],
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(
             [r["first_section"] for r in refs], ["comment 2"]
         )
@@ -1009,7 +1011,10 @@ class TestTicketRefsStructured(unittest.TestCase):
         )
         result = _run_ticket(client)
         self.assertEqual(
-            [r["ref"] for r in result.structuredContent["ticket_refs"]],
+            [
+                r["ref"]
+                for r in result.structured_content["ticket_refs"]
+            ],
             ["#5"],
         )
         self.assertIn("Missing links (1):", result.content[0].text)
@@ -1024,18 +1029,18 @@ class TestTicketRefsStructured(unittest.TestCase):
             ),
             [],
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(refs[0]["summary"], "defect: X (new)")
 
     def test_no_title_gives_none_summary(self):
         client = _page_with(_tkt_anchor(6, None), [])
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(refs[0]["ref"], "#6")
         self.assertIsNone(refs[0]["summary"])
 
     def test_no_ticket_links_gives_empty_list(self):
         result = _run_ticket(_page_with("plain", []))
-        self.assertEqual(result.structuredContent["ticket_refs"], [])
+        self.assertEqual(result.structured_content["ticket_refs"], [])
 
     def test_href_without_ticket_number_falls_back_to_text(self):
         sections = [
@@ -1078,7 +1083,7 @@ class TestTicketRefsStructured(unittest.TestCase):
             )
         )
         self.assertEqual(
-            result.structuredContent["ticket_refs"],
+            result.structured_content["ticket_refs"],
             [
                 {
                     "ticket": 57,
@@ -1095,7 +1100,7 @@ class TestTicketRefsStructured(unittest.TestCase):
             for n in range(1, 61)
         )
         result = _run_ticket(_page_with(anchors, []))
-        refs = result.structuredContent["ticket_refs"]
+        refs = result.structured_content["ticket_refs"]
         self.assertEqual(len(refs), 60)
         self.assertEqual(refs[-1]["summary"], "task: T60 (new)")
         line = _refs_line(result)
@@ -1129,7 +1134,7 @@ class TestTicketRefsStructured(unittest.TestCase):
             ],
         )
         result = _run_ticket(client)
-        refs = result.structuredContent["ticket_refs"]
+        refs = result.structured_content["ticket_refs"]
         self.assertEqual(
             [e["ref"] for e in refs], ["#30", "#10", "#20", "#5"]
         )
@@ -1147,7 +1152,7 @@ class TestTicketRefsStructured(unittest.TestCase):
         client = _page_with(
             query, [_tkt_anchor(5, "#5: task: Five (new)")]
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(len(refs), 1, refs)
         self.assertEqual(refs[0]["ref"], "#5")
         self.assertEqual(refs[0]["ticket"], 5)
@@ -1170,7 +1175,7 @@ class TestTicketRefsStructured(unittest.TestCase):
                 ),
             ],
         )
-        refs = _run_ticket(client).structuredContent["ticket_refs"]
+        refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(len(refs), 1, refs)
         self.assertEqual(refs[0]["summary"], "defect: X (new)")
         self.assertEqual(refs[0]["first_section"], "description")
@@ -1224,10 +1229,10 @@ class TestRenderCheckLive:
                 client, {"ticket_id": 57, "check_targets": True}
             )
         )
-        assert not result.isError
+        assert not result.is_error
         resolved = [
             link["resolved_url"]
-            for section in result.structuredContent["sections"]
+            for section in result.structured_content["sections"]
             for link in section["links"]["external"]
             if link["href"] and "/intertrac/wiki%3A" in link["href"]
         ]
@@ -1250,8 +1255,8 @@ class TestRenderCheckLive:
                 client, {"ticket_id": 55, "check_targets": True}
             )
         )
-        assert not result.isError
-        assert result.structuredContent["stats"]["sections"] >= 1
+        assert not result.is_error
+        assert result.structured_content["stats"]["sections"] >= 1
 
     def test_bare_humped_word_renders_plain_under_ignore_missing_pages(
         self,
@@ -1344,8 +1349,8 @@ class TestRenderCheckLive:
                 },
             )
         )
-        assert not result.isError
-        sections = result.structuredContent["sections"]
+        assert not result.is_error
+        sections = result.structured_content["sections"]
         assert sections
         codes = [w["code"] for s in sections for w in s["warnings"]]
         assert "missing_local_target" not in codes, codes

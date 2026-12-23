@@ -80,9 +80,9 @@ def annotate(
     label = instance_label(url)
     source = SOURCE_EXPLICIT if explicit else SOURCE_DEFAULT
 
-    if isinstance(result.structuredContent, dict):
-        result.structuredContent.setdefault(INSTANCE_KEY, label)
-        result.structuredContent.setdefault(SOURCE_KEY, source)
+    if isinstance(result.structured_content, dict):
+        result.structured_content.setdefault(INSTANCE_KEY, label)
+        result.structured_content.setdefault(SOURCE_KEY, source)
 
     if result.content is None:
         result.content = []

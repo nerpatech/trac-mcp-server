@@ -108,7 +108,7 @@ class TestGateOff:
         result, client = await _call(
             name, {**args, "file_path": str(secret)}
         )
-        assert result.isError is True
+        assert result.is_error is True
         text = result.content[0].text
         assert "permission_denied" in text
         assert "file_access is 'off'" in text
@@ -123,7 +123,7 @@ class TestGateOff:
     ):
         target = tmp_path / "out.bin"
         result, client = await _call(name, {**args, key: str(target)})
-        assert result.isError is True
+        assert result.is_error is True
         assert "permission_denied" in result.content[0].text
         assert not target.exists()
         assert client.method_calls == []
@@ -137,7 +137,7 @@ class TestGateOff:
         set_file_access("local")
         target = tmp_path / "out.bin"
         result, _ = await _call(name, {**args, key: str(target)})
-        assert result.isError is not True, result.content[0].text
+        assert result.is_error is not True, result.content[0].text
         assert target.exists()
 
 
@@ -167,13 +167,13 @@ class TestInlineText:
                 "filename": "notes.md",
             },
         )
-        assert result.isError is not True, result.content[0].text
+        assert result.is_error is not True, result.content[0].text
         stored = client.put_wiki_page.call_args.args[1]
         assert "= Title =" in stored
         assert "'''bold'''" in stored
-        assert result.structuredContent["source_format"] == "markdown"
-        assert result.structuredContent["source"] == "inline content"
-        assert result.structuredContent["file_path"] is None
+        assert result.structured_content["source_format"] == "markdown"
+        assert result.structured_content["source"] == "inline content"
+        assert result.structured_content["file_path"] is None
 
     async def test_push_tracwiki_content_stored_verbatim(self):
         body = "= Title =\n{{{\n  indented\n}}}\n"
@@ -181,7 +181,7 @@ class TestInlineText:
             "wiki_file_push",
             {"page_name": "P", "content": body, "format": "tracwiki"},
         )
-        assert result.isError is not True
+        assert result.is_error is not True
         assert client.put_wiki_page.call_args.args[1] == body
 
     async def test_push_without_filename_is_tracwiki_verbatim(self):
@@ -192,8 +192,8 @@ class TestInlineText:
         result, client = await _call(
             "wiki_file_push", {"page_name": "P", "content": body}
         )
-        assert result.structuredContent["source_format"] == "tracwiki"
-        assert result.structuredContent["converted"] is False
+        assert result.structured_content["source_format"] == "tracwiki"
+        assert result.structured_content["converted"] is False
         assert client.put_wiki_page.call_args.args[1] == body
 
     async def test_push_without_filename_honours_explicit_format(self):
@@ -205,7 +205,7 @@ class TestInlineText:
                 "format": "markdown",
             },
         )
-        assert result.structuredContent["source_format"] == "markdown"
+        assert result.structured_content["source_format"] == "markdown"
         assert "= T =" in client.put_wiki_page.call_args.args[1]
 
     async def test_push_both_forms_refused(self, tmp_path):
@@ -215,7 +215,7 @@ class TestInlineText:
             "wiki_file_push",
             {"page_name": "P", "content": "x", "file_path": str(f)},
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not both" in result.content[0].text
         assert client.method_calls == []
 
@@ -224,21 +224,21 @@ class TestInlineText:
             "wiki_file_detect_format",
             {"content": "plain words", "filename": "x.md"},
         )
-        assert result.structuredContent["format"] == "markdown"
-        assert result.structuredContent["size_bytes"] == len(
+        assert result.structured_content["format"] == "markdown"
+        assert result.structured_content["size_bytes"] == len(
             "plain words"
         )
 
     async def test_pull_inline_markdown(self):
         result, _ = await _call("wiki_file_pull", {"page_name": "P"})
-        assert result.isError is not True
-        content = result.structuredContent["content"]
+        assert result.is_error is not True
+        content = result.structured_content["content"]
         # Ticket #212: a Markdown pull starts with front matter.
         assert content.startswith('---\ntitle: "Title"\n')
         assert 'trac_page: "P"\n' in content
         assert 'trac_instance: "/trac"\n' in content
         assert content.split("\n---\n\n", 1)[1].startswith("# Title")
-        assert result.structuredContent["format"] == "markdown"
+        assert result.structured_content["format"] == "markdown"
 
 
 class TestInlineBinary:
@@ -270,11 +270,11 @@ class TestInlineBinary:
             },
             client,
         )
-        assert result.isError is not True, result.content[0].text
+        assert result.is_error is not True, result.content[0].text
         sent = getattr(client, method).call_args.args[3]
         assert isinstance(sent, xmlrpc.client.Binary)
         assert sent.data == data
-        assert result.structuredContent["bytes_uploaded"] == 256
+        assert result.structured_content["bytes_uploaded"] == 256
 
     async def test_put_invalid_base64_refused(self):
         result, client = await _call(
@@ -285,7 +285,7 @@ class TestInlineBinary:
                 "content_base64": "not base64!",
             },
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "not valid base64" in result.content[0].text
         client.put_ticket_attachment.assert_not_called()
 
@@ -294,7 +294,7 @@ class TestInlineBinary:
             "wiki_attachment_put",
             {"page_name": "P", "content_base64": "eA=="},
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "filename is required" in result.content[0].text
         client.put_wiki_attachment.assert_not_called()
 
@@ -310,7 +310,9 @@ class TestInlineBinary:
             client,
         )
         assert (
-            base64.b64decode(result.structuredContent["content_base64"])
+            base64.b64decode(
+                result.structured_content["content_base64"]
+            )
             == data
         )
 
@@ -321,7 +323,7 @@ class TestInlineCap:
         result, _ = await _call(
             "wiki_attachment_get", {"page_name": "P", "filename": "a"}
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "limit of 4 bytes" in result.content[0].text
 
     async def test_pull_over_cap_refused(self):
@@ -329,7 +331,7 @@ class TestInlineCap:
         result, _ = await _call(
             "wiki_file_pull", {"page_name": "P", "format": "tracwiki"}
         )
-        assert result.isError is True
+        assert result.is_error is True
         assert "max_inline_bytes" in result.content[0].text
 
     async def test_at_cap_allowed(self):
@@ -337,8 +339,8 @@ class TestInlineCap:
         result, _ = await _call(
             "ticket_attachment_get", {"ticket_id": 1, "filename": "a"}
         )
-        assert result.isError is not True
-        assert result.structuredContent["bytes"] == 5
+        assert result.is_error is not True
+        assert result.structured_content["bytes"] == 5
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +399,7 @@ async def test_local_mode_requires_output_path_and_never_inlines(
     the bytes into the transcript."""
     set_file_access("local")
     result, client = await _call(name, args)
-    assert result.isError is True
+    assert result.is_error is True
     assert f"{key} is required" in result.content[0].text
     assert client.method_calls == []
 
@@ -412,7 +414,7 @@ async def test_inline_content_over_cap_refused():
     result, client = await _call(
         "wiki_file_push", {"page_name": "P", "content": "x" * 9}
     )
-    assert result.isError is True
+    assert result.is_error is True
     assert "limit of 8 bytes" in result.content[0].text
     client.put_wiki_page.assert_not_called()
 
@@ -427,7 +429,7 @@ async def test_inline_base64_over_cap_refused():
             "content_base64": base64.b64encode(b"y" * 9).decode(),
         },
     )
-    assert result.isError is True
+    assert result.is_error is True
     assert "limit of 8 bytes" in result.content[0].text
     client.put_ticket_attachment.assert_not_called()
 
@@ -449,5 +451,5 @@ async def test_line_wrapped_base64_accepted():
         },
         client,
     )
-    assert result.isError is not True, result.content[0].text
+    assert result.is_error is not True, result.content[0].text
     assert client.put_wiki_attachment.call_args.args[3].data == data

@@ -48,8 +48,8 @@ def test_pull_html_is_a_document_around_trac_render():
             _handle_pull(client, {"page_name": page, "format": "html"})
         )
 
-        assert not result.isError, result.content
-        sc = result.structuredContent
+        assert not result.is_error, result.content
+        sc = result.structured_content
         assert sc["format"] == "html"
         assert sc["converted"] is True
         assert sc["link_rewrites_source"] == "none"
@@ -118,8 +118,8 @@ def test_pull_html_rewrites_anchors_and_maps_the_page_link():
         plain = asyncio.run(
             _handle_pull(client, {"page_name": page, "format": "html"})
         )
-        assert not plain.isError, plain.content
-        sc = plain.structuredContent
+        assert not plain.is_error, plain.content
+        sc = plain.structured_content
         assert sc["link_rewrites_source"] == "none"
         content = sc["content"]
         hrefs = _HREF.findall(content)
@@ -147,8 +147,8 @@ def test_pull_html_rewrites_anchors_and_maps_the_page_link():
                 },
             )
         )
-        assert not result.isError, result.content
-        sc = result.structuredContent
+        assert not result.is_error, result.content
+        sc = result.structured_content
         assert sc["link_rewrites_source"] == "call"
         mapped = _HREF.findall(sc["content"])
         assert "https://example.org/w/WikiStart" in mapped, mapped

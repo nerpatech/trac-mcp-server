@@ -11,6 +11,7 @@ import logging
 import re
 import time
 
+import mcp.types as types
 from mcp.server import Server
 from starlette.requests import Request
 from starlette.testclient import TestClient
@@ -37,13 +38,15 @@ from trac_mcp_server.mcp.http_app import (
 def _make_mcp_server() -> Server:
     """Minimal low-level MCP Server with one handler, for exercising the
     HTTP transport without the full trac-mcp-server tool registry."""
-    server = Server("test-trac-mcp-server", version=__version__)
 
-    @server.list_tools()
-    async def _list_tools():
-        return []
+    async def _list_tools(ctx, params):
+        return types.ListToolsResult(tools=[])
 
-    return server
+    return Server(
+        "test-trac-mcp-server",
+        version=__version__,
+        on_list_tools=_list_tools,
+    )
 
 
 def _make_server_config(**overrides) -> ServerConfig:

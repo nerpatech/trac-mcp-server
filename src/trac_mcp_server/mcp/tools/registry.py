@@ -87,7 +87,7 @@ def _is_read_only_tool(spec: ToolSpec) -> bool:
     write tool.
     """
     annotations = spec.tool.annotations
-    return bool(annotations and annotations.readOnlyHint)
+    return bool(annotations and annotations.read_only_hint)
 
 
 class ToolRegistry:
@@ -173,7 +173,7 @@ class ToolRegistry:
         uncovered = self._uncovered.get(spec.tool.name)
         if not uncovered:
             return None
-        properties = (spec.tool.inputSchema or {}).get(
+        properties = (spec.tool.input_schema or {}).get(
             "properties"
         ) or {}
         for (arg, value), missing in uncovered.items():
@@ -230,7 +230,7 @@ class ToolRegistry:
         if spec is None:
             raise ValueError(f"Unknown tool: {name}")
         problem = _page_key_problem(
-            name, arguments or {}, spec.tool.inputSchema
+            name, arguments or {}, spec.tool.input_schema
         )
         if problem is not None:
             return build_error_response("validation_error", *problem)
@@ -448,7 +448,7 @@ def with_instance_param(
     result = []
     for spec in specs:
         schema: dict[str, Any] = dict(
-            spec.tool.inputSchema
+            spec.tool.input_schema
             or {"type": "object", "properties": {}, "required": []}
         )
         properties: dict[str, Any] = dict(
@@ -459,7 +459,7 @@ def with_instance_param(
             "description": description,
         }
         schema["properties"] = properties
-        new_tool = spec.tool.model_copy(update={"inputSchema": schema})
+        new_tool = spec.tool.model_copy(update={"input_schema": schema})
         result.append(
             ToolSpec(
                 tool=new_tool,
@@ -507,7 +507,7 @@ def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
     """
     result = []
     for spec in specs:
-        schema = spec.tool.inputSchema or {}
+        schema = spec.tool.input_schema or {}
         properties = schema.get("properties") or {}
         required = schema.get("required") or []
         if (
@@ -533,7 +533,7 @@ def with_page_alias(specs: list[ToolSpec]) -> list[ToolSpec]:
         ]
         new_tool = spec.tool.model_copy(
             update={
-                "inputSchema": new_schema,
+                "input_schema": new_schema,
                 "description": PAGE_KEY_CONSTRAINT
                 + (spec.tool.description or ""),
             }
@@ -569,11 +569,11 @@ def with_strict_schema(specs: list[ToolSpec]) -> list[ToolSpec]:
     result = []
     for spec in specs:
         schema: dict[str, Any] = dict(
-            spec.tool.inputSchema
+            spec.tool.input_schema
             or {"type": "object", "properties": {}, "required": []}
         )
         schema["additionalProperties"] = False
-        new_tool = spec.tool.model_copy(update={"inputSchema": schema})
+        new_tool = spec.tool.model_copy(update={"input_schema": schema})
         result.append(
             ToolSpec(
                 tool=new_tool,

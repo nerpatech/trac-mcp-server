@@ -6,6 +6,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- **The server and the CLI run on `mcp` 2.4 (`mcp>=2.4,<2.5`) and need Python 3.11; every client keeps the protocol it uses today, 2025-11-25 or older (Trac /trac_mcp_server #343).** `mcp` 2.4 does not install on Python 3.10, so support for it ends.
+  - **Protocol**: `mcp` 2.x also serves 2026-07-28. `mcp/protocol_gate.py` holds it back: over HTTP a request whose `MCP-Protocol-Version` names it is answered as before (400 or 404, behind authentication), and over stdio `server/discover` is refused, so a client that probes falls back to `initialize`. One difference: a refused request without a session no longer opens one, so the answer carries no `Mcp-Session-Id`.
+  - **Caller identity**: the SDK's request context is gone, so the HTTP request behind a tool call or resource read is carried in this server's own context variable, set by the one wrapper every handler is registered through and reset when it returns. A request that is not from stdio and carries no HTTP request object is refused, never given the default credentials.
+  - **Tool arguments**: 2.x does not check them against the tool's schema, so the server does, with the same `Input validation error:` text.
+  - **Running calls**: 2.x cancels a tool call whose connection closes; the server lets it run to its end, as before, so a batch is not left half stored. A client's `notifications/cancelled` still stops the call.
+  - **Limits**: 2.x would close a session after 30 idle minutes, cap sessions at 10,000 and refuse a request body over 4 MiB; all three are off, as before.
+  - **CLI**: `httpx` is replaced by `httpx2`. The exit codes are unchanged: a refused write (HTTP 401, 403, 404) is 3 and any other failure after the send is 5; the 2.x client drops the HTTP status, so the CLI raises it itself. Three differences: a 404 is reported as `HTTP 404 Not Found` (it was `Session terminated`), an answer stream that ends without a result is exit 5 at once (the CLI could hang), and a redirect is followed only on the endpoint's own origin, so the bearer token is not sent on. TLS certificates are checked against the system's CA store instead of the `certifi` bundle (`SSL_CERT_FILE` and `SSL_CERT_DIR` still override it).
+  - **Removed**: the log filter for the SDK 1.30 "standalone SSE writer" record (#169), which 2.4 no longer logs. The stream completion on shutdown (#248) stays.
+  - **Tests**: `test_wire_compat.py` pins the JSON a client receives, taken from the 1.26 server; `test_http_request_context.py`, `test_call_outlives_connection.py`, `test_protocol_gate.py`, `test_http_session_limits.py` and `test_cli_http_failures.py` run over real sockets.
+
 ### Fixed
 - **`user_activity` compares user names exactly and names the ones that differ only by case, and a wiki cut keeps the pages modified earliest (Trac /trac_mcp_server #314).**
   - **Wiki cut**: over 300 changed pages the tool kept the 300 newest, since `wiki.getRecentChanges` answers newest first, so for an old period it dropped the pages whose history reaches the period. The changes are now ordered by last modification, oldest first (an unreadable time last), and then cut. `complete` is still false after a cut.

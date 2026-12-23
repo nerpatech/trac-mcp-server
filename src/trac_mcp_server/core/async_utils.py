@@ -34,8 +34,7 @@ def init_semaphore(max_parallel: int = 2) -> None:
     run on. Call once per process, at server startup.
 
     The semaphore holds ``max_parallel`` slots and a call waits for one
-    without any time limit (first come, first served on Python 3.12; on
-    3.10 an old waiter can occasionally be passed by a newer call). The
+    without any time limit (first come, first served). The
     executor is a dedicated pool of ``max_parallel`` threads named
     ``trac-rpc``, so a call that holds a slot always gets a thread at
     once.
@@ -138,11 +137,9 @@ async def run_sync(
     Falls back to unbounded if the semaphore is not initialized (CLI,
     scripts). For work that makes no Trac XML-RPC call, use ``run_local``.
 
-    Known limits. On Python 3.10 ``asyncio.Semaphore`` is not strictly
-    FIFO, so an old waiter can occasionally be passed by a newer call
-    (production runs 3.12). And the semaphore is one per process, shared
-    by every Trac instance: a stalled instance can hold every slot, and
-    calls to healthy instances then queue behind it.
+    Known limit: the semaphore is one per process, shared by every Trac
+    instance: a stalled instance can hold every slot, and calls to healthy
+    instances then queue behind it.
 
     Args:
         func: Synchronous function to call
@@ -252,7 +249,7 @@ async def run_sync_deadline(
         # cancelled or the timeout passes (the shield's job), and it
         # always lets a cancellation through: ``wait_for`` over a
         # shielded future returns the result and swallows a cancel that
-        # lands in the step ``fut`` completes in, on Python 3.10/3.11.
+        # lands in the step ``fut`` completes in, on Python 3.11.
         done, _ = await asyncio.wait({fut}, timeout=seconds)
         if fut not in done:
             raise asyncio.TimeoutError()
@@ -331,8 +328,7 @@ async def gather_limited(
     that never started. A ``BaseException`` that is not an ``Exception``
     raised inside an item (an inner ``CancelledError``, say) is treated
     the same way, as if the caller had been cancelled: items in flight
-    are cancelled and unstarted ones closed. Python 3.10 cannot tell
-    the two apart.
+    are cancelled and unstarted ones closed. The two are not told apart.
 
     Args:
         coros: Sequence of coroutines to run concurrently.

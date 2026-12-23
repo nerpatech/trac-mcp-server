@@ -11,12 +11,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 import types
 import zipfile
 from pathlib import Path
 
 import pytest
-import tomllib
 
 import trac_mcp_server
 from trac_mcp_server.version import (

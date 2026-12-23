@@ -63,7 +63,7 @@ class TestTicketDeleteSchema(unittest.TestCase):
         self.assertIn("TICKET_ADMIN", description)
         self.assertIn("base_ts", description)
         self.assertIn("291", description)
-        schema = tool.inputSchema
+        schema = tool.input_schema
         self.assertIn("ticket_id", schema["properties"])
         self.assertIn("base_ts", schema["properties"])
         self.assertEqual(schema["required"], ["ticket_id", "base_ts"])
@@ -104,7 +104,7 @@ class TestHandleDelete(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn("Deleted ticket #42", result.content[0].text)
         client.get_ticket.assert_called_once_with(42)
@@ -116,7 +116,7 @@ class TestHandleDelete(unittest.TestCase):
         result = asyncio.run(_handle_delete(client, {"base_ts": "100"}))
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -130,7 +130,7 @@ class TestHandleDelete(unittest.TestCase):
         client = _delete_client()
         result = asyncio.run(_handle_delete(client, {"ticket_id": 42}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
         )
@@ -145,7 +145,7 @@ class TestHandleDelete(unittest.TestCase):
             _handle_delete(client, {"ticket_id": 42, "base_ts": "100"})
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("version_conflict", text)
         self.assertIn("999", text)
@@ -161,7 +161,7 @@ class TestHandleDelete(unittest.TestCase):
             _handle_delete(client, {"ticket_id": 42, "base_ts": "None"})
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("version_conflict", text)
         self.assertIn("no change token", text)
@@ -185,7 +185,7 @@ class TestHandleDelete(unittest.TestCase):
         )
 
         assert isinstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn("Error (not_found)", result.content[0].text)
         client.delete_ticket.assert_not_called()
@@ -207,7 +207,7 @@ class TestHandleDelete(unittest.TestCase):
         )
 
         assert isinstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (permission_denied)", result.content[0].text
@@ -229,7 +229,7 @@ class TestHandleDelete(unittest.TestCase):
             _handle_delete(client, {"ticket_id": 5, "base_ts": "100"})
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn(
             "Error (permission_denied)", result.content[0].text
         )
@@ -289,8 +289,8 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
         text = result.content[0].text
         self.assertIn("gate note: links unchecked", text)
-        self.assertEqual(result.structuredContent["message"], text)
-        self.assertEqual(result.structuredContent["ticket_id"], 42)
+        self.assertEqual(result.structured_content["message"], text)
+        self.assertEqual(result.structured_content["ticket_id"], 42)
 
     def test_create_success(self):
         """Create ticket with a summary and a TracWiki description."""
@@ -316,7 +316,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             # Claude Code shows structuredContent, not the text, so
             # it carries the message too.
             self.assertEqual(
-                result.structuredContent,
+                result.structured_content,
                 {
                     "ticket_id": 42,
                     "message": result.content[0].text,
@@ -427,7 +427,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
 
             self.assertIsInstance(result, types.CallToolResult)
-            self.assertFalse(getattr(result, "isError", False))
+            self.assertFalse(getattr(result, "is_error", False))
             self.assertIn("Created ticket #123", result.content[0].text)
 
             # Verify severity made it into the attributes dict
@@ -448,7 +448,7 @@ class TestHandleTicketCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -468,7 +468,7 @@ class TestHandleTicketCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -487,7 +487,7 @@ class TestHandleTicketCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -507,7 +507,7 @@ class TestHandleTicketCreate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -536,7 +536,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
 
             self.assertIsInstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             self.assertIn(
                 "Error (server_error)", result.content[0].text
@@ -566,7 +566,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
 
             text = result.content[0].text
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertIn("timeout_ticket_created", text)
             self.assertIn("#77", text)
             self.assertIn("Do NOT retry", text)
@@ -592,7 +592,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
 
             text = result.content[0].text
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertIn("timeout_not_created", text)
             self.assertIn("most likely safe", text)
 
@@ -618,7 +618,7 @@ class TestHandleTicketCreate(unittest.TestCase):
             )
 
             self.assertIsInstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             self.assertIn(
                 "Error (permission_denied)", result.content[0].text
@@ -779,7 +779,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("version_conflict", text)
             self.assertIn("operator", text)
@@ -836,7 +836,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn(
             "Error (validation_error)", result.content[0].text
@@ -885,7 +885,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             )
 
             self.assertIsInstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             self.assertIn("Error (not_found)", result.content[0].text)
 
@@ -910,7 +910,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             )
 
             self.assertIsInstance(result, types.CallToolResult)
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             self.assertIn(
                 "Error (permission_denied)", result.content[0].text
@@ -1156,7 +1156,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("validation_error", text)
             self.assertIn("'resolution'", text)
@@ -1180,7 +1180,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("validation_error", text)
             self.assertIn("'status'", text)
@@ -1201,7 +1201,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 },
             )
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn(
             "'status' and 'resolution'", result.content[0].text
         )
@@ -1226,7 +1226,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             attrs = mock_run_sync.call_args[0][3]
             self.assertEqual(attrs["status"], "accepted")
             self.assertEqual(attrs["action"], "accept")
@@ -1290,7 +1290,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                         "action": action,
                     }
                 )
-                self.assertTrue(result.isError)
+                self.assertTrue(result.is_error)
                 self.assertIn(
                     "validation_error", result.content[0].text
                 )
@@ -1309,7 +1309,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                         "action": action,
                     }
                 )
-                self.assertFalse(result.isError)
+                self.assertFalse(result.is_error)
                 attrs = self._update_attrs(mock_run_sync)
                 self.assertEqual(attrs, {"priority": "high"})
 
@@ -1325,7 +1325,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 if action_present:
                     args["action"] = ""
                 result, mock_run_sync = self._run_update(args)
-                self.assertTrue(result.isError)
+                self.assertTrue(result.is_error)
                 text = result.content[0].text
                 self.assertIn("validation_error", text)
                 self.assertIn("action_resolve_resolve_resolution", text)
@@ -1337,7 +1337,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         result, mock_run_sync = self._run_update(
             {"ticket_id": 22, "resolution": ""}
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             self._update_attrs(mock_run_sync), {"resolution": ""}
         )
@@ -1351,7 +1351,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             {"ticket_id": 22, "action": "reopen", "resolution": ""},
             actions=self._accept_and_resolve_actions(),
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertNotIn(
             "could not find an input field", result.content[0].text
         )
@@ -1368,7 +1368,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         result, _ = self._run_update(
             {"ticket_id": 22, "resolution": "fixed"}
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("'resolution'", result.content[0].text)
         self.assertIn('resolution=""', result.content[0].text)
 
@@ -1384,7 +1384,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             },
             actions=self._accept_and_resolve_actions(),
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("validation_error", text)
         self.assertIn("action 'accept' takes no resolution", text)
@@ -1396,7 +1396,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             {"ticket_id": 22, "action": "bogus", "resolution": "fixed"},
             actions=self._accept_and_resolve_actions(),
         )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("'bogus' is not available", text)
         self.assertIn("accept", text)
@@ -1414,7 +1414,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             },
             actions_raise=True,
         )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertIn("WARNING", result.content[0].text)
         attrs = self._update_attrs(mock_run_sync)
         self.assertEqual(attrs["resolution"], "fixed")
@@ -1450,7 +1450,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertIn(
                 "action 'resolve' takes no resolution",
                 result.content[0].text,
@@ -1600,7 +1600,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertIn("Comment #99", result.content[0].text)
 
     def _reply_to_run(self, changelog, reply_to):
@@ -1642,7 +1642,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         ]
         for reply_to in (5, "5", "2.5"):
             result, posted = self._reply_to_run(changelog, reply_to)
-            self.assertFalse(result.isError, reply_to)
+            self.assertFalse(result.is_error, reply_to)
             self.assertEqual(len(posted), 1)
             self.assertIn("Replying to [comment:5 bob]:", posted[0])
             self.assertIn("> Threaded five.", posted[0])
@@ -1666,7 +1666,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         ]
         for reply_to in (2, "2", "description.2"):
             result, posted = self._reply_to_run(changelog, reply_to)
-            self.assertFalse(result.isError, reply_to)
+            self.assertFalse(result.is_error, reply_to)
             self.assertEqual(len(posted), 1)
             self.assertIn("Replying to [comment:2 bob]:", posted[0])
             self.assertIn("> About the description.", posted[0])
@@ -1691,7 +1691,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         ):
             changelog = [(1700000000, "alice", "comment", "3", text, 1)]
             result, posted = self._reply_to_run(changelog, 3)
-            self.assertFalse(result.isError, repr(text))
+            self.assertFalse(result.is_error, repr(text))
             self.assertEqual(posted, [expected], repr(text))
 
     def test_update_reply_to_quote_keeps_leading_blank_lines(self):
@@ -1702,7 +1702,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             (1700000000, "alice", "comment", "3", "\n\nHello", 1)
         ]
         result, posted = self._reply_to_run(changelog, 3)
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             posted,
             [
@@ -1715,7 +1715,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
     def test_update_reply_to_flat_row_still_matches(self):
         changelog = [(1700000000, "alice", "comment", "3", "Three.", 1)]
         result, posted = self._reply_to_run(changelog, "3")
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertIn("Replying to [comment:3 alice]:", posted[0])
 
     def test_update_reply_to_skips_rows_without_a_comment_number(self):
@@ -1726,7 +1726,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             (1700000030, "bob", "comment", "4", "Four.", 1),
         ]
         result, posted = self._reply_to_run(changelog, 4)
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertIn("Replying to [comment:4 bob]:", posted[0])
         self.assertIn("> Four.", posted[0])
 
@@ -1734,7 +1734,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
         changelog = [(1700000000, "alice", "comment", "3", "Three.", 1)]
         for reply_to in ("abc", "2.", 0, True):
             result, posted = self._reply_to_run(changelog, reply_to)
-            self.assertTrue(result.isError, reply_to)
+            self.assertTrue(result.is_error, reply_to)
             self.assertIn("not_found", result.content[0].text)
             self.assertEqual(posted, [])
 
@@ -1758,7 +1758,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
                         },
                     )
                 )
-            self.assertTrue(result.isError, reply_to)
+            self.assertTrue(result.is_error, reply_to)
             self.assertIn("not_found", result.content[0].text)
             mock_run_sync.assert_not_called()
 
@@ -1773,7 +1773,7 @@ class TestHandleTicketUpdate(unittest.TestCase):
             )
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertIn("comment is required", result.content[0].text)
 
 
@@ -1858,7 +1858,7 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
             ],
         )
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("Updated ticket #42 (added comment 1)", text)
         self.assertIn(
@@ -1866,10 +1866,10 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
         )
         self.assertNotIn("WARNING", text)
         self.assertEqual(
-            result.structuredContent["_ts"], "1793631099000001"
+            result.structured_content["_ts"], "1793631099000001"
         )
-        self.assertEqual(result.structuredContent["ticket_id"], 42)
-        self.assertEqual(result.structuredContent["message"], text)
+        self.assertEqual(result.structured_content["ticket_id"], 42)
+        self.assertEqual(result.structured_content["message"], text)
 
     def test_token_returned_as_string(self):
         # _ts overflows XML-RPC's 32-bit int, so it travels as a string;
@@ -1877,7 +1877,7 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
         result = self._run([42, "c", "m", {"_ts": 1793631099000001}])
 
         self.assertEqual(
-            result.structuredContent["_ts"], "1793631099000001"
+            result.structured_content["_ts"], "1793631099000001"
         )
 
     def test_missing_token_warns_but_write_succeeds(self):
@@ -1891,7 +1891,7 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
             with self.subTest(reply=reply):
                 result = self._run(reply)
 
-                self.assertFalse(result.isError)
+                self.assertFalse(result.is_error)
                 text = result.content[0].text
                 self.assertIn("Updated ticket #42", text)
                 self.assertIn("WARNING", text)
@@ -1900,10 +1900,10 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
                     text,
                 )
                 self.assertNotIn("New change token", text)
-                self.assertIsNone(result.structuredContent["_ts"])
+                self.assertIsNone(result.structured_content["_ts"])
                 self.assertIn(
                     "carried no change token",
-                    result.structuredContent["message"],
+                    result.structured_content["message"],
                 )
 
     def test_structured_content_keeps_the_remap_warning(self):
@@ -1928,12 +1928,12 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
                 )
             )
 
-        self.assertFalse(result.isError)
-        message = result.structuredContent["message"]
+        self.assertFalse(result.is_error)
+        message = result.structured_content["message"]
         self.assertIn("could not find an input field", message)
         self.assertEqual(message, result.content[0].text)
         self.assertEqual(
-            result.structuredContent["_ts"], "1793631099000001"
+            result.structured_content["_ts"], "1793631099000001"
         )
 
     def test_description_advertises_the_returned_token(self):
@@ -1945,7 +1945,7 @@ class TestHandleTicketUpdateChangeToken(unittest.TestCase):
         self.assertIn("new change token", tool.description)
         self.assertIn(
             "ticket_update",
-            tool.inputSchema["properties"]["base_ts"]["description"],
+            tool.input_schema["properties"]["base_ts"]["description"],
         )
 
 
@@ -1972,11 +1972,11 @@ async def test_live_chained_update_uses_returned_token():
                 "base_ts": first_ts,
             },
         )
-        assert not first.isError, first.content[0].text
-        second_ts = first.structuredContent["_ts"]
+        assert not first.is_error, first.content[0].text
+        second_ts = first.structured_content["_ts"]
         assert second_ts and second_ts != first_ts
         expected = f"New change token (base_ts): {second_ts}"
-        assert expected in first.structuredContent["message"]
+        assert expected in first.structured_content["message"]
         assert client.get_ticket(ticket_id)[3]["_ts"] == second_ts
 
         second = await _handle_update(
@@ -1987,7 +1987,7 @@ async def test_live_chained_update_uses_returned_token():
                 "base_ts": second_ts,
             },
         )
-        assert not second.isError, second.content[0].text
+        assert not second.is_error, second.content[0].text
 
         stale = await _handle_update(
             client,
@@ -1997,7 +1997,7 @@ async def test_live_chained_update_uses_returned_token():
                 "base_ts": second_ts,
             },
         )
-        assert stale.isError
+        assert stale.is_error
         assert "version_conflict" in stale.content[0].text
     finally:
         client.delete_ticket(ticket_id)
@@ -2161,7 +2161,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             client=client,
         )
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("Updated ticket #42 (added comment 5)", text)
         self.assertIn(
@@ -2169,7 +2169,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             text,
         )
         self.assertNotIn("WARNING", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], True)
         self.assertIsNone(sc["comment_mismatch"])
@@ -2199,7 +2199,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             {"comment": sent},
         )
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("(added comment 5)", text)
         self.assertNotIn("byte-for-byte", text)
@@ -2212,7 +2212,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertIn(f"sent ...{sent!r}...", text)
         self.assertIn(f"stored ...{stored!r}...", text)
         self.assertIn("ticket_comment_edit", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertEqual(
@@ -2238,7 +2238,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertIn("Updated ticket #42 (updated 1 field(s))", text)
         self.assertNotIn("WARNING", text)
         self.assertNotIn("Stored comment", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         for key in (
             "comment_number",
             "comment_stored_matches",
@@ -2252,7 +2252,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             [_update_reply(), xmlrpc.client.Fault(1, "boom")]
         )
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("Updated ticket #42 (added comment)", text)
         self.assertIn(
@@ -2263,7 +2263,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             text,
         )
         self.assertIn("New change token", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIsNone(sc["comment_number"])
         self.assertIsNone(sc["comment_stored_matches"])
         self.assertIsNone(sc["comment_mismatch"])
@@ -2284,7 +2284,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             f"no comment entry by {_USER} at the update's time", text
         )
         self.assertIn("WARNING: the comment was posted", text)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
 
     def test_same_second_entries_pick_the_one_matching_the_text(self):
         result, _ = self._run(
@@ -2297,7 +2297,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 ],
             ]
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 6)
         self.assertIs(sc["comment_stored_matches"], True)
         self.assertNotIn("WARNING", result.content[0].text)
@@ -2313,9 +2313,9 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 ],
             ]
         )
-        self.assertEqual(result.structuredContent["comment_number"], 7)
+        self.assertEqual(result.structured_content["comment_number"], 7)
         self.assertIs(
-            result.structuredContent["comment_stored_matches"], True
+            result.structured_content["comment_stored_matches"], True
         )
 
     def test_same_second_entries_none_matching_is_ambiguous(self):
@@ -2334,7 +2334,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             "text sent",
             text,
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIsNone(sc["comment_number"])
         self.assertIsNone(sc["comment_stored_matches"])
 
@@ -2350,7 +2350,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertIn("Stored comment 5 matches", text)
         # The missing token still warns, separately.
         self.assertIn("carried no change token", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIsNone(sc["_ts"])
         self.assertEqual(sc["comment_number"], 5)
 
@@ -2361,7 +2361,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         result, _ = self._run(
             [reply, [_comment_entry(_EPOCH, 5, "hello")]]
         )
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
     def test_no_time_at_all_warns_without_a_changelog_read(self):
         result, _ = self._run(
@@ -2370,7 +2370,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         text = result.content[0].text
         self.assertIn("no change time in Trac's reply", text)
         self.assertIn("WARNING: the comment was posted", text)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
 
     def test_unparseable_comment_number_is_not_a_candidate(self):
         result, _ = self._run(
@@ -2380,7 +2380,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             f"no comment entry by {_USER} at the update's time",
             result.content[0].text,
         )
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
 
     def test_superscript_digit_oldvalue_is_ignored_without_raising(
         self,
@@ -2395,8 +2395,8 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 ],
             ]
         )
-        self.assertFalse(result.isError)
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertFalse(result.is_error)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
         result, _ = self._run(
             [
@@ -2404,8 +2404,8 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 [_comment_entry(_EPOCH, "\u00b2", "hello")],
             ]
         )
-        self.assertFalse(result.isError)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertFalse(result.is_error)
+        self.assertIsNone(result.structured_content["comment_number"])
         self.assertIn("no comment entry by", result.content[0].text)
 
     def test_other_authors_lone_same_second_row_is_not_ours(self):
@@ -2419,7 +2419,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertIn(
             f"no comment entry by {_USER} at the update's time", text
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIsNone(sc["comment_number"])
         self.assertIsNone(sc["comment_stored_matches"])
 
@@ -2430,7 +2430,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             [_update_reply(), [_comment_entry(_EPOCH, 5, "hello")]],
             client=client,
         )
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
     def test_non_string_username_skips_the_author_filter(self):
         # A MagicMock config (or any non-str) cannot be compared.
@@ -2441,7 +2441,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             ],
             client=MagicMock(),
         )
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
     def test_attachment_pseudo_row_is_ignored(self):
         # Trac's changelog UNIONs attachment rows in with permanent 0.
@@ -2456,7 +2456,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 ],
             ]
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertIn("was stored differently", result.content[0].text)
@@ -2471,19 +2471,19 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 ],
             ]
         )
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
     def test_lone_dotted_row_is_not_found(self):
         result, _ = self._run(
             [_update_reply(), [_comment_entry(_EPOCH, "2.5", "hello")]]
         )
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
         self.assertIn("no comment entry by", result.content[0].text)
 
     def test_row_without_a_permanent_column_is_skipped(self):
         row = _comment_entry(_EPOCH, 5, "hello")[:5]
         result, _ = self._run([_update_reply(), [row]])
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
 
     # -- nothing stored ----------------------------------------------
 
@@ -2553,7 +2553,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             {"base_ts": _token(_EPOCH - 10)},
         )
         self.assertEqual(mock.call_count, 2)
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
 
     def test_blank_comment_with_a_field_change_is_not_flagged(self):
         # A field change is stored, so the nothing-stored branch is not
@@ -2565,7 +2565,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertNotIn("stored nothing", result.content[0].text)
 
     def _assert_nothing_stored(self, result, line):
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("Updated ticket #42 (no change stored)", text)
         self.assertNotIn("added comment", text)
@@ -2573,7 +2573,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         self.assertNotIn("WARNING", text)
         self.assertNotIn("ticket_comment_edit", text)
         self.assertNotIn("Stored comment", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIsNone(sc["comment_number"])
         self.assertIsNone(sc["comment_stored_matches"])
         self.assertIsNone(sc["comment_mismatch"])
@@ -2602,7 +2602,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                 )
                 self.assertNotIn("WARNING", text)
                 self.assertNotIn("byte-for-byte", text)
-                sc = result.structuredContent
+                sc = result.structured_content
                 self.assertIs(sc["comment_stored_matches"], True)
                 self.assertIs(sc["comment_line_endings_folded"], True)
                 self.assertIsNone(sc["comment_mismatch"])
@@ -2612,7 +2612,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             [_update_reply(), [_comment_entry(_EPOCH, 5, "hello")]]
         )
         self.assertIs(
-            result.structuredContent["comment_line_endings_folded"],
+            result.structured_content["comment_line_endings_folded"],
             False,
         )
 
@@ -2621,14 +2621,14 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             [_update_reply(), xmlrpc.client.Fault(1, "boom")]
         )
         self.assertIsNone(
-            result.structuredContent["comment_line_endings_folded"]
+            result.structured_content["comment_line_endings_folded"]
         )
         result, _ = self._run([_update_reply()], {"comment": ""})
         self.assertIn(
-            "comment_line_endings_folded", result.structuredContent
+            "comment_line_endings_folded", result.structured_content
         )
         self.assertIsNone(
-            result.structuredContent["comment_line_endings_folded"]
+            result.structured_content["comment_line_endings_folded"]
         )
 
     def test_real_mismatch_offsets_ignore_folded_crs(self):
@@ -2638,7 +2638,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             [_update_reply(), [_comment_entry(_EPOCH, 5, stored)]],
             {"comment": sent},
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertIs(sc["comment_line_endings_folded"], False)
         self.assertEqual(
@@ -2664,9 +2664,9 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             ],
             {"comment": "a\r\nb"},
         )
-        self.assertEqual(result.structuredContent["comment_number"], 6)
+        self.assertEqual(result.structured_content["comment_number"], 6)
         self.assertIs(
-            result.structuredContent["comment_line_endings_folded"],
+            result.structured_content["comment_line_endings_folded"],
             True,
         )
 
@@ -2678,7 +2678,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         result, _ = self._run(
             [_update_reply(), [row]], {"comment": "None"}
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertEqual(sc["comment_mismatch"]["stored_length"], 0)
@@ -2694,9 +2694,9 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             ],
             {"comment": "None"},
         )
-        self.assertEqual(result.structuredContent["comment_number"], 6)
+        self.assertEqual(result.structured_content["comment_number"], 6)
         self.assertIs(
-            result.structuredContent["comment_stored_matches"], True
+            result.structured_content["comment_stored_matches"], True
         )
 
     # -- deadline ----------------------------------------------------
@@ -2732,11 +2732,11 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
                     {"ticket_id": 42, "comment": "hello"},
                 )
             )
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("(changelog read timed out)", text)
         self.assertIn("New change token", text)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
 
     def test_reply_to_compares_the_full_string_with_the_quote(self):
         full = (
@@ -2767,7 +2767,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
         text = result.content[0].text
         self.assertIn("(added comment 4)", text)
         self.assertIn("Stored comment 4 matches", text)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertIs(sc["comment_stored_matches"], True)
 
     def test_reply_to_mismatch_measures_against_the_quote_prefix(self):
@@ -2791,7 +2791,7 @@ class TestHandleTicketUpdateCommentNumber(unittest.TestCase):
             ],
             {"comment": "my reply", "reply_to": 3},
         )
-        mismatch = result.structuredContent["comment_mismatch"]
+        mismatch = result.structured_content["comment_mismatch"]
         self.assertEqual(mismatch["sent_length"], len(full))
         self.assertEqual(mismatch["stored_length"], len("my reply"))
         self.assertEqual(mismatch["offset"], 0)
@@ -2867,8 +2867,8 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
     ):
         result, client, funcs, calls = self._go(["5", _USER, "hello"])
 
-        self.assertFalse(result.isError)
-        sc = result.structuredContent
+        self.assertFalse(result.is_error)
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], True)
         self.assertIsNone(sc["comment_mismatch"])
@@ -2889,7 +2889,7 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
         result, client, funcs, _ = self._go(
             ["5", "  Agent_RPC ", "hello"]
         )
-        self.assertEqual(result.structuredContent["comment_number"], 5)
+        self.assertEqual(result.structured_content["comment_number"], 5)
         self.assertNotIn(client.get_ticket_changelog, funcs)
 
     def test_another_authors_change_falls_back_to_the_scan(self):
@@ -2922,10 +2922,10 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
                     ["5", "whoever", "hello"], client=client
                 )
                 self.assertEqual(
-                    result.structuredContent["comment_number"], 5
+                    result.structured_content["comment_number"], 5
                 )
                 self.assertIs(
-                    result.structuredContent["comment_stored_matches"],
+                    result.structured_content["comment_stored_matches"],
                     True,
                 )
                 self.assertNotIn(client.get_ticket_changelog, funcs)
@@ -2952,7 +2952,7 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
             changelog=[_comment_entry(_EPOCH, 5, "hell")],
         )
         self.assertIn(client.get_ticket_changelog, funcs)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertEqual(sc["comment_mismatch"]["offset"], 4)
@@ -2964,7 +2964,7 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
         result, client, funcs, _ = self._go(
             ["6", _USER, "a\nb\nc"], {"comment": "a\r\nb\rc"}
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 6)
         self.assertIs(sc["comment_stored_matches"], True)
         self.assertIs(sc["comment_line_endings_folded"], True)
@@ -2980,15 +2980,15 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
             changelog=[_comment_entry(_EPOCH, 5, None)],
         )
         self.assertIn(client.get_ticket_changelog, funcs)
-        sc = result.structuredContent
+        sc = result.structured_content
         self.assertEqual(sc["comment_number"], 5)
         self.assertIs(sc["comment_stored_matches"], False)
         self.assertEqual(sc["comment_mismatch"]["stored_length"], 0)
 
     def _assert_fell_back(self, result, funcs, client):
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertIn(client.get_ticket_changelog, funcs)
-        sc = result.structuredContent
+        sc = result.structured_content
         # The changelog fixture holds comment 7; the plugin stub's
         # answers, where it gave one, said 5 or 2.5.
         self.assertEqual(sc["comment_number"], 7)
@@ -3047,9 +3047,9 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
             0.05,
         ):
             result, client, funcs, _ = self._go(slow)
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertNotIn(client.get_ticket_changelog, funcs)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertIsNone(result.structured_content["comment_number"])
         self.assertIn(
             "(changelog read timed out)", result.content[0].text
         )
@@ -3104,8 +3104,8 @@ class TestCommentLookupViaPlugin(unittest.TestCase):
 
     def test_fallback_failure_is_still_reported_not_raised(self):
         result, *_ = self._go(RuntimeError("boom"), changelog=[])
-        self.assertFalse(result.isError)
-        self.assertIsNone(result.structuredContent["comment_number"])
+        self.assertFalse(result.is_error)
+        self.assertIsNone(result.structured_content["comment_number"])
         self.assertIn("no comment entry", result.content[0].text)
 
 
@@ -3133,8 +3133,8 @@ async def test_live_update_reports_comment_number_and_stored_bytes():
                 "base_ts": first_ts,
             },
         )
-        assert not first.isError, first.content[0].text
-        assert first.structuredContent["comment_number"] is None
+        assert not first.is_error, first.content[0].text
+        assert first.structured_content["comment_number"] is None
 
         body = (
             "Café — naïve 日本語\n"
@@ -3147,11 +3147,11 @@ async def test_live_update_reports_comment_number_and_stored_bytes():
             {
                 "ticket_id": ticket_id,
                 "comment": body,
-                "base_ts": first.structuredContent["_ts"],
+                "base_ts": first.structured_content["_ts"],
             },
         )
-        assert not second.isError, second.content[0].text
-        sc = second.structuredContent
+        assert not second.is_error, second.content[0].text
+        sc = second.structured_content
         assert sc["comment_number"] == 2, sc["message"]
         assert sc["comment_stored_matches"] is True, sc["message"]
         assert sc["comment_mismatch"] is None
@@ -3175,8 +3175,8 @@ async def test_live_update_reports_comment_number_and_stored_bytes():
                 "base_ts": sc["_ts"],
             },
         )
-        assert not blank.isError, blank.content[0].text
-        bsc = blank.structuredContent
+        assert not blank.is_error, blank.content[0].text
+        bsc = blank.structured_content
         assert bsc["comment_number"] is None, bsc["message"]
         assert "Trac stored nothing" in bsc["message"]
         assert "ticket_comment_edit" not in bsc["message"]
@@ -3191,18 +3191,18 @@ async def test_live_update_reports_comment_number_and_stored_bytes():
                 "base_ts": bsc["_ts"],
             },
         )
-        assert not third.isError, third.content[0].text
-        assert third.structuredContent["comment_number"] == 3
+        assert not third.is_error, third.content[0].text
+        assert third.structured_content["comment_number"] == 3
         fourth = await _handle_update(
             client,
             {
                 "ticket_id": ticket_id,
                 "comment": "a\r\nb",
-                "base_ts": third.structuredContent["_ts"],
+                "base_ts": third.structured_content["_ts"],
             },
         )
-        assert not fourth.isError, fourth.content[0].text
-        fsc = fourth.structuredContent
+        assert not fourth.is_error, fourth.content[0].text
+        fsc = fourth.structured_content
         assert fsc["comment_number"] == 4, fsc["message"]
         assert fsc["comment_stored_matches"] is True, fsc["message"]
         assert fsc["comment_line_endings_folded"] is True, fsc[
@@ -3403,7 +3403,7 @@ class TestHandleTicketWriteTool(unittest.TestCase):
         )
 
         self.assertIsInstance(result, types.CallToolResult)
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         self.assertIn("Error (server_error)", result.content[0].text)
         self.assertIn("connection reset", result.content[0].text)
@@ -3487,7 +3487,7 @@ class TestHandleTicketSearch:
         assert "#2" in text
         assert "#3" in text
         assert [
-            t["id"] for t in result.structuredContent["tickets"]
+            t["id"] for t in result.structured_content["tickets"]
         ] == [
             1,
             2,
@@ -3509,10 +3509,10 @@ class TestHandleTicketSearch:
         assert "Found 6 tickets" in text
         assert "showing 5" in text
         assert "Use max_results to see more." in text
-        assert result.structuredContent["total"] == 6
-        assert result.structuredContent["showing"] == 5
+        assert result.structured_content["total"] == 6
+        assert result.structured_content["showing"] == 5
         assert [
-            t["id"] for t in result.structuredContent["tickets"]
+            t["id"] for t in result.structured_content["tickets"]
         ] == [
             10,
             20,
@@ -3530,8 +3530,8 @@ class TestHandleTicketSearch:
         assert isinstance(result, types.CallToolResult)
         text = result.content[0].text
         assert "No tickets found" in text
-        assert result.structuredContent["tickets"] == []
-        assert result.structuredContent["total"] == 0
+        assert result.structured_content["tickets"] == []
+        assert result.structured_content["total"] == 0
         client.get_tickets.assert_not_called()
 
     def test_search_with_ticket_details(self):
@@ -3624,8 +3624,8 @@ class TestHandleTicketSearch:
         ):
             result = self._run(_handle_search(client, {}))
 
-        assert result.structuredContent["total"] == 340
-        assert result.structuredContent["showing"] == 10
+        assert result.structured_content["total"] == 340
+        assert result.structured_content["showing"] == 10
         assert calls == [ids[:10]]
         client.get_ticket.assert_not_called()
         text = result.content[0].text
@@ -3643,8 +3643,8 @@ class TestHandleTicketSearch:
             client, {"max_results": 100}, list(range(1, 341))
         )
 
-        assert result.structuredContent["total"] == 340
-        assert result.structuredContent["showing"] == 100
+        assert result.structured_content["total"] == 340
+        assert result.structured_content["showing"] == 100
         text = result.content[0].text
         assert "Found 340 tickets (showing 100):" in text
         assert "Use max_results to see more." not in text
@@ -3701,11 +3701,11 @@ class TestHandleTicketSearch:
         result = self._search(client, {}, [10, 15, 20], tickets)
 
         assert isinstance(result, types.CallToolResult)
-        assert result.structuredContent["total"] == 3
-        assert result.structuredContent["showing"] == 2
-        assert result.structuredContent["failed_ids"] == [15]
+        assert result.structured_content["total"] == 3
+        assert result.structured_content["showing"] == 2
+        assert result.structured_content["failed_ids"] == [15]
         assert [
-            t["id"] for t in result.structuredContent["tickets"]
+            t["id"] for t in result.structured_content["tickets"]
         ] == [
             10,
             20,
@@ -3733,12 +3733,12 @@ class TestHandleTicketSearch:
 
         result = self._search(client, {}, [10, 11, 12, 13, 14], tickets)
 
-        assert result.structuredContent["failed_ids"] == [11, 13, 14]
+        assert result.structured_content["failed_ids"] == [11, 13, 14]
         assert [
-            t["id"] for t in result.structuredContent["tickets"]
+            t["id"] for t in result.structured_content["tickets"]
         ] == [10, 12]
-        assert result.structuredContent["showing"] == 2
-        assert result.structuredContent["total"] == 5
+        assert result.structured_content["showing"] == 2
+        assert result.structured_content["total"] == 5
         assert "failed to load 3 ticket(s)" in result.content[0].text
 
     def test_search_results_follow_the_order_of_the_ids(self):
@@ -3750,7 +3750,7 @@ class TestHandleTicketSearch:
         result = self._search(client, {}, [1, 2, 3], tickets)
 
         assert [
-            t["id"] for t in result.structuredContent["tickets"]
+            t["id"] for t in result.structured_content["tickets"]
         ] == [
             1,
             2,
@@ -3776,7 +3776,7 @@ class TestHandleTicketSearch:
                 registry.call_tool("ticket_search", {}, client)
             )
 
-        assert result.isError is True
+        assert result.is_error is True
         assert "failed to load" not in result.content[0].text
 
     def test_search_url_keeps_instance_path(self):
@@ -3787,7 +3787,7 @@ class TestHandleTicketSearch:
         result = self._search(client, {}, [10])
 
         url = "https://trac.example.com/proj/ticket/10"
-        assert result.structuredContent["tickets"][0]["url"] == url
+        assert result.structured_content["tickets"][0]["url"] == url
         assert url in result.content[0].text
 
     def test_search_unset_fields_show_empty_not_none(self):
@@ -3813,7 +3813,7 @@ class TestHandleTicketSearch:
             "- #10:  (status: , owner: , milestone: ) - "
             "https://trac.example.com/ticket/10"
         ) in text.splitlines()
-        ticket = result.structuredContent["tickets"][0]
+        ticket = result.structured_content["tickets"][0]
         for name in ("summary", "status", "owner", "milestone"):
             assert ticket[name] == "", name
 
@@ -3846,7 +3846,7 @@ class TestHandleTicketSearch:
             "milestone: ) - https://trac.example.com/ticket/12"
         ) in lines
         assert [
-            t["milestone"] for t in result.structuredContent["tickets"]
+            t["milestone"] for t in result.structured_content["tickets"]
         ] == ["v2.0", "v2.1", ""]
 
     def test_search_xmlrpc_fault(self):
@@ -3867,7 +3867,7 @@ class TestHandleTicketSearch:
             )
 
             assert isinstance(result, types.CallToolResult)
-            assert result.isError is True
+            assert result.is_error is True
             assert "Error" in result.content[0].text
             assert "server_error" in result.content[0].text
 
@@ -3951,12 +3951,12 @@ class TestHandleTicketGet:
             assert "alice" in text
             assert "https://trac.example.com/ticket/42" in text
             # Structured content
-            assert result.structuredContent["id"] == 42
+            assert result.structured_content["id"] == 42
             assert (
-                result.structuredContent["summary"] == "Fix login bug"
+                result.structured_content["summary"] == "Fix login bug"
             )
             assert (
-                result.structuredContent["url"]
+                result.structured_content["url"]
                 == "https://trac.example.com/ticket/42"
             )
 
@@ -3999,7 +3999,7 @@ class TestHandleTicketGet:
                     client, {"ticket_id": 42, "include_comments": False}
                 )
             )
-        other = result.structuredContent["other_fields"]
+        other = result.structured_content["other_fields"]
         assert other == {
             "due": "2026-02-03 04:05",
             "severity": "major",
@@ -4044,7 +4044,7 @@ class TestHandleTicketGet:
                     client, {"ticket_id": 42, "include_comments": False}
                 )
             )
-        assert result.structuredContent["other_fields"]["notes"] == (
+        assert result.structured_content["other_fields"]["notes"] == (
             "line one\nline two"
         )
         lines = result.content[0].text.splitlines()
@@ -4072,7 +4072,7 @@ class TestHandleTicketGet:
                     client, {"ticket_id": 42, "include_comments": False}
                 )
             )
-        assert result.structuredContent["other_fields"] == {}
+        assert result.structured_content["other_fields"] == {}
         assert "Other fields" not in result.content[0].text
 
     def test_get_tool_description_names_other_fields(self):
@@ -4097,7 +4097,7 @@ class TestHandleTicketGet:
             result = self._run(_handle_get(client, {"ticket_id": 7}))
 
             url = "https://trac.example.com/proj/ticket/7"
-            assert result.structuredContent["url"] == url
+            assert result.structured_content["url"] == url
             assert f"URL: {url}" in result.content[0].text
 
     def test_get_none_description(self):
@@ -4122,9 +4122,9 @@ class TestHandleTicketGet:
 
             result = self._run(_handle_get(client, {"ticket_id": 7}))
 
-            assert not result.isError
+            assert not result.is_error
             assert "Ticket #7: No text" in result.content[0].text
-            assert result.structuredContent["description"] == ""
+            assert result.structured_content["description"] == ""
 
     def test_get_exposes_change_token(self):
         """ticket_get surfaces _ts as the change token callers pass back
@@ -4154,7 +4154,9 @@ class TestHandleTicketGet:
 
             result = self._run(_handle_get(client, {"ticket_id": 42}))
 
-            assert result.structuredContent["_ts"] == "1788093861682305"
+            assert (
+                result.structured_content["_ts"] == "1788093861682305"
+            )
             assert "1788093861682305" in result.content[0].text
 
     def test_get_returns_stored_tracwiki(self):
@@ -4242,8 +4244,10 @@ class TestHandleTicketGet:
             ):
                 assert expected in lines, expected
             for name in fields:
-                assert result.structuredContent[name] == "", name
-            assert result.structuredContent["_ts"] == "1788093861682305"
+                assert result.structured_content[name] == "", name
+            assert (
+                result.structured_content["_ts"] == "1788093861682305"
+            )
 
     def test_get_missing_ticket_id(self):
         """Missing ticket_id returns validation error."""
@@ -4252,7 +4256,7 @@ class TestHandleTicketGet:
         result = self._run(_handle_get(client, {}))
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (validation_error)" in result.content[0].text
         assert "ticket_id is required" in result.content[0].text
 
@@ -4275,7 +4279,7 @@ class TestHandleTicketGet:
             )
 
             assert isinstance(result, types.CallToolResult)
-            assert result.isError is True
+            assert result.is_error is True
             assert "Error (not_found)" in result.content[0].text
 
     # --- comments in ticket_get (ticket #60) ---
@@ -4319,7 +4323,7 @@ class TestHandleTicketGet:
             assert "## Comments (2 total)" in text
             assert "comment:2 -- operator" in text
             assert "Yes, use the cap." in text
-            structured = result.structuredContent
+            structured = result.structured_content
             assert structured["comment_count"] == 2
             assert structured["comments_included"] is True
             assert structured["comments_truncated"] is False
@@ -4355,7 +4359,7 @@ class TestHandleTicketGet:
 
             numbers = [
                 c["number"]
-                for c in result.structuredContent["comments"]
+                for c in result.structured_content["comments"]
             ]
             assert numbers == ["4", "6"]
 
@@ -4381,7 +4385,7 @@ class TestHandleTicketGet:
 
             result = self._run(_handle_get(client, {"ticket_id": 7}))
 
-            assert result.structuredContent["comment_count"] == 1
+            assert result.structured_content["comment_count"] == 1
             assert big not in result.content[0].text
             assert "Tiny." in result.content[0].text
 
@@ -4411,7 +4415,7 @@ class TestHandleTicketGet:
 
             assert client.get_ticket_changelog not in calls
             assert "include_comments=false" in result.content[0].text
-            structured = result.structuredContent
+            structured = result.structured_content
             assert structured["comments_included"] is False
             assert "comments" not in structured
 
@@ -4434,7 +4438,7 @@ class TestHandleTicketGet:
 
             result = self._run(_handle_get(client, {"ticket_id": 7}))
 
-            body = result.structuredContent["comments"][0]["body"]
+            body = result.structured_content["comments"][0]["body"]
             assert body == "= Heading =\n\n * item"
 
     def test_get_cap_fires_loudly_on_a_long_thread(self):
@@ -4464,7 +4468,7 @@ class TestHandleTicketGet:
             assert "8 comment(s) omitted from the middle" in text
             assert "comment:3 through comment:10" in text
             assert "NOT the full comment history" in text
-            structured = result.structuredContent
+            structured = result.structured_content
             assert structured["comment_count"] == 12
             assert structured["comments_shown"] == 4
             assert structured["comments_truncated"] is True
@@ -4495,7 +4499,7 @@ class TestHandleTicketGet:
 
             kept = [
                 c["number"]
-                for c in result.structuredContent["comments"]
+                for c in result.structured_content["comments"]
             ]
             assert kept == ["1", "2", "3", "11", "12"]
 
@@ -4522,7 +4526,7 @@ class TestHandleTicketGet:
 
             text = result.content[0].text
             assert "2 comment(s) omitted" in text
-            assert result.structuredContent["comment_count"] == 3
+            assert result.structured_content["comment_count"] == 3
 
     def test_get_thread_at_the_cap_is_not_truncated(self):
         """Exactly at the cap: everything shown, no notice."""
@@ -4546,7 +4550,7 @@ class TestHandleTicketGet:
 
             assert "omitted" not in result.content[0].text
             assert (
-                result.structuredContent["comments_truncated"] is False
+                result.structured_content["comments_truncated"] is False
             )
 
     def test_get_comment_without_a_number_says_so(self):
@@ -4568,7 +4572,7 @@ class TestHandleTicketGet:
 
             assert "number unavailable" in result.content[0].text
             assert (
-                result.structuredContent["comments"][0]["number"]
+                result.structured_content["comments"][0]["number"]
                 is None
             )
 
@@ -4594,7 +4598,7 @@ class TestHandleTicketGet:
                 self._comment("2.5", "bob", "Threaded."),
             ]
         )
-        flat, threaded = result.structuredContent["comments"]
+        flat, threaded = result.structured_content["comments"]
         assert flat["number"] == "1"
         assert "in_reply_to" not in flat
         assert threaded["number"] == "5"
@@ -4611,7 +4615,7 @@ class TestHandleTicketGet:
 
     def test_get_flat_comment_dict_is_unchanged(self):
         result = self._get_comments([self._comment("3", "a", "Body.")])
-        (comment,) = result.structuredContent["comments"]
+        (comment,) = result.structured_content["comments"]
         assert set(comment) == {"number", "author", "timestamp", "body"}
         assert comment["number"] == "3"
 
@@ -4624,7 +4628,7 @@ class TestHandleTicketGet:
                 self._comment("\u00b2", "alice", "Super."),
             ]
         )
-        comments = result.structuredContent["comments"]
+        comments = result.structured_content["comments"]
         assert [c["number"] for c in comments] == [None] * 4
         assert all("in_reply_to" not in c for c in comments)
 
@@ -4636,7 +4640,7 @@ class TestHandleTicketGet:
                 self._comment("2.5", "bob", "Threaded."),
             ]
         )
-        comments = result.structuredContent["comments"]
+        comments = result.structured_content["comments"]
         assert [c["number"] for c in comments] == ["5"]
 
     def test_get_omitted_numbers_use_the_comments_own_number(self):
@@ -4655,7 +4659,7 @@ class TestHandleTicketGet:
             result = self._run(
                 _handle_get(client, {"ticket_id": 7, "max_comments": 2})
             )
-        assert result.structuredContent["omitted_comment_numbers"] == [
+        assert result.structured_content["omitted_comment_numbers"] == [
             "2",
             "3",
             "4",
@@ -4672,7 +4676,7 @@ class TestHandleTicketGet:
                 self._comment("description.5", "bob", "On the text."),
             ]
         )
-        flat, reply = result.structuredContent["comments"]
+        flat, reply = result.structured_content["comments"]
         assert flat["number"] == "1"
         assert reply["number"] == "5"
         assert reply["in_reply_to"] == "description"
@@ -4733,7 +4737,7 @@ class TestHandleTicketGet:
             text = result.content[0].text
             assert "A ticket with a thread" in text
             assert "Comments could not be fetched" in text
-            structured = result.structuredContent
+            structured = result.structured_content
             assert structured["comments_included"] is False
             assert "changelog exploded" in structured["comments_error"]
 
@@ -4753,7 +4757,7 @@ class TestHandleTicketGet:
 
             assert "## Comments" in result.content[0].text
             assert "(none)" in result.content[0].text
-            assert result.structuredContent["comment_count"] == 0
+            assert result.structured_content["comment_count"] == 0
 
 
 class TestHandleTicketChangelog:
@@ -4855,7 +4859,7 @@ class TestHandleTicketChangelog:
             )
         return (
             result.content[0].text,
-            result.structuredContent["changelog"][0],
+            result.structured_content["changelog"][0],
         )
 
     def test_changelog_keeps_leading_whitespace_of_a_comment(self):
@@ -4929,7 +4933,7 @@ class TestHandleTicketChangelog:
         result = self._run(_handle_changelog(client, {}))
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (validation_error)" in result.content[0].text
         assert "ticket_id is required" in result.content[0].text
 
@@ -4951,10 +4955,10 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 7})
             )
 
-            assert result.structuredContent is not None
-            assert "changelog" in result.structuredContent
-            assert "ticket_id" in result.structuredContent
-            assert result.structuredContent["ticket_id"] == 7
+            assert result.structured_content is not None
+            assert "changelog" in result.structured_content
+            assert "ticket_id" in result.structured_content
+            assert result.structured_content["ticket_id"] == 7
 
     def test_changelog_structured_content_entry_keys(self):
         """Each entry in structuredContent changelog has required keys."""
@@ -4973,7 +4977,7 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 5})
             )
 
-            changelog = result.structuredContent["changelog"]
+            changelog = result.structured_content["changelog"]
             assert len(changelog) == 2
             expected_keys = {
                 "timestamp",
@@ -5002,7 +5006,7 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 10})
             )
 
-            changelog = result.structuredContent["changelog"]
+            changelog = result.structured_content["changelog"]
             assert len(changelog) == 2
 
             # First entry: field change with both old and new
@@ -5042,7 +5046,7 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 3})
             )
 
-            changelog = result.structuredContent["changelog"]
+            changelog = result.structured_content["changelog"]
             assert len(changelog) == 1
             assert changelog[0]["field"] == "comment"
             assert (
@@ -5063,9 +5067,9 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 99})
             )
 
-            assert result.structuredContent is not None
-            assert result.structuredContent["changelog"] == []
-            assert result.structuredContent["ticket_id"] == 99
+            assert result.structured_content is not None
+            assert result.structured_content["changelog"] == []
+            assert result.structured_content["ticket_id"] == 99
 
     def test_changelog_structured_content_empty_comment(self):
         """Empty comment newvalue produces empty string in structuredContent."""
@@ -5083,7 +5087,7 @@ class TestHandleTicketChangelog:
                 _handle_changelog(client, {"ticket_id": 15})
             )
 
-            changelog = result.structuredContent["changelog"]
+            changelog = result.structured_content["changelog"]
             assert len(changelog) == 1
             assert changelog[0]["field"] == "comment"
             assert changelog[0]["newvalue"] == ""
@@ -5115,8 +5119,8 @@ class TestHandleTicketChangelog:
             assert "Fixed the bug" in text
 
             # And structuredContent is also present
-            assert result.structuredContent is not None
-            assert len(result.structuredContent["changelog"]) == 2
+            assert result.structured_content is not None
+            assert len(result.structured_content["changelog"]) == 2
 
 
 class TestHandleTicketFields:
@@ -5156,7 +5160,7 @@ class TestHandleTicketFields:
             assert "summary" in text
             assert "Standard Fields" in text
             # Structured content
-            fields = result.structuredContent["fields"]
+            fields = result.structured_content["fields"]
             assert len(fields) == 2
             assert fields[0]["name"] == "summary"
 
@@ -5190,7 +5194,7 @@ class TestHandleTicketFields:
             assert "department" in text
             assert "eng, sales" in text
             # Structured content
-            fields = result.structuredContent["fields"]
+            fields = result.structured_content["fields"]
             custom = [f for f in fields if f["custom"]]
             assert len(custom) == 1
             assert custom[0]["name"] == "department"
@@ -5231,7 +5235,7 @@ class TestHandleTicketActions:
             assert "accept" in text
             assert "resolve" in text
             # Structured content
-            actions = result.structuredContent["actions"]
+            actions = result.structured_content["actions"]
             assert len(actions) == 3
             assert actions[0]["name"] == "leave"
 
@@ -5247,7 +5251,7 @@ class TestHandleTicketActions:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (validation_error)" in result.content[0].text
         assert "ticket_id is required" in result.content[0].text
 
@@ -5267,7 +5271,7 @@ class TestHandleTicketActions:
             assert isinstance(result, types.CallToolResult)
             text = result.content[0].text
             assert "No available actions" in text
-            assert result.structuredContent["actions"] == []
+            assert result.structured_content["actions"] == []
 
     def test_actions_method_not_available(self):
         """getActions not available returns helpful error."""
@@ -5285,7 +5289,7 @@ class TestHandleTicketActions:
             )
 
             assert isinstance(result, types.CallToolResult)
-            assert result.isError is True
+            assert result.is_error is True
             assert "method_not_available" in result.content[0].text
 
     def test_actions_real_missing_method_fault(self):
@@ -5304,7 +5308,7 @@ class TestHandleTicketActions:
                 _handle_actions(client, {"ticket_id": 5})
             )
 
-            assert result.isError is True
+            assert result.is_error is True
             assert "method_not_available" in result.content[0].text
 
     def test_actions_unprefixed_missing_method_fault(self):
@@ -5324,7 +5328,7 @@ class TestHandleTicketActions:
                 _handle_actions(client, {"ticket_id": 5})
             )
 
-            assert result.isError is True
+            assert result.is_error is True
             assert "method_not_available" in result.content[0].text
 
     def test_actions_resource_fault_is_not_a_missing_method(self):
@@ -5510,7 +5514,7 @@ class TestHandleTicketReadTool:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (permission_denied)" in result.content[0].text
 
     def test_generic_exception_translated(self):
@@ -5527,7 +5531,7 @@ class TestHandleTicketReadTool:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (server_error)" in result.content[0].text
         assert "connection reset" in result.content[0].text
 
@@ -5544,7 +5548,7 @@ class TestHandleTicketReadTool:
             result = self._run(_handle_get(client, {"ticket_id": 1}))
 
             assert isinstance(result, types.CallToolResult)
-            assert result.isError is True
+            assert result.is_error is True
             assert "Error (server_error)" in result.content[0].text
             assert (
                 "Invalid ticket data format" in result.content[0].text
@@ -5564,5 +5568,5 @@ class TestHandleTicketReadTool:
         )
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError is True
+        assert result.is_error is True
         assert "Error (version_conflict)" in result.content[0].text

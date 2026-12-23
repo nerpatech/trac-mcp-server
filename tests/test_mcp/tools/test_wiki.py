@@ -123,21 +123,21 @@ class TestWikiTools(unittest.TestCase):
         )
 
         self.assertIn(
-            "page_name", history_tool.inputSchema["properties"]
+            "page_name", history_tool.input_schema["properties"]
         )
-        self.assertIn("limit", history_tool.inputSchema["properties"])
+        self.assertIn("limit", history_tool.input_schema["properties"])
         self.assertEqual(
-            history_tool.inputSchema["required"], ["page_name"]
+            history_tool.input_schema["required"], ["page_name"]
         )
 
     def test_wiki_get_schema(self):
         """Test wiki_get has correct required fields."""
         get_tool = next(t for t in WIKI_TOOLS if t.name == "wiki_get")
 
-        self.assertIn("page_name", get_tool.inputSchema["properties"])
-        self.assertIn("version", get_tool.inputSchema["properties"])
+        self.assertIn("page_name", get_tool.input_schema["properties"])
+        self.assertIn("version", get_tool.input_schema["properties"])
         self.assertEqual(
-            get_tool.inputSchema["required"], ["page_name"]
+            get_tool.input_schema["required"], ["page_name"]
         )
 
     def test_wiki_search_schema(self):
@@ -146,11 +146,13 @@ class TestWikiTools(unittest.TestCase):
             t for t in WIKI_TOOLS if t.name == "wiki_search"
         )
 
-        self.assertIn("query", search_tool.inputSchema["properties"])
-        self.assertIn("prefix", search_tool.inputSchema["properties"])
-        self.assertIn("limit", search_tool.inputSchema["properties"])
-        self.assertIn("cursor", search_tool.inputSchema["properties"])
-        self.assertEqual(search_tool.inputSchema["required"], ["query"])
+        self.assertIn("query", search_tool.input_schema["properties"])
+        self.assertIn("prefix", search_tool.input_schema["properties"])
+        self.assertIn("limit", search_tool.input_schema["properties"])
+        self.assertIn("cursor", search_tool.input_schema["properties"])
+        self.assertEqual(
+            search_tool.input_schema["required"], ["query"]
+        )
 
     def test_wiki_create_schema(self):
         """Test wiki_create has correct required fields."""
@@ -159,12 +161,12 @@ class TestWikiTools(unittest.TestCase):
         )
 
         self.assertIn(
-            "page_name", create_tool.inputSchema["properties"]
+            "page_name", create_tool.input_schema["properties"]
         )
-        self.assertIn("content", create_tool.inputSchema["properties"])
-        self.assertIn("comment", create_tool.inputSchema["properties"])
+        self.assertIn("content", create_tool.input_schema["properties"])
+        self.assertIn("comment", create_tool.input_schema["properties"])
         self.assertEqual(
-            create_tool.inputSchema["required"],
+            create_tool.input_schema["required"],
             ["page_name", "content"],
         )
 
@@ -175,13 +177,13 @@ class TestWikiTools(unittest.TestCase):
         )
 
         self.assertIn(
-            "page_name", update_tool.inputSchema["properties"]
+            "page_name", update_tool.input_schema["properties"]
         )
-        self.assertIn("content", update_tool.inputSchema["properties"])
-        self.assertIn("version", update_tool.inputSchema["properties"])
-        self.assertIn("comment", update_tool.inputSchema["properties"])
+        self.assertIn("content", update_tool.input_schema["properties"])
+        self.assertIn("version", update_tool.input_schema["properties"])
+        self.assertIn("comment", update_tool.input_schema["properties"])
         self.assertEqual(
-            update_tool.inputSchema["required"],
+            update_tool.input_schema["required"],
             ["page_name", "content", "version"],
         )
 
@@ -192,10 +194,10 @@ class TestWikiTools(unittest.TestCase):
         )
 
         self.assertIn(
-            "page_name", delete_tool.inputSchema["properties"]
+            "page_name", delete_tool.input_schema["properties"]
         )
         self.assertEqual(
-            delete_tool.inputSchema["required"], ["page_name"]
+            delete_tool.input_schema["required"], ["page_name"]
         )
         # Verify description mentions warning about irreversibility
         self.assertIsNotNone(delete_tool.description)
@@ -277,17 +279,17 @@ class TestHandleGet(unittest.TestCase):
             self.assertIn("Author: alice", text)
             self.assertIn("2026-02-01 14:00", text)
             # Verify structured content
-            self.assertIsNotNone(result.structuredContent)
+            self.assertIsNotNone(result.structured_content)
             self.assertEqual(
-                result.structuredContent["name"], "TestPage"
+                result.structured_content["name"], "TestPage"
             )
-            self.assertEqual(result.structuredContent["version"], 5)
+            self.assertEqual(result.structured_content["version"], 5)
 
     def test_handle_get_missing_page_name(self):
         """Test _handle_get returns error when page_name is missing."""
         result = asyncio.run(_handle_get(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         text = result.content[0].text
 
@@ -316,7 +318,7 @@ class TestHandleGetPinned(unittest.TestCase):
 
         result = asyncio.run(_handle_get(client, {"page_name": "P"}))
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             [k for k, _ in self.order], ["info", "content"]
         )
@@ -328,7 +330,7 @@ class TestHandleGetPinned(unittest.TestCase):
 
         client.get_wiki_page_info.assert_called_once_with("P", None)
         client.get_wiki_page.assert_called_once_with("P", 5)
-        self.assertEqual(result.structuredContent["version"], 5)
+        self.assertEqual(result.structured_content["version"], 5)
 
     def test_a_requested_version_is_passed_to_both_reads(self):
         client = self._client({"version": 3, "author": "a"})
@@ -339,7 +341,7 @@ class TestHandleGetPinned(unittest.TestCase):
 
         client.get_wiki_page_info.assert_called_once_with("P", 3)
         client.get_wiki_page.assert_called_once_with("P", 3)
-        self.assertEqual(result.structuredContent["version"], 3)
+        self.assertEqual(result.structured_content["version"], 3)
 
     def test_an_unusable_version_reads_the_content_unpinned(self):
         for info in ({}, {"version": 0}):
@@ -350,12 +352,12 @@ class TestHandleGetPinned(unittest.TestCase):
                     _handle_get(client, {"page_name": "P"})
                 )
 
-                self.assertFalse(result.isError)
+                self.assertFalse(result.is_error)
                 client.get_wiki_page.assert_called_once_with("P", None)
                 # The output is as it was: the info's own "version" key,
                 # defaulting to 1 when it has none.
                 self.assertEqual(
-                    result.structuredContent["version"],
+                    result.structured_content["version"],
                     info.get("version", 1),
                 )
 
@@ -364,11 +366,11 @@ class TestHandleGetPinned(unittest.TestCase):
 
         result = asyncio.run(_handle_get(client, {"page_name": "P"}))
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         client.get_wiki_page.assert_called_once_with("P", None)
         self.assertIn("= T =", result.content[0].text)
-        self.assertEqual(result.structuredContent["version"], 1)
-        self.assertEqual(result.structuredContent["author"], "unknown")
+        self.assertEqual(result.structured_content["version"], 1)
+        self.assertEqual(result.structured_content["author"], "unknown")
 
     def test_not_found_from_either_read_is_still_raised(self):
         for failing in ("get_wiki_page_info", "get_wiki_page"):
@@ -561,7 +563,7 @@ class TestHandleSearch(unittest.TestCase):
                 result = asyncio.run(
                     _handle_search(self.mock_client, {"query": query})
                 )
-            self.assertTrue(result.isError, query)
+            self.assertTrue(result.is_error, query)
             text = result.content[0].text
             self.assertIn("Error (validation_error)", text)
             self.assertIn(
@@ -575,7 +577,7 @@ class TestHandleSearch(unittest.TestCase):
         """Test _handle_search returns error when query is missing."""
         result = asyncio.run(_handle_search(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         text = result.content[0].text
 
@@ -628,9 +630,11 @@ class TestHandleRecentChanges(unittest.TestCase):
             self.assertIn("30 days", text)
 
             # Verify structured content
-            self.assertIsNotNone(result.structuredContent)
-            self.assertEqual(len(result.structuredContent["pages"]), 2)
-            self.assertEqual(result.structuredContent["since_days"], 30)
+            self.assertIsNotNone(result.structured_content)
+            self.assertEqual(len(result.structured_content["pages"]), 2)
+            self.assertEqual(
+                result.structured_content["since_days"], 30
+            )
 
     def test_recent_changes_default_days(self):
         """Test _handle_recent_changes uses default since_days=30 when not provided."""
@@ -657,7 +661,9 @@ class TestHandleRecentChanges(unittest.TestCase):
 
             # Default is 30 days
             self.assertIn("30 days", text)
-            self.assertEqual(result.structuredContent["since_days"], 30)
+            self.assertEqual(
+                result.structured_content["since_days"], 30
+            )
 
             # Verify run_sync was called (client.get_recent_wiki_changes)
             mock_run_sync.assert_called_once()
@@ -682,7 +688,7 @@ class TestHandleRecentChanges(unittest.TestCase):
 
             self.assertIn("No wiki pages modified", text)
             self.assertIn("7 days", text)
-            self.assertEqual(result.structuredContent["pages"], [])
+            self.assertEqual(result.structured_content["pages"], [])
 
     def test_recent_changes_with_limit(self):
         """Test _handle_recent_changes respects limit parameter."""
@@ -712,7 +718,7 @@ class TestHandleRecentChanges(unittest.TestCase):
             # Should show "showing 3 of 10"
             self.assertIn("showing 3 of 10", text)
             # Structured content should only have 3 pages
-            self.assertEqual(len(result.structuredContent["pages"]), 3)
+            self.assertEqual(len(result.structured_content["pages"]), 3)
 
     def test_recent_changes_xmlrpc_datetime(self):
         """Test _handle_recent_changes handles xmlrpc.client.DateTime timestamps."""
@@ -798,9 +804,9 @@ class TestHandleGetHistory(unittest.TestCase):
             from mcp.types import CallToolResult
 
             self.assertIsInstance(result, CallToolResult)
-            self.assertFalse(getattr(result, "isError", False))
+            self.assertFalse(getattr(result, "is_error", False))
 
-            structured = result.structuredContent
+            structured = result.structured_content
             self.assertIsNotNone(structured)
             self.assertEqual(structured["page_name"], "WikiStart")
 
@@ -865,7 +871,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
         got = [
-            r["version"] for r in result.structuredContent["revisions"]
+            r["version"] for r in result.structured_content["revisions"]
         ]
         expected = [
             v
@@ -903,7 +909,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
         got = [
-            r["version"] for r in result.structuredContent["revisions"]
+            r["version"] for r in result.structured_content["revisions"]
         ]
         self.assertEqual(got, [10, 8])
 
@@ -924,7 +930,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
 
-            revisions = result.structuredContent["revisions"]
+            revisions = result.structured_content["revisions"]
             self.assertEqual(len(revisions), 3)
             self.assertEqual(
                 [r["version"] for r in revisions], [5, 4, 3]
@@ -965,7 +971,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
 
-            revisions = result.structuredContent["revisions"]
+            revisions = result.structured_content["revisions"]
             self.assertEqual(len(revisions), 2)
             # Attribution marker preserved exactly
             self.assertEqual(
@@ -977,7 +983,7 @@ class TestHandleGetHistory(unittest.TestCase):
         """_handle_get_history returns validation error when page_name missing."""
         result = asyncio.run(_handle_get_history(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("validation_error", text)
         self.assertIn("page_name is required", text)
@@ -996,7 +1002,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("not_found", text)
             self.assertIn('Wiki page "NoSuchPage" does not exist', text)
@@ -1032,7 +1038,7 @@ class TestHandleGetHistory(unittest.TestCase):
                 )
             )
 
-            revisions = result.structuredContent["revisions"]
+            revisions = result.structured_content["revisions"]
             self.assertEqual(len(revisions), 1)
             self.assertEqual(revisions[0]["comment"], "")
 
@@ -1117,7 +1123,7 @@ class TestHandleCreate(unittest.TestCase):
         already_exists, naming the version (ticket #174 review)."""
         result = self._create_identical_race(2)
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn(
@@ -1131,7 +1137,7 @@ class TestHandleCreate(unittest.TestCase):
     def test_handle_create_identical_content_race_version_unknown(self):
         result = self._create_identical_race(None)
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn("(version unknown)", text)
@@ -1154,7 +1160,7 @@ class TestHandleCreate(unittest.TestCase):
                 )
             )
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         put_call = mock_run_sync.call_args_list[1]
         self.assertEqual(put_call.args[1], "NewPage")
         self.assertIsNone(put_call.args[4])  # no version
@@ -1184,7 +1190,7 @@ class TestHandleCreate(unittest.TestCase):
         (ticket #272)."""
         result = self._create_exists_race(4)
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn(
@@ -1198,7 +1204,7 @@ class TestHandleCreate(unittest.TestCase):
     def test_handle_create_page_appeared_version_unknown(self):
         result = self._create_exists_race(None)
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn("(version unknown)", text)
@@ -1271,7 +1277,7 @@ class TestHandleCreate(unittest.TestCase):
             self._racing_server(True, "# Someone else's", calls)
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn("created by another writer after", text)
@@ -1288,7 +1294,7 @@ class TestHandleCreate(unittest.TestCase):
             self._racing_server(False, "# Someone else's", calls)
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("created by another writer after", text)
         self.assertIn("(version 2)", text)
@@ -1301,7 +1307,7 @@ class TestHandleCreate(unittest.TestCase):
             self._racing_server(plugin, "# New Page", calls)
         )
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         text = result.content[0].text
         self.assertIn("Error (already_exists)", text)
         self.assertIn(
@@ -1355,7 +1361,7 @@ class TestHandleCreate(unittest.TestCase):
 
         result = self._create_through_real_client(_rpc)
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         text = result.content[0].text
         self.assertIn("Created wiki page 'NewPage' (version 2)", text)
         self.assertIn("Warning: possible overwrite on 'NewPage'", text)
@@ -1379,7 +1385,7 @@ class TestHandleCreate(unittest.TestCase):
 
         result = self._create_through_real_client(_rpc)
 
-        self.assertFalse(result.isError)
+        self.assertFalse(result.is_error)
         self.assertEqual(
             result.content[0].text,
             "Created wiki page 'NewPage' (version 1)",
@@ -1405,7 +1411,7 @@ class TestHandleCreate(unittest.TestCase):
             )
 
             # Verify response
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             text = result.content[0].text
 
@@ -1436,7 +1442,7 @@ class TestHandleCreate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertIn(
                 "Created wiki page 'NewPage'", result.content[0].text
             )
@@ -1496,7 +1502,7 @@ class TestHandleCreate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (server_error)", text)
             self.assertNotIn("Created wiki page", text)
@@ -1569,7 +1575,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             text = result.content[0].text
 
@@ -1633,7 +1639,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (permission_denied)", text)
             self.assertNotIn("version_conflict", text)
@@ -1658,7 +1664,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             text = result.content[0].text
             self.assertEqual(
                 text.splitlines()[0],
@@ -1692,7 +1698,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertEqual(
                 result.content[0].text.splitlines()[0],
                 "Wiki page 'TestPage' unchanged: content identical to "
@@ -1721,7 +1727,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             self.assertEqual(
                 result.content[0].text.splitlines()[0],
                 "Wiki page 'TestPage' unchanged: content identical to "
@@ -1755,7 +1761,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertFalse(result.isError)
+            self.assertFalse(result.is_error)
             lines = result.content[0].text.splitlines()
             self.assertIn(gate_note, lines[1:])
 
@@ -1801,7 +1807,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (version_conflict)", text)
             self.assertIn("Current version is 7", text)
@@ -1828,7 +1834,7 @@ class TestHandleUpdate(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (version_conflict)", text)
             self.assertIn("does not exist", text)
@@ -1898,7 +1904,7 @@ class TestWriteReadbackAfterStore:
                 tool, args, client
             )
 
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert f"{verb} wiki page 'P' (version unknown)" in text
         assert "WAS stored" in text
@@ -1952,7 +1958,7 @@ class TestUpdatePossibleOverwrite:
         )
 
         # Still a success: the page was stored.
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert "Updated wiki page 'P' to version 5" in text
         assert "possible overwrite" in text
@@ -1981,7 +1987,7 @@ class TestUpdatePossibleOverwrite:
             precheck=3, readback=5, version=3.0
         )
 
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert "Updated wiki page 'P' to version 5" in text
         assert (
@@ -1997,7 +2003,7 @@ class TestUpdatePossibleOverwrite:
             precheck=3, readback=4, version=3
         )
 
-        assert not result.isError
+        assert not result.is_error
         text = result.content[0].text
         assert text == "Updated wiki page 'P' to version 4"
         assert "overwrite" not in text.lower()
@@ -2045,7 +2051,7 @@ class TestUpdateThroughConditionalPut:
     async def test_stores_through_the_plugin(self):
         result, calls = await self._update(True)
 
-        assert not result.isError
+        assert not result.is_error
         assert (
             result.content[0].text
             == "Updated wiki page 'P' to version 4"
@@ -2062,7 +2068,7 @@ class TestUpdateThroughConditionalPut:
             )
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "Error (version_conflict)" in text
         assert (
@@ -2082,7 +2088,7 @@ class TestUpdateThroughConditionalPut:
             )
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "does not exist" in text
         assert "wiki_create" in text
@@ -2101,7 +2107,7 @@ class TestUpdateThroughConditionalPut:
             )
         )
 
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "version_conflict" not in text
         assert "Invalid Wiki page name" in text
@@ -2152,7 +2158,7 @@ class TestHandleDelete(unittest.TestCase):
         """Test _handle_delete returns error when page_name is missing."""
         result = asyncio.run(_handle_delete(self.mock_client, {}))
 
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual(len(result.content), 1)
         text = result.content[0].text
 
@@ -2186,7 +2192,7 @@ class TestHandleDelete(unittest.TestCase):
             )
 
             # Verify error response
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             text = result.content[0].text
 
@@ -2224,7 +2230,7 @@ class TestHandleDelete(unittest.TestCase):
             )
 
             # Verify error response
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             self.assertEqual(len(result.content), 1)
             text = result.content[0].text
 
@@ -2247,7 +2253,7 @@ class TestHandleDelete(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (not_found)", text)
             self.assertIn("Wiki page 'NoSuchPage' does not exist", text)
@@ -2301,7 +2307,7 @@ class TestHandleDelete(unittest.TestCase):
                 )
             )
 
-            self.assertTrue(result.isError)
+            self.assertTrue(result.is_error)
             text = result.content[0].text
             self.assertIn("Error (server_error)", text)
             self.assertNotIn("Deleted wiki page", text)
@@ -2369,7 +2375,7 @@ class TestWikiUpdateStaleVersionLive:
                     {"page_name": page, "content": v2, "version": 1},
                 )
             )
-            assert not first.isError, first.content[0].text
+            assert not first.is_error, first.content[0].text
             assert client.get_wiki_page_info(page)["version"] == 2
 
             result = asyncio.run(
@@ -2379,7 +2385,7 @@ class TestWikiUpdateStaleVersionLive:
                 )
             )
 
-            assert result.isError, result.content[0].text
+            assert result.is_error, result.content[0].text
             text = result.content[0].text
             assert "version_conflict" in text
             assert "Current version is 2" in text
@@ -2472,7 +2478,7 @@ class TestWikiSearchLive:
                     client, {"query": f"zqalpha{run}", "limit": 50}
                 )
             )
-            assert not result.isError, result.content[0].text
+            assert not result.is_error, result.content[0].text
             assert f"**{scope}A**" in result.content[0].text
 
             # An edit: the new text is found and the old text is not

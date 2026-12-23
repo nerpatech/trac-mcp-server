@@ -407,7 +407,7 @@ class TestDispatchRefusal:
         )
         call_tool.assert_not_called()
         client_cls.assert_not_called()
-        assert result.isError
+        assert result.is_error
         text = result.content[0].text
         assert "instance_not_allowed" in text, text
         assert "/trac_test" in text, text
@@ -428,7 +428,7 @@ class TestDispatchRefusal:
         )
         call_tool.assert_not_called()
         client_cls.assert_not_called()
-        assert result.isError
+        assert result.is_error
         assert "instance_not_allowed" in result.content[0].text
 
 
@@ -440,7 +440,7 @@ def test_dispatch_allowed_instance_reaches_the_tool():
         registry,
         CLOUD,
     )
-    assert not result.isError
+    assert not result.is_error
     client_cls.assert_called_once()
     call_tool.assert_called_once()
 
@@ -676,7 +676,7 @@ class TestListInstances:
             {"apm": InstanceSpec(name="apm", url="/auto_pm")},
         )
         result = self._call(registry, CLOUD, _config())
-        structured = result.structuredContent
+        structured = result.structured_content
         assert structured["allowed"] == [TRAC_TEST]
         assert [e["name"] for e in structured["configured"]] == [
             "default"
@@ -692,7 +692,7 @@ class TestListInstances:
             {"apm": InstanceSpec(name="apm", url="/auto_pm")},
         )
         result = self._call(registry, None, _config())
-        structured = result.structuredContent
+        structured = result.structured_content
         assert structured.get("allowed") is None
         assert {e["name"] for e in structured["configured"]} == {
             "default",
@@ -728,9 +728,9 @@ def test_list_instances_answers_a_caller_scoped_away_from_the_default():
         server_module.set_registry(None)
         server_module.set_instances(None)
         set_instance_registry(None)
-    assert not result.isError, result.content[0].text
-    assert result.structuredContent["allowed"] == [TRAC_TEST]
-    assert result.structuredContent["default"] is None
+    assert not result.is_error, result.content[0].text
+    assert result.structured_content["allowed"] == [TRAC_TEST]
+    assert result.structured_content["default"] is None
     client_cls.assert_not_called()
 
 
@@ -795,7 +795,7 @@ def test_filtered_out_tool_on_a_foreign_instance_is_unknown_tool():
         tool_registry,
         CLOUD,
     )
-    assert result.isError
+    assert result.is_error
     text = result.content[0].text
     assert "unknown_tool" in text, text
     assert "instance_not_allowed" not in text, text
@@ -821,7 +821,7 @@ def test_nonexistent_tool_does_not_resolve_a_client():
     result, resolve = _dispatch_with_real_registry(
         "no_such_tool", {}, _read_only_registry(), CLOUD
     )
-    assert result.isError
+    assert result.is_error
     assert "unknown_tool" in result.content[0].text
     assert "Unknown tool: no_such_tool" in result.content[0].text
     resolve.assert_not_called()

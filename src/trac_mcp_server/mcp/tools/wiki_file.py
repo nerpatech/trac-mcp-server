@@ -116,12 +116,12 @@ WIKI_FILE_TOOLS = [
             " Pass dry_run=true to run this tool's preconditions and link check and stop before writing (nothing is stored; a pass is not a promise the write would succeed)."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "content": {
@@ -244,12 +244,12 @@ WIKI_FILE_TOOLS = [
             "run the trac-mcp CLI there: `trac-mcp wiki-pull PAGE FILE`."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=False,
-            destructiveHint=True,
-            idempotentHint=True,
-            openWorldHint=True,
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=True,
+            open_world_hint=True,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "page_name": {
@@ -337,12 +337,12 @@ WIKI_FILE_TOOLS = [
             "locally."
         ),
         annotations=types.ToolAnnotations(
-            readOnlyHint=True,
-            destructiveHint=False,
-            idempotentHint=True,
-            openWorldHint=False,
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
         ),
-        inputSchema={
+        input_schema={
             "type": "object",
             "properties": {
                 "content": {
@@ -849,7 +849,7 @@ async def _handle_push(
         content=[
             types.TextContent(type="text", text="\n".join(text_parts))
         ],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -1129,7 +1129,7 @@ async def _handle_pull(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -1165,7 +1165,7 @@ async def _handle_detect_format(
 
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 

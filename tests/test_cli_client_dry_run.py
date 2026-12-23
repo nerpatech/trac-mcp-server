@@ -14,7 +14,7 @@ and stops before writing. What the CLI owes on top of that:
 import contextlib
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 
 from trac_mcp_server.cli import client as cli
@@ -27,9 +27,9 @@ SERVER_ARGUMENT_ERROR = (
 
 def _result(text, *, error=False, structured=None):
     return SimpleNamespace(
-        isError=error,
+        is_error=error,
         content=[SimpleNamespace(text=text)],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -298,7 +298,7 @@ def _session(monkeypatch, *, fail_on):
         async def call_tool(self, name, arguments):
             calls.append(name)
             if name == fail_on:
-                raise httpx.ReadError("connection reset")
+                raise httpx2.ReadError("connection reset")
             return _result("ok", structured={"_ts": "1"})
 
     @contextlib.asynccontextmanager

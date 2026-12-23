@@ -14,14 +14,17 @@ The seeded defect is the same dead wiki link ``test_write_gate`` uses.
 """
 
 import asyncio
-import inspect
 import xmlrpc.client
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import jsonschema
+import mcp.types as types
 import pytest
 
+from trac_mcp_server.config_schema import ServerConfig
+from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.tools import ALL_SPECS
 from trac_mcp_server.mcp.tools.registry import with_strict_schema
 from trac_mcp_server.mcp.tools.ticket_comment import (
@@ -186,8 +189,8 @@ def _assert_nothing_written(name, client):
 def test_dry_run_refusal_is_the_same_result_the_write_gives(name):
     real = _call(name, _client(BROKEN_HTML), BROKEN_SOURCE)
     dry = _call(name, _client(BROKEN_HTML), BROKEN_SOURCE, dry_run=True)
-    assert real.isError, f"{name}: the seed no longer refuses"
-    assert dry.isError
+    assert real.is_error, f"{name}: the seed no longer refuses"
+    assert dry.is_error
     assert "link_check_failed" in _text(dry)
     assert _text(dry) == _text(real)
 
@@ -203,9 +206,9 @@ def test_dry_run_refusal_writes_nothing(name):
 def test_dry_run_clean_writes_nothing_and_says_passed(name):
     client = _client(CLEAN_HTML)
     result = _call(name, client, CLEAN_SOURCE, dry_run=True)
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
     _assert_nothing_written(name, client)
-    assert result.structuredContent == PASSED
+    assert result.structured_content == PASSED
     assert "dry run: link check passed; nothing written" in _text(
         result
     )
@@ -217,7 +220,7 @@ def test_dry_run_false_still_writes(name):
     called, so the 'nothing written' assertions above are not vacuous."""
     client = _client(CLEAN_HTML)
     result = _call(name, client, CLEAN_SOURCE, dry_run=False)
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
     assert any(
         getattr(client, method).called for method in CASES[name][3]
     )
@@ -229,8 +232,8 @@ def test_dry_run_with_the_gate_off_is_unchecked_not_passed(name):
     client = _client(BROKEN_HTML)
     client.config.write_gate = False
     result = _call(name, client, BROKEN_SOURCE, dry_run=True)
-    assert not result.isError, _text(result)
-    assert result.structuredContent == UNCHECKED
+    assert not result.is_error, _text(result)
+    assert result.structured_content == UNCHECKED
     assert GATE_OFF_LINE in _text(result)
     assert "link check passed" not in _text(result)
     _assert_nothing_written(name, client)
@@ -241,8 +244,8 @@ def test_dry_run_with_a_render_failure_is_unchecked_not_passed(name):
     client = _client()
     client.wiki_to_html.side_effect = xmlrpc.client.Fault(1, "boom")
     result = _call(name, client, BROKEN_SOURCE, dry_run=True)
-    assert not result.isError, _text(result)
-    assert result.structuredContent == UNCHECKED
+    assert not result.is_error, _text(result)
+    assert result.structured_content == UNCHECKED
     assert "UNCHECKED" in _text(result)
     assert "link check passed" not in _text(result)
     _assert_nothing_written(name, client)
@@ -256,8 +259,8 @@ def test_dry_run_of_a_field_only_ticket_update_says_no_text():
         client,
         {"ticket_id": 1, "priority": "major", "dry_run": True},
     )
-    assert not result.isError, _text(result)
-    assert result.structuredContent == PASSED
+    assert not result.is_error, _text(result)
+    assert result.structured_content == PASSED
     assert "no text to check" in _text(result)
     client.update_ticket.assert_not_called()
     client.wiki_to_html.assert_not_called()
@@ -279,7 +282,7 @@ def test_dry_run_still_runs_the_base_ts_precondition():
             "dry_run": True,
         },
     )
-    assert result.isError
+    assert result.is_error
     assert "version_conflict" in _text(result)
 
 
@@ -288,7 +291,7 @@ def test_dry_run_wiki_create_still_refuses_an_existing_page():
     client.get_wiki_page.side_effect = None
     client.get_wiki_page.return_value = "text"
     result = _call("wiki_create", client, CLEAN_SOURCE, dry_run=True)
-    assert result.isError
+    assert result.is_error
     assert "already_exists" in _text(result)
 
 
@@ -316,7 +319,7 @@ def test_dry_run_ticket_update_refuses_a_stale_base_ts():
         dry_run=True,
         base_ts="99",
     )
-    assert result.isError
+    assert result.is_error
     assert "version_conflict" in _text(result)
     _assert_nothing_written("ticket_update", client)
 
@@ -330,14 +333,14 @@ def test_dry_run_ticket_update_passes_a_current_base_ts():
         dry_run=True,
         base_ts="100",
     )
-    assert result.structuredContent == PASSED
+    assert result.structured_content == PASSED
     _assert_nothing_written("ticket_update", client)
 
 
 def test_dry_run_ticket_update_refuses_an_over_cap_comment():
     client = _client()
     result = _call("ticket_update", client, "x" * 10001, dry_run=True)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in _text(result)
     assert "Comment exceeds maximum length of 10000" in _text(result)
     _assert_nothing_written("ticket_update", client)
@@ -347,7 +350,7 @@ def test_dry_run_ticket_update_allows_a_comment_at_the_cap():
     result = _call(
         "ticket_update", _client(), "x" * 10000, dry_run=True
     )
-    assert not result.isError, _text(result)
+    assert not result.is_error, _text(result)
 
 
 def test_dry_run_ticket_update_link_refusal_comes_before_the_conflict():
@@ -367,7 +370,7 @@ def test_dry_run_wiki_update_refuses_a_stale_version():
     client = _client()
     client.get_wiki_page_info.return_value = {"name": "P", "version": 5}
     result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
-    assert result.isError
+    assert result.is_error
     assert "version_conflict" in _text(result)
     assert (
         "Current version is 5, you tried to update version 1"
@@ -380,7 +383,7 @@ def test_dry_run_wiki_update_refuses_a_missing_page():
     client = _client()
     client.get_wiki_page_info.return_value = {}
     result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
-    assert result.isError
+    assert result.is_error
     assert "does not exist" in _text(result)
     _assert_nothing_written("wiki_update", client)
 
@@ -388,7 +391,7 @@ def test_dry_run_wiki_update_refuses_a_missing_page():
 def test_dry_run_wiki_update_passes_the_current_version():
     client = _client()
     result = _call("wiki_update", client, CLEAN_SOURCE, dry_run=True)
-    assert result.structuredContent == PASSED
+    assert result.structured_content == PASSED
 
 
 @pytest.mark.parametrize(
@@ -403,7 +406,7 @@ def test_dry_run_refuses_an_invalid_page_name(name):
         "dry_run": True,
     }
     result = _run(handler, modules, client, args)
-    assert result.isError
+    assert result.is_error
     assert "validation_error" in _text(result)
     _assert_nothing_written(name, client)
 
@@ -417,7 +420,7 @@ def test_dry_run_wiki_file_push_refuses_a_stale_base_version():
         dry_run=True,
         base_version=3,
     )
-    assert result.isError
+    assert result.is_error
     assert "version_conflict" in _text(result)
     assert "is at version 1" in _text(result)
     _assert_nothing_written("wiki_file_push", client)
@@ -433,7 +436,7 @@ def test_dry_run_wiki_file_push_refuses_base_version_on_a_missing_page():
         dry_run=True,
         base_version=1,
     )
-    assert result.isError
+    assert result.is_error
     assert "does not exist" in _text(result)
     _assert_nothing_written("wiki_file_push", client)
 
@@ -447,7 +450,7 @@ def test_dry_run_wiki_file_push_passes_the_current_base_version():
         dry_run=True,
         base_version=1,
     )
-    assert result.structuredContent == PASSED
+    assert result.structured_content == PASSED
     _assert_nothing_written("wiki_file_push", client)
 
 
@@ -458,7 +461,7 @@ def test_dry_run_wiki_file_push_passes_the_current_base_version():
 
 def _served_schemas():
     return {
-        spec.tool.name: spec.tool.inputSchema
+        spec.tool.name: spec.tool.input_schema
         for spec in with_strict_schema(list(ALL_SPECS))
     }
 
@@ -499,15 +502,34 @@ def test_a_schema_without_dry_run_refuses_it_as_an_unknown_argument(
         )
 
 
-def test_the_sdk_validates_tool_input_by_default():
-    """The old-daemon safety rests on this default; pin it rather than
-    trust it."""
-    from mcp.server.lowlevel.server import Server
+def test_an_undeclared_argument_never_reaches_a_handler(monkeypatch):
+    """The old-daemon safety rests on this: an argument the schema does
+    not declare is refused before any handler runs."""
 
-    param = inspect.signature(Server.call_tool).parameters[
-        "validate_input"
-    ]
-    assert param.default is True
+    async def must_not_run(name, arguments):
+        raise AssertionError("the handler ran")
+
+    registry = server_module.build_registry(
+        server_module.advertised_specs(ServerConfig(), []),
+        None,
+        ServerConfig(),
+    )
+    monkeypatch.setattr(server_module, "_registry", registry)
+    monkeypatch.setattr(server_module, "handle_call_tool", must_not_run)
+    entry = server_module.server.get_request_handler("tools/call")
+    assert entry is not None
+    result = asyncio.run(
+        entry.handler(
+            SimpleNamespace(request=None, lifespan_context={}),
+            types.CallToolRequestParams(
+                name="ticket_update",
+                arguments={"ticket_id": 1, "not_declared": True},
+            ),
+        )
+    )
+    assert result.is_error
+    assert result.content[0].text.startswith("Input validation error:")
+    assert "not_declared" in result.content[0].text
 
 
 def test_batch_tools_do_not_take_dry_run():
@@ -581,7 +603,7 @@ class TestDryRunLive:
         result = self._dry_update(
             client, ticket_id, "See comment:9999 for context."
         )
-        assert result.isError, _text(result)
+        assert result.is_error, _text(result)
         assert "link_check_failed" in _text(result)
         assert "dangling_comment_ref" in _text(result)
         assert self._state(client, ticket_id) == before
@@ -592,6 +614,6 @@ class TestDryRunLive:
         result = self._dry_update(
             client, ticket_id, "See comment:1 for context."
         )
-        assert not result.isError, _text(result)
-        assert result.structuredContent == PASSED
+        assert not result.is_error, _text(result)
+        assert result.structured_content == PASSED
         assert self._state(client, ticket_id) == before

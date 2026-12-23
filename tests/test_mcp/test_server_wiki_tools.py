@@ -66,40 +66,40 @@ class TestWikiToolRegistration:
         wiki_tools = [t for t in tools if t.name.startswith("wiki_")]
 
         for tool in wiki_tools:
-            assert tool.inputSchema is not None
-            assert tool.inputSchema["type"] == "object"
-            assert "properties" in tool.inputSchema
-            assert "required" in tool.inputSchema
+            assert tool.input_schema is not None
+            assert tool.input_schema["type"] == "object"
+            assert "properties" in tool.input_schema
+            assert "required" in tool.input_schema
 
     def test_wiki_get_schema_details(self):
         """wiki_get has correct schema."""
         tools = asyncio.run(handle_list_tools())
         get_tool = next(t for t in tools if t.name == "wiki_get")
 
-        assert "page_name" in get_tool.inputSchema["properties"]
-        assert "version" in get_tool.inputSchema["properties"]
-        assert get_tool.inputSchema["required"] == ["page_name"]
+        assert "page_name" in get_tool.input_schema["properties"]
+        assert "version" in get_tool.input_schema["properties"]
+        assert get_tool.input_schema["required"] == ["page_name"]
 
     def test_wiki_search_schema_details(self):
         """wiki_search has correct schema."""
         tools = asyncio.run(handle_list_tools())
         search_tool = next(t for t in tools if t.name == "wiki_search")
 
-        assert "query" in search_tool.inputSchema["properties"]
-        assert "prefix" in search_tool.inputSchema["properties"]
-        assert "limit" in search_tool.inputSchema["properties"]
-        assert "cursor" in search_tool.inputSchema["properties"]
-        assert search_tool.inputSchema["required"] == ["query"]
+        assert "query" in search_tool.input_schema["properties"]
+        assert "prefix" in search_tool.input_schema["properties"]
+        assert "limit" in search_tool.input_schema["properties"]
+        assert "cursor" in search_tool.input_schema["properties"]
+        assert search_tool.input_schema["required"] == ["query"]
 
     def test_wiki_create_schema_details(self):
         """wiki_create has correct schema."""
         tools = asyncio.run(handle_list_tools())
         create_tool = next(t for t in tools if t.name == "wiki_create")
 
-        assert "page_name" in create_tool.inputSchema["properties"]
-        assert "content" in create_tool.inputSchema["properties"]
-        assert "comment" in create_tool.inputSchema["properties"]
-        assert sorted(create_tool.inputSchema["required"]) == [
+        assert "page_name" in create_tool.input_schema["properties"]
+        assert "content" in create_tool.input_schema["properties"]
+        assert "comment" in create_tool.input_schema["properties"]
+        assert sorted(create_tool.input_schema["required"]) == [
             "content",
             "page_name",
         ]
@@ -109,11 +109,11 @@ class TestWikiToolRegistration:
         tools = asyncio.run(handle_list_tools())
         update_tool = next(t for t in tools if t.name == "wiki_update")
 
-        assert "page_name" in update_tool.inputSchema["properties"]
-        assert "content" in update_tool.inputSchema["properties"]
-        assert "version" in update_tool.inputSchema["properties"]
-        assert "comment" in update_tool.inputSchema["properties"]
-        assert sorted(update_tool.inputSchema["required"]) == [
+        assert "page_name" in update_tool.input_schema["properties"]
+        assert "content" in update_tool.input_schema["properties"]
+        assert "version" in update_tool.input_schema["properties"]
+        assert "comment" in update_tool.input_schema["properties"]
+        assert sorted(update_tool.input_schema["required"]) == [
             "content",
             "page_name",
             "version",
@@ -163,7 +163,7 @@ class TestWikiToolRouting:
         mock_registry.call_tool.assert_called_once_with(
             "wiki_get", {"page_name": "Test"}, mock_client
         )
-        assert not result.isError
+        assert not result.is_error
 
     @patch("trac_mcp_server.mcp.server.get_registry")
     @patch("trac_mcp_server.mcp.server.get_instances")
@@ -199,7 +199,7 @@ class TestWikiToolRouting:
             {"page_name": "New", "content": "# New"},
             mock_client,
         )
-        assert not result.isError
+        assert not result.is_error
 
     @patch("trac_mcp_server.mcp.server.get_instances")
     def test_unknown_wiki_tool_returns_error(self, mock_get_instances):
@@ -211,5 +211,5 @@ class TestWikiToolRouting:
         result = asyncio.run(handle_call_tool("wiki_unknown", {}))
 
         assert isinstance(result, types.CallToolResult)
-        assert result.isError
+        assert result.is_error
         assert "Unknown" in result.content[0].text
