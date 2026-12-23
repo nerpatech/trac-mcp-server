@@ -1345,7 +1345,7 @@ async def test_308_items_for_one_ticket_all_land_in_the_given_order():
         client, [(7, "one"), (7, "two"), (7, "three")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [7, 7, 7], sc["failed"]
     assert sc["failed"] == []
     assert client.stored == {7: ["one", "two", "three"]}
@@ -1360,7 +1360,7 @@ async def test_308_tickets_run_in_parallel_and_one_ticket_never_does():
         client, [(1, "a1"), (1, "a2"), (2, "b1"), (2, "b2")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [1, 1, 2, 2], sc["failed"]
     assert client.overlaps == []
     assert client.stored == {1: ["a1", "a2"], 2: ["b1", "b2"]}
@@ -1374,7 +1374,7 @@ async def test_308_interleaved_input_is_reported_in_input_order():
         [(1, "a1"), (2, "b1"), (1, "bad a2"), (None, "x"), (2, "b2")],
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [1, 2, 2], sc["failed"]
     assert [f["id"] for f in sc["failed"]] == [1, 0]
     assert sc["failed"][1]["error"] == "ticket_id is required"
@@ -1392,7 +1392,7 @@ async def test_308_a_failed_item_does_not_stop_the_later_ones():
         client, [(3, "bad first"), (3, "second"), (3, "third")]
     )
 
-    sc = result.structuredContent
+    sc = result.structured_content
     assert sc["updated"] == [3, 3], sc["failed"]
     assert len(sc["failed"]) == 1
     assert "refused by the fake" in sc["failed"][0]["error"]
@@ -1501,7 +1501,7 @@ async def test_live_batch_update_two_items_one_ticket():
                 ]
             },
         )
-        sc = result.structuredContent
+        sc = result.structured_content
         assert sc["succeeded"] == 2, result.content[0].text
         assert sc["failed_count"] == 0
 
