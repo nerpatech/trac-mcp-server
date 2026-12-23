@@ -398,6 +398,11 @@ TracWiki:  O(n!^2) and snake!__case!__name and it!''s and a !// b
 > as CamelCase words (code, a link's label, a bare URL or TracLink, `[[...]]`).
 > A Markdown `\*\*stars\*\*` (literal stars) is stored `!**stars!**`.
 
+> **Note:** a literal `!` directly before an emphasis token would be read as
+> that escape, so `**Warning!** text` is stored `'''Warning[[span(!)]]''' text`
+> (ticket #335). A short link or URL before the `!` goes into the macro with
+> it; one that cannot (it holds a `,`, say) keeps the `!`, with a warning.
+
 **Changeset, log and report shapes:**
 ```
 Markdown:  fixed in r12 and r1:3, see {1} and {trac 2}

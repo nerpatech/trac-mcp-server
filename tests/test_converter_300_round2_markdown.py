@@ -32,9 +32,6 @@ class TestEmphasisHazards:
     @pytest.mark.parametrize(
         "markdown, expected",
         [
-            ("*'wow!*", "'''wow!''"),
-            ("**'wow!**", "''''wow!'''"),
-            ("!*'a'*", "!'''a'''"),
             ("'*Note:*", "'''Note:''"),
         ],
     )
@@ -44,6 +41,24 @@ class TestEmphasisHazards:
             w for w in result.warnings if w.startswith("Emphasis")
         ]
         assert len(warned) == 1, result.warnings
+        assert result.text == expected
+
+    # Ticket #335: the `!` is written [[span(!)]], so the creole form is safe.
+    @pytest.mark.parametrize(
+        "markdown, expected",
+        [
+            ("*'wow!*", "//'wow[[span(!)]]//"),
+            ("**'wow!**", "**'wow[[span(!)]]**"),
+            ("!*'a'*", "[[span(!)]]//'a'//"),
+        ],
+    )
+    def test_a_bang_no_longer_blocks_the_creole_form(
+        self, markdown, expected
+    ):
+        result = convert_with_warnings(markdown)
+        assert not [
+            w for w in result.warnings if w.startswith("Emphasis")
+        ]
         assert result.text == expected
 
     def test_safe_italic_colon_without_quote_is_unchanged(self):
