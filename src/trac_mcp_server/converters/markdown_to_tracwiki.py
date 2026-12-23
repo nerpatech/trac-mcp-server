@@ -1681,9 +1681,63 @@ def _ends_in_link_shape(content: str) -> bool:
     return bool(words) and re.search(r":\S", words[-1]) is not None
 
 
+def _excerpt(content: str) -> str:
+    """`content` cut to `_EXCERPT_CHARS` for a warning."""
+    if len(content) <= _EXCERPT_CHARS:
+        return content
+    return content[:_EXCERPT_CHARS] + "..."
+
+
+# -- Ticket #335: emphasis next to a literal `!`.
+#
+# Trac reads a `!` directly before a toggle token as an escape, so it is
+# written `[[span(!)]]`. After a short link or URL the macro would be
+# swallowed by the link's target, and after a `[` it reads as a page link
+# (measured on Trac 1.6): there the `!` stays. Linear (#289).
+
+# A word: `||` is a table cell border, a single `|` may be in a link target.
+_BANG_WORD_RE = re.compile(r"(?:[^\s|]|\|(?!\|))+")
+_LINK_COLON_RE = re.compile(r"""(?<=[A-Za-z0-9_.+-]):(?=[\w/?!#@"'])""")
+
+
+def _bang_wraps(
+    text: str, sentinels: str
+) -> tuple[list[tuple[int, int]], dict[int, str]]:
+    """The `!` runs directly before a sentinel in `text`.
+
+    Returns the (start, end) of each run to put inside `[[span(` `)]]`, and
+    the kept runs: index of the run's last `!` -> excerpt for the warning.
+    A run is kept when its word holds a link colon before it, other than
+    directly before it (`Note:!` is safe), or when a `[` is right before
+    it."""
+    run_re = re.compile(f"(?<!!)!+(?=[{sentinels}])")
+    wraps: list[tuple[int, int]] = []
+    kept: dict[int, str] = {}
+    for word in _BANG_WORD_RE.finditer(text):
+        colon = _LINK_COLON_RE.search(text, word.start(), word.end())
+        excerpt = None  # set by the first kept run of the word
+        for run in run_re.finditer(text, word.start(), word.end()):
+            start, end = run.span()
+            if (colon and colon.start() + 1 < start) or (
+                start > 0 and text[start - 1] == "["
+            ):
+                if excerpt is None:
+                    excerpt = _excerpt(
+                        "".join(
+                            ch
+                            for ch in text[word.start() : end]
+                            if ch not in sentinels
+                        )
+                    )
+                kept[end - 1] = excerpt
+            else:
+                wraps.append((start, end))
+    return wraps, kept
+
+
 def _resolve_emphasis(
     text: str, sentinels: str
-) -> tuple[str, list[str]]:
+) -> tuple[str, list[str], list[str]]:
     """Replace the emphasis sentinels in `text` by their tokens.
 
     A pair is written with quotes (two for italic, three for bold) unless
@@ -1698,9 +1752,15 @@ def _resolve_emphasis(
     it (`ticket:12`: Trac's short link takes the closing `//`); and for bold when `*` touches either token or is the
     first or last content character. Such a pair keeps its quotes, and the
     second item returned says so: one excerpt of the span's content per
-    pair. A sentinel with no partner is written as its quotes."""
+    pair. A sentinel with no partner is written as its quotes.
+
+    A `!` directly before any sentinel is put in `[[span(` `)]]`
+    (`_bang_wraps`, #335). The third item returned is one excerpt per run
+    that was kept; such a run beside a pair's token makes the creole form
+    unsafe too."""
     if not any(ch in text for ch in sentinels):
-        return text, []
+        return text, [], []
+    wraps, kept = _bang_wraps(text, sentinels)
     opens = {sentinels[0]: 0, sentinels[2]: 1}
     closes = {sentinels[1]: 0, sentinels[3]: 1}
     stack: list[tuple[int, int]] = []  # (kind, index of the opener)
@@ -1723,6 +1783,9 @@ def _resolve_emphasis(
             replacement[i] = quotes[opens[ch]]
         elif ch in closes:
             replacement[i] = quotes[closes[ch]]
+    for start, end in wraps:
+        replacement[start] = "[[span(" + text[start]
+        replacement[end - 1] = replacement.get(end - 1, "!") + ")]]"
     hazards: list[str] = []
     for o, c, kind in pairs:
         before = text[o - 1] if o > 0 else ""
@@ -1733,9 +1796,11 @@ def _resolve_emphasis(
         content = "".join(
             ch for ch in text[o + 1 : c] if ch not in sentinels
         )
-        # A `!` beside either token is Trac's escape: a trailing one
-        # escapes the closer, a leading one the opener (measured).
-        bang = content[-1:] == "!" or before == "!"
+        # A `!` kept beside either token is Trac's escape.
+        tail = c - 1
+        while tail > o and text[tail] in sentinels:
+            tail -= 1
+        bang = tail in kept or o - 1 in kept
         if kind == 0:
             unsafe = (
                 bang
@@ -1750,11 +1815,7 @@ def _resolve_emphasis(
         else:
             unsafe = bang or "*" in (before, after, first, last)
         if unsafe:
-            hazards.append(
-                content
-                if len(content) <= _EXCERPT_CHARS
-                else content[:_EXCERPT_CHARS] + "..."
-            )
+            hazards.append(_excerpt(content))
             continue
         replacement[o] = replacement[c] = creole[kind]
     out = "".join(replacement.get(i, ch) for i, ch in enumerate(text))
@@ -1764,7 +1825,7 @@ def _resolve_emphasis(
             "converter output -- the resolve pass has a bug; failing "
             "loudly instead of emitting corrupted content (ticket #300)"
         )
-    return out, hazards
+    return out, hazards, list(kept.values())
 
 
 class TracWikiRenderer(mistune.BaseRenderer):
@@ -3413,6 +3474,7 @@ def _render_markdown(
     downgraded_fences: list[tuple[str, str]] | None = None,
     html_comment_events: list[str] | None = None,
     emphasis_hazards: list[str] | None = None,
+    bang_hazards: list[str] | None = None,
     notes: list[str] | None = None,
 ) -> str:
     """Convert Markdown that has already been through the flavour's
@@ -3427,6 +3489,9 @@ def _render_markdown(
     ``emphasis_hazards``, when given, is extended with an excerpt of each
     emphasis span that touches a literal quote and could not be written in
     Trac's creole form either (`_resolve_emphasis`, ticket #300).
+    ``bang_hazards``, when given, is extended with an excerpt of each
+    ``!`` before an emphasis token that was not wrapped
+    (`_bang_wraps`, ticket #335).
     ``notes``, when given, is extended with the renderer's own warnings
     (`TracWikiRenderer.notes`, ticket #300)."""
     # Stash code spans / [[...]] / single-bracket link
@@ -3473,9 +3538,11 @@ def _render_markdown(
         notes.extend(renderer.notes)
 
     result = _restore_bracket_syntax(result, placeholders)
-    result, hazards = _resolve_emphasis(result, sentinels)
+    result, hazards, bangs = _resolve_emphasis(result, sentinels)
     if emphasis_hazards is not None:
         emphasis_hazards.extend(hazards)
+    if bang_hazards is not None:
+        bang_hazards.extend(bangs)
 
     # Clean up extra newlines (but preserve double newlines for paragraph separation)
     result = re.sub(r"\n{3,}", "\n\n", result)
@@ -3617,6 +3684,7 @@ def convert_with_warnings(
     downgraded_fences: list[tuple[str, str]] = []
     html_comment_events: list[str] = []
     emphasis_hazards: list[str] = []
+    bang_hazards: list[str] = []
     notes: list[str] = []
     tracwiki = _render_markdown(
         markdown_text,
@@ -3625,6 +3693,7 @@ def convert_with_warnings(
         downgraded_fences=downgraded_fences,
         html_comment_events=html_comment_events,
         emphasis_hazards=emphasis_hazards,
+        bang_hazards=bang_hazards,
         notes=notes,
     )
 
@@ -3658,9 +3727,20 @@ def convert_with_warnings(
         warnings.append(
             f'Emphasis around "{excerpt}" touches a literal quote and '
             "Trac may read a different toggle: the creole form (// or **) "
-            "is not safe here (a URL, a slash, a star, a ':' or a '!' "
-            "next to it, or a link-shaped last word like 'ticket:12'), so the quote form is kept. Check how it "
-            "renders (#335 tracks the '!' case)."
+            "is not safe here (a URL, a slash, a star or a ':' next to "
+            "it, a '!' after a '[' or a word holding a ':', or a "
+            "link-shaped last word like 'ticket:12'), so the quote form "
+            "is kept. Check how it renders."
+        )
+
+    # Ticket #335: a `!` that stays before an emphasis token.
+    for excerpt in dict.fromkeys(bang_hazards):
+        warnings.append(
+            f'Emphasis next to "{excerpt}": Trac reads the `!` as an '
+            "escape of the emphasis token, and the usual form "
+            "([[span(!)]]) is not safe after a word holding a ':' (Trac "
+            "may read it as a link) or after a '['. Put a space or a word "
+            "between them, or check how it renders."
         )
 
     return ConversionResult(

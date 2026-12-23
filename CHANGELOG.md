@@ -18,6 +18,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **Tests**: `test_wire_compat.py` pins the JSON a client receives, taken from the 1.26 server; `test_http_request_context.py`, `test_call_outlives_connection.py`, `test_protocol_gate.py`, `test_http_session_limits.py` and `test_cli_http_failures.py` run over real sockets.
 
 ### Fixed
+- **A `!` next to bold or italic no longer escapes the emphasis token (`**Warning!** text` left the bold running on), 11 of 2,711 real Markdown files searched had it (Trac /trac_mcp_server #335).**
+  - **Form**: a `!` directly before an emphasis token is written `[[span(!)]]`, a run of them in one macro: `**Warning!**` is `'''Warning[[span(!)]]'''`.
+  - **Kept**: after a word holding a `:` (a link or URL, which would swallow the macro) or after a `[`, the `!` stays as it was, now with a warning.
+  - **Tests**: `tests/test_converter_emphasis_bang.py`, seen failing first.
 - **`user_activity` compares user names exactly and names the ones that differ only by case, and a wiki cut keeps the pages modified earliest (Trac /trac_mcp_server #314).**
   - **Wiki cut**: over 300 changed pages the tool kept the 300 newest, since `wiki.getRecentChanges` answers newest first, so for an old period it dropped the pages whose history reaches the period. The changes are now ordered by last modification, oldest first (an unreadable time last), and then cut. `complete` is still false after a cut.
   - **User names**: change-log authors, ticket reporters and wiki authors were compared ignoring case, which merged separate accounts such as `Alice` and `alice`. They are now compared exactly. The new result key `other_case_usernames` lists the names differing only by case that have entries in the period, so a name typed in the wrong case does not answer empty without a hint; on an instance with `[trac] ignore_auth_case`, pass the stored lower-case name, also when the signed-in name has capitals.
