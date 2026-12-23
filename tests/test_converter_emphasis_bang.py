@@ -2,10 +2,9 @@
 
 Trac reads a `!` directly before a toggle token (`''`, `'''`, `//`, `**`)
 as an escape: the `!` vanishes, the closer shows as text and the span runs
-on. Such a run is written `[[span(!)]]` instead. After a short link or URL
-the macro would be swallowed by the link's target, so the link is wrapped
-with the run (`[[span(ticket:1!)]]`); a link that cannot be written as a
-macro argument keeps its `!` and warns.
+on. Such a run is written `[[span(!)]]` instead. After a word holding a `:`
+(Trac may read it as a link, whose target would swallow the macro) or after
+a `[`, the `!` stays as it was, with a warning.
 """
 
 import importlib
@@ -54,34 +53,62 @@ _WRAPPED = [
         "| **h!** | b |\n|---|---|\n| **c!** | d |",
         "||='''h[[span(!)]]'''=||=b=||\n||'''c[[span(!)]]'''||d||",
     ),
+    (
+        "| a:b | **x!** |\n|---|---|\n| 10:30 | **y!** |",
+        "||=a:b=||='''x[[span(!)]]'''=||\n"
+        "||10:30||'''y[[span(!)]]'''||",
+    ),
     ("- **wow!** item", " * '''wow[[span(!)]]''' item"),
     ("> **wow!**", "  '''wow[[span(!)]]'''"),
     ("**'wow!**", "**'wow[[span(!)]]**"),
     ("!*'a'*", "[[span(!)]]//'a'//"),
-    (
-        "**see https://example.com!**",
-        "'''see [[span(https://example.com!)]]'''",
-    ),
-    ("**see ticket:1!**", "'''see [[span(ticket:1!)]]'''"),
-    ("**Note:done!**", "'''[[span(Note:done!)]]'''"),
-    (
-        "https://example.com!*a*",
-        "[[span(https://example.com!)]]''a''",
-    ),
+    ("**Note:!**", "'''Note:[[span(!)]]'''"),
+    ("Note:**Read this!**", "Note:'''Read this[[span(!)]]'''"),
     (
         "**see [lab](http://x.com)!**",
         "'''see [http://x.com lab][[span(!)]]'''",
     ),
-    ("**`a:b`!**", "'''`a:b`[[span(!)]]'''"),
+    (
+        "``a`{b`` **wow!** `x`",
+        "{{{a`{b}}} '''wow[[span(!)]]''' `x`",
+    ),
 ]
 
-# The link cannot be a macro argument: today's output, with a warning.
+# The `!` stays as before, with a warning.
 # (markdown, expected TracWiki, excerpt)
 _KEPT = [
+    (markdown, f"'''{inner}'''", excerpt)
+    for markdown, inner, excerpt in [
+        (
+            "**see https://example.com!**",
+            "see https://example.com!",
+            "https://example.com!",
+        ),
+        ("**see ticket:1!**", "see ticket:1!", "ticket:1!"),
+        ("**Note:done!**", "Note:done!", "Note:done!"),
+        (
+            "**see http://x.com/a,b!**",
+            "see http://x.com/a,b!",
+            "http://x.com/a,b!",
+        ),
+        (
+            "**see http://x.com/a|b!**",
+            "see http://x.com/a|b!",
+            "http://x.com/a|b!",
+        ),
+        ("**see #3:done!**", "see #3:done!", "#3:done!"),
+        ("**me@x.com:foo!**", "me@x.com:foo!", "me@x.com:foo!"),
+        ('**see wiki:"Page"!**', 'see wiki:"Page"!', 'wiki:"Page"!'),
+        ("**[a:b!**", "[a:b!", "[a:b!"),
+        ("**[!**", "[!", "[!"),
+        ("**`a:b`!**", "`a:b`!", "`a:b`!"),
+        ("**10:30!**", "10:30!", "10:30!"),
+    ]
+] + [
     (
-        "**see http://x.com/a,b!**",
-        "'''see http://x.com/a,b!'''",
-        "http://x.com/a,b!",
+        "https://example.com!*a*",
+        "https://example.com!''a''",
+        "https://example.com!",
     ),
     (
         "**see *https://example.com*!**",
@@ -126,7 +153,7 @@ def test_kept_run_warns(markdown, expected, excerpt):
     assert result.text == expected
 
 
-def test_later_runs_of_a_kept_word_are_kept_under_one_warning():
+def test_a_word_with_two_kept_runs_warns_once():
     result = convert_with_warnings("x:y,!*b*!*c*")
     assert result.text == "x:y,!''b''!''c''"
     assert len(_emphasis_warnings(result)) == 1, result.warnings
@@ -196,14 +223,13 @@ _HOSTILE = {
     "open brackets": lambda n: "[a:b " * n + "!*c*",
 }
 
-# The masking patterns on their own, on text holding one sentinel pair.
+# The helper on its own, on text holding sentinels.
 _S = _SENTINELS[0]
 _HELPER_HOSTILE = {
-    "open macro": lambda n: "[[" * n + "!" + _S,
-    "open braces": lambda n: "{{{" * n + "!" + _S,
-    "backticks": lambda n: "` \n" * n + "!" + _S,
-    "bracket and blanks": lambda n: "[a:b" + " " * n + "!" + _S,
     "colons": lambda n: "a:" * n + "!" + _S,
+    "pipes in a word": lambda n: "a|" * n + "!" + _S,
+    "pipes": lambda n: "|" * n + "!" + _S,
+    "brackets": lambda n: ("[!" + _S) * n,
     "many runs": lambda n: ("!" + _S) * n,
     "long word, many runs": lambda n: "a" * n + ("!" + _S) * n,
     "kept, many runs": lambda n: "x:y," + ("!" + _S) * n,
@@ -249,8 +275,7 @@ _LIVE = [
     ("**wow!!** more", "<strong>wow<span>!!</span></strong> more"),
     ("Hey!*there*", "Hey<span>!</span><em>there</em>"),
     ("**'wow!** more", "<strong>'wow<span>!</span></strong> more"),
-    ("**see ticket:1!** more", "</strong> more"),
-    ("**see https://example.com!** more", "</strong> more"),
+    ("**Note:!** more", "<strong>Note:<span>!</span></strong> more"),
 ]
 
 

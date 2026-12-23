@@ -400,8 +400,8 @@ TracWiki:  O(n!^2) and snake!__case!__name and it!''s and a !// b
 
 > **Note:** a literal `!` directly before an emphasis token would be read as
 > that escape, so `**Warning!** text` is stored `'''Warning[[span(!)]]''' text`
-> (ticket #335). A short link or URL before the `!` goes into the macro with
-> it; one that cannot (it holds a `,`, say) keeps the `!`, with a warning.
+> (ticket #335). After a word holding a `:` (a link or URL) or after a `[`
+> the `!` stays as it was, with a warning.
 
 **Changeset, log and report shapes:**
 ```
