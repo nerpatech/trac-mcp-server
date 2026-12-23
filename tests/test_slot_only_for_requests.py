@@ -35,6 +35,9 @@ GATE_TIMEOUT = 30
 # What must happen while a thread is held happens well within this, and
 # this is shorter than GATE_TIMEOUT so the gate is still shut on failure.
 TIMEOUT = 5
+# A live search fetches the pages of /trac_test before it splits them: 3.7
+# to 4.1 s measured, too close to TIMEOUT (Trac #335).
+LIVE_TIMEOUT = 20
 
 LISTING = "wiki.getRecentChanges"
 
@@ -59,8 +62,8 @@ class Gate:
     def release(self) -> None:
         self._open.set()
 
-    async def wait_entered(self) -> None:
-        ok = await asyncio.to_thread(self.entered.wait, TIMEOUT)
+    async def wait_entered(self, timeout: float = TIMEOUT) -> None:
+        ok = await asyncio.to_thread(self.entered.wait, timeout)
         assert ok, "nothing reached the gate"
 
 
@@ -520,7 +523,7 @@ async def test_a_live_search_splitting_holds_no_slot(monkeypatch):
     client = trac_test_client()
     task = search(client, "wiki")
     try:
-        await gate.wait_entered()
+        await gate.wait_entered(LIVE_TIMEOUT)
         assert await asyncio.wait_for(
             run_sync(client.get_server_time), TIMEOUT
         )
