@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -52,11 +52,13 @@ def build_front_matter(
     exported: datetime | None = None,
 ) -> str:
     """The front matter block, closing fence and one blank line included."""
-    when = exported if exported is not None else datetime.now(UTC)
+    when = (
+        exported if exported is not None else datetime.now(timezone.utc)
+    )
     if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
+        when = when.replace(tzinfo=timezone.utc)
     else:
-        when = when.astimezone(UTC)
+        when = when.astimezone(timezone.utc)
     version = "null" if trac_version is None else str(int(trac_version))
     return (
         "---\n"

@@ -143,6 +143,9 @@ def _bound(value: str, zone: zoneinfo.ZoneInfo, end: bool) -> datetime:
             day, time.max if end else time.min, zone
         )
         return moment.replace(microsecond=999999 if end else 0)
+    if value[-1:] in ("Z", "z"):
+        # fromisoformat reads "Z" only from Python 3.11.
+        value = value[:-1] + "+00:00"
     moment = datetime.fromisoformat(value)
     return moment if moment.tzinfo else moment.replace(tzinfo=zone)
 

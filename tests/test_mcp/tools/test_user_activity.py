@@ -6,9 +6,11 @@ import json
 import sys
 import threading
 import xmlrpc.client
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo
 
 import pytest
 import requests
@@ -643,3 +645,12 @@ def test_counts_cover_every_activity_when_the_list_is_cut(monkeypatch):
     assert out["total"] == 4
     # Tickets 7, 9 and 11, though the list kept only 9 and 7.
     assert out["tickets"] == 3
+
+
+@pytest.mark.parametrize("suffix", ["Z", "z"])
+def test_a_bound_ending_in_z_is_utc(suffix):
+    # datetime.fromisoformat reads "Z" only from Python 3.11 (#348).
+    bound = user_activity._bound(
+        f"2026-11-05T08:30:00{suffix}", ZoneInfo("Europe/Berlin"), False
+    )
+    assert bound == datetime(2026, 11, 5, 8, 30, tzinfo=timezone.utc)

@@ -1,6 +1,6 @@
 """The YAML front matter on a Markdown export of a Trac page (#212)."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import yaml
@@ -13,7 +13,7 @@ from trac_mcp_server.converters.front_matter import (
     split_front_matter,
 )
 
-FIXED = datetime(2026, 11, 9, 12, 0, 0, tzinfo=UTC)
+FIXED = datetime(2026, 11, 9, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _build(**over):
@@ -89,7 +89,7 @@ class TestBuild:
         )
         assert (
             abs(
-                datetime.now(UTC).replace(tzinfo=None) - stamp
+                datetime.now(timezone.utc).replace(tzinfo=None) - stamp
             ).total_seconds()
             < 60
         )
