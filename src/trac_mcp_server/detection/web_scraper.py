@@ -64,8 +64,10 @@ def scrape_project_index(
 
     except requests.HTTPError as e:
         logger.warning(
-            "Project index scrape failed: HTTP %d",
-            e.response.status_code,
+            "Project index scrape failed: HTTP %s",
+            e.response.status_code
+            if e.response is not None
+            else "unknown",
         )
         return []
 

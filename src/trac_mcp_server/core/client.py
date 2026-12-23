@@ -70,7 +70,14 @@ def _keepalive_socket_options() -> list[tuple[int, int, int | bytes]]:
     but useless on its own: its default idle timer is 7200s on Linux, long
     past when a NAT mapping has expired.
     """
-    options = list(HTTPConnection.default_socket_options)
+    # urllib3 declares it ``ClassVar[Final[...]]``, which pyright reads
+    # as the bare type "Final".
+    options = list(
+        cast(
+            "list[tuple[int, int, int | bytes]]",
+            HTTPConnection.default_socket_options,
+        )
+    )
     options.append((socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1))
 
     idle_option = getattr(socket, "TCP_KEEPIDLE", None) or getattr(

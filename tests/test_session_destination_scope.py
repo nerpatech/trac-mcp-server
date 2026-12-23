@@ -373,6 +373,38 @@ class TestScopedDestinations:
         assert own.auth_for("/trac_test/login/rpc") == [BASIC]
 
 
+def _sent_without_a_url(
+    scope: frozenset[str] | None, monkeypatch
+) -> requests.PreparedRequest:
+    """Send a request whose ``url`` is None through ``ScopedSession``,
+    with ``requests``' own send stubbed out: it cannot send one."""
+    from trac_mcp_server.core.scope import ScopedSession
+
+    monkeypatch.setattr(
+        requests.Session, "send", lambda self, request, **kw: None
+    )
+    request = requests.PreparedRequest()
+    request.headers = requests.structures.CaseInsensitiveDict(
+        {"Authorization": BASIC}
+    )
+    ScopedSession("http://trac.invalid/env", scope).send(request)
+    return request
+
+
+class TestMissingUrl:
+    def test_it_is_out_of_scope(self, monkeypatch):
+        from trac_mcp_server.core.scope import DestinationOutOfScope
+
+        with pytest.raises(DestinationOutOfScope):
+            _sent_without_a_url(
+                frozenset({"http://trac.invalid/env"}), monkeypatch
+            )
+
+    def test_it_loses_the_authorization_header(self, monkeypatch):
+        request = _sent_without_a_url(None, monkeypatch)
+        assert "Authorization" not in request.headers
+
+
 # ---------------------------------------------------------------------------
 # Review findings on #118 (local /code-review high)
 # ---------------------------------------------------------------------------
