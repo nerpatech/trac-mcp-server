@@ -113,7 +113,7 @@ class FakeClient:
                 ],
                 [
                     dt("20261104T23:30:00"),
-                    "Alice",
+                    "alice",
                     "milestone",
                     "",
                     "m1",
@@ -579,16 +579,219 @@ def test_username_with_query_syntax_is_refused(name):
     assert result.isError and client.queries == []
 
 
-def test_created_tickets_ignore_the_case_of_the_name():
+def case_client():
+    """``alice`` and names differing from it only by case, one per source:
+    ``Alice`` in a change log, ``ALice`` as a reporter, ``aliCe`` as a wiki
+    author; ``ALICE`` only outside the period, and ``malice``."""
+    client = FakeClient()
+    inside = "20261105T10:00:00"
+    outside = "20261101T10:00:00"
+    client.logs = {
+        7: [
+            [dt(when), author, "priority", "minor", "major", 1]
+            for when, author in (
+                (inside, "alice"),
+                (inside, "Alice"),
+                (inside, "malice"),
+                (outside, "ALICE"),
+            )
+        ],
+        9: [],
+    }
+    tickets = {
+        11: ("alice", inside),
+        12: ("Alice", inside),
+        13: ("ALice", inside),
+        14: ("malice", inside),
+        15: ("ALICE", outside),
+    }
+
+    def search_tickets(query):
+        if query.startswith("changetime="):
+            return [7, 9]
+        # "=~" contains, case ignored: every one of these reporters.
+        return sorted(tickets)
+
+    def get_tickets(ids):
+        out = {}
+        for i in ids:
+            reporter, created = tickets.get(
+                i, ("carol", "20260101T00:00:00")
+            )
+            out[i] = [
+                i,
+                dt(created),
+                dt(created),
+                {"summary": f"Ticket {i}", "reporter": reporter},
+            ]
+        return out
+
+    client.search_tickets = search_tickets
+    client.get_tickets = get_tickets
+    client.get_recent_wiki_changes = lambda since: [
+        {
+            "name": f"Page{author}",
+            "author": author,
+            "version": 1,
+            "lastModified": dt(when),
+        }
+        for author, when in (
+            ("alice", inside),
+            ("Alice", inside),
+            ("aliCe", inside),
+            ("malice", inside),
+            ("ALICE", outside),
+        )
+    ]
+    return client
+
+
+def own_entries(out):
+    return sorted(
+        (a["kind"], a.get("ticket") or a.get("page"))
+        for a in out["activities"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("user", "created", "others"),
+    [
+        ("alice", 11, ["ALice", "Alice", "aliCe"]),
+        ("Alice", 12, ["ALice", "aliCe", "alice"]),
+    ],
+)
+def test_user_names_differing_by_case_are_separate_accounts(
+    stamps, user, created, others
+):
+    out = call(case_client(), date_from="2026-11-05", username=user)
+    assert own_entries(out) == [
+        ("ticket_change", 7),
+        ("ticket_created", created),
+        ("wiki_edit", f"Page{user}"),
+    ]
+    assert out["username"] == user
+    assert out["total"] == 3 and out["complete"] is True
+    assert out["other_case_usernames"] == others
+
+
+def test_without_wiki_the_wiki_only_variants_are_not_named():
+    out = call(
+        case_client(),
+        date_from="2026-11-05",
+        username="alice",
+        include_wiki=False,
+    )
+    assert out["other_case_usernames"] == ["ALice", "Alice"]
+
+
+def test_a_name_in_the_wrong_case_names_the_stored_one():
     out = call(
         FakeClient(),
         date_from="2026-11-05",
         username="Alice",
         time_zone="Europe/Berlin",
+    )
+    assert out["total"] == 0 and out["activities"] == []
+    assert out["other_case_usernames"] == ["alice"]
+
+
+def test_a_signed_in_name_in_another_case_names_the_stored_one():
+    """With [trac] ignore_auth_case Trac stores the claim's Alice as alice."""
+    client = FakeClient(
+        bearer_token=jwt({"preferred_username": "Alice"})
+    )
+    out = call(
+        client, date_from="2026-11-05", time_zone="Europe/Berlin"
+    )
+    assert out["username"] == "Alice" and out["total"] == 0
+    assert out["other_case_usernames"] == ["alice"]
+
+
+@pytest.mark.parametrize(
+    ("name", "complete"), [("alice", False), ("Alice", True)]
+)
+def test_unreadable_creation_time_counts_for_the_exact_name_only(
+    name, complete
+):
+    client = FakeClient()
+    client.logs = {}
+    client.search_tickets = lambda query: (
+        [11] if query.startswith("reporter=") else []
+    )
+    client.get_tickets = lambda ids: {
+        i: [i, "garbage", "garbage", {"reporter": "alice"}] for i in ids
+    }
+    out = call(
+        client,
+        date_from="2026-11-05",
+        username=name,
         include_wiki=False,
     )
-    assert out["by_kind"]["ticket_created"] == 1
-    assert out["by_kind"]["ticket_change"] == 3
+    assert out["total"] == 0 and out["complete"] is complete
+
+
+def test_no_other_case_names_is_an_empty_list():
+    out = call(
+        FakeClient(),
+        date_from="2026-11-05",
+        username="alice",
+        time_zone="Europe/Berlin",
+    )
+    assert out["other_case_usernames"] == []
+
+
+def cut_wiki_client(changes):
+    """Recent changes as given (Trac answers newest first), one version
+    each, by alice."""
+    client = FakeClient()
+    client.get_recent_wiki_changes = lambda since: [
+        {
+            "name": name,
+            "author": "alice",
+            "version": 1,
+            "lastModified": dt(when),
+        }
+        for name, when in changes
+    ]
+    return client
+
+
+@pytest.mark.parametrize(
+    ("cap", "changes"),
+    [
+        (
+            2,
+            [
+                ("Newest", "20261201T09:00:00"),
+                ("Newer", "20261120T09:00:00"),
+                ("InPeriod", "20261105T12:00:00"),
+            ],
+        ),
+        # A page whose time does not read is cut before a readable one.
+        (
+            1,
+            [
+                ("Broken", "garbage"),
+                ("InPeriod", "20261105T12:00:00"),
+            ],
+        ),
+    ],
+    ids=["newest-cut", "unreadable-cut"],
+)
+def test_wiki_page_cut_drops_the_pages_modified_latest(
+    monkeypatch, cap, changes
+):
+    monkeypatch.setattr(user_activity, "MAX_WIKI_PAGES", cap)
+    out = call(
+        cut_wiki_client(changes),
+        date_from="2026-11-05",
+        username="alice",
+    )
+    pages = [
+        a["page"] for a in out["activities"] if a["kind"] == "wiki_edit"
+    ]
+    assert pages == ["InPeriod"]
+    assert out["complete"] is False
 
 
 def test_created_ticket_that_did_not_load_is_incomplete():

@@ -6,6 +6,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- **`user_activity` compares user names exactly and names the ones that differ only by case, and a wiki cut keeps the pages modified earliest (Trac /trac_mcp_server #314).**
+  - **Wiki cut**: over 300 changed pages the tool kept the 300 newest, since `wiki.getRecentChanges` answers newest first, so for an old period it dropped the pages whose history reaches the period. The changes are now ordered by last modification, oldest first (an unreadable time last), and then cut. `complete` is still false after a cut.
+  - **User names**: change-log authors, ticket reporters and wiki authors were compared ignoring case, which merged separate accounts such as `Alice` and `alice`. They are now compared exactly. The new result key `other_case_usernames` lists the names differing only by case that have entries in the period, so a name typed in the wrong case does not answer empty without a hint; on an instance with `[trac] ignore_auth_case`, pass the stored lower-case name, also when the signed-in name has capitals.
+  - **Docs**: `docs/reference/mcp-tools.md` says that the wiki entries need WIKI_VIEW in Trac (without it they are missing and `complete` stays true), names `wiki.getPageInfoVersion`, and describes the two changes above; `docs/reference/structured-json-output.md` gains a `user_activity` row.
+  - **Tests**: `tests/test_mcp/tools/test_user_activity.py`, seen failing first.
+
 ## [4.0.0] - 2026-12-22
 
 Everything on `master` since 3.0.0 (2026-11-16). A major release: some tools

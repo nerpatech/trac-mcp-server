@@ -41,7 +41,9 @@ MAX_TICKETS = 3000
 # Change logs per system.multicall.
 CHANGELOG_BATCH = 25
 # Wiki pages, and versions per page, one call reads; the versions of all
-# pages go one step back per round, batched through system.multicall.
+# pages go one step back per round, batched through system.multicall. The
+# pages modified earliest are read first, closest to the period: a cut drops
+# the pages modified latest.
 MAX_WIKI_PAGES = 300
 MAX_WIKI_VERSIONS = 50
 WIKI_BATCH = 25
@@ -94,7 +96,11 @@ USER_ACTIVITY_TOOLS = [
             "permissions file, the wiki edits (include_wiki, on by "
             "default) also need WIKI_VIEW: without it pass "
             "include_wiki=false, or the call is refused with "
-            "permission_denied."
+            "permission_denied. User names are compared exactly; "
+            "other_case_usernames lists names differing only by case that "
+            "have entries in the period. If one of them is the account "
+            "meant (Trac may store the signed-in name in lower case), "
+            "call again with it as username."
         ),
         annotations=types.ToolAnnotations(
             readOnlyHint=True,
@@ -115,7 +121,7 @@ USER_ACTIVITY_TOOLS = [
                 },
                 "username": {
                     "type": "string",
-                    "description": "Trac user name of the account; empty means the signed-in account.",
+                    "description": "Trac user name of the account, case-sensitive; empty means the signed-in account.",
                 },
                 "time_zone": {
                     "type": "string",
@@ -301,7 +307,10 @@ def _collect(
 ) -> dict[str, Any]:
     """Read and filter; runs in a worker thread."""
     base = client.config.trac_url.rstrip("/")
-    wanted = user.casefold()
+    # Trac user names are case-sensitive: an entry counts on an exact match.
+    # Names that differ only by case are reported, not counted.
+    folded = user.casefold()
+    others: set[str] = set()
     since = (start.astimezone(timezone.utc) - timedelta(days=1)).date()
     complete = True
 
@@ -337,10 +346,13 @@ def _collect(
     groups: dict[tuple[int, datetime], dict[str, Any]] = {}
     for tid, log in logs.items():
         for row in log:
-            if len(row) < 5 or str(row[1]).casefold() != wanted:
+            if len(row) < 5 or str(row[1]).casefold() != folded:
                 continue
             when = _to_utc(row[0])
             if when is None or not (start <= when <= end):
+                continue
+            if str(row[1]) != user:
+                others.add(str(row[1]))
                 continue
             entry = groups.setdefault(
                 (tid, when),
@@ -367,10 +379,10 @@ def _collect(
             elif field not in entry["fields"]:
                 entry["fields"].append(field)
 
-    # Tickets the account created in the period. "=~" (contains) matches
-    # without regard to case like the change-log match; the reporter of each
-    # ticket is then compared exactly. Two days of slack on the end: Trac
-    # reads the exclusive bound in the zone of the RPC session.
+    # Tickets the account created in the period. "=~" (contains) ignores
+    # case, so it also finds the reporters named in other_case_usernames;
+    # the reporter of each ticket is then compared. Two days of slack on the
+    # end: Trac reads the exclusive bound in the zone of the RPC session.
     created: dict[int, datetime] = {}
     until = (end.astimezone(timezone.utc) + timedelta(days=2)).date()
     query = (
@@ -386,13 +398,18 @@ def _collect(
         if not got or len(got) < 4 or not isinstance(got[3], dict):
             complete = False
             continue
-        if str(got[3].get("reporter", "")).casefold() != wanted:
+        reporter = str(got[3].get("reporter", ""))
+        if reporter.casefold() != folded:
             continue
         when = _to_utc(got[1])
         if when is None:
-            complete = False
+            # Another account's ticket does not make the result incomplete.
+            complete = complete and reporter != user
         elif start <= when <= end:
-            created[tid] = when
+            if reporter == user:
+                created[tid] = when
+            else:
+                others.add(reporter)
 
     activities: list[dict[str, Any]] = []
     for tid, when in created.items():
@@ -413,7 +430,7 @@ def _collect(
 
     if include_wiki:
         wiki, wiki_complete = _wiki_edits(
-            client, wanted, start, end, base
+            client, user, start, end, base, others
         )
         activities.extend(wiki)
         complete = complete and wiki_complete
@@ -424,17 +441,22 @@ def _collect(
         "complete": complete,
         "tickets_scanned": len(ids),
         "ticket_source": source,
+        "other_case_usernames": sorted(others),
     }
 
 
 def _wiki_edits(
     client: TracClient,
-    wanted: str,
+    user: str,
     start: datetime,
     end: datetime,
     base: str,
+    others: set[str],
 ) -> tuple[list[dict[str, Any]], bool]:
     """Wiki versions the account saved in the period.
+
+    Authors of the period that differ from ``user`` only by case are added
+    to ``others``.
 
     Each round looks at the current version of every open page and reads
     the version before it for all pages that still reach into the period,
@@ -443,10 +465,18 @@ def _wiki_edits(
     ends the page and makes the result incomplete.
     """
     complete = True
+    folded = user.casefold()
     changes = (
         client.get_recent_wiki_changes(int(start.timestamp())) or []
     )
     if len(changes) > MAX_WIKI_PAGES:
+        # Oldest modification first, an unreadable time last, so that the
+        # cut drops the pages modified latest.
+        latest = datetime.max.replace(tzinfo=timezone.utc)
+        changes = sorted(
+            changes,
+            key=lambda c: _to_utc(c.get("lastModified")) or latest,
+        )
         changes = changes[:MAX_WIKI_PAGES]
         complete = False
     out: list[dict[str, Any]] = []
@@ -465,10 +495,8 @@ def _wiki_edits(
                 continue
             if when < start:
                 continue
-            if (
-                when <= end
-                and str(info.get("author", "")).casefold() == wanted
-            ):
+            author = str(info.get("author", ""))
+            if when <= end and author == user:
                 out.append(
                     {
                         "time": when,
@@ -479,6 +507,8 @@ def _wiki_edits(
                         "url": f"{base}/wiki/{name}?version={version}",
                     }
                 )
+            elif when <= end and author.casefold() == folded:
+                others.add(author)
             if version > 1:
                 wanted_next.append((name, version - 1))
         if not wanted_next:
@@ -605,6 +635,7 @@ async def _handle_user_activity(
         )
     result = {
         "username": user,
+        "other_case_usernames": found["other_case_usernames"],
         "period": {
             "from": start.isoformat(timespec="seconds"),
             "to": end.isoformat(timespec="seconds"),
