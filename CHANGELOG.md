@@ -26,7 +26,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **Every package the code imports is declared, and the dependency ranges match what is tested (Trac /trac_mcp_server #280).**
   - **Declared**: `anyio`, `urllib3`, `pydantic-core` and `mcp-types`, which were installed only because another dependency needs them. `tests/test_deploy_pins.py` now fails on an import in `src/` that `pyproject.toml` does not declare, seen failing first on these four.
-  - **Floors**: `starlette>=0.52.1`, `sse-starlette>=3.2.0`, `requests>=2.32.5` and `python-dotenv>=1.2.1` are the tested pins. `PyYAML>=6.0.1`, because 6.0 does not build on Python 3.12.
+  - **Floors**: `starlette>=0.52.1`, `sse-starlette>=3.2.0`, `requests>=2.32.5` and `python-dotenv>=1.2.1` are the oldest versions the suite was run on. `PyYAML>=6.0.1`, because 6.0 does not build on Python 3.12.
   - **Caps**: `requests<3`, `python-dotenv<2` and `markdownify<2`, whose internals the HTML converter subclasses.
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
