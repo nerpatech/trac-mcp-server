@@ -3158,6 +3158,7 @@ class FakeTracTickets(FakeTrac):
         attributes=None,
         notify=False,
         base_ts=None,
+        quoted_chars=0,
     ):
         from trac_mcp_server.core.client import TicketUpdateConflict
 

@@ -49,6 +49,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **A reply made with `ticket_update`'s `reply_to` is no longer refused because of the length of the comment it quotes (Trac /trac_mcp_server #286).** Only the author's own text counts toward the 10,000-character limit, in a dry run too, as in the CLI.
 - **A reference link whose label holds a code span (``[`cfg`][]``, ``[`cfg`]``, ``[text][`cfg`]``) is converted instead of staying as typed, 1 of 2,711 real Markdown files searched had it (Trac /trac_mcp_server #342).**
   - **Labels**: a definition and a reference are matched by the label as typed, ignoring case and runs of whitespace as for any other label. ``[``a``]`` and ``[`a`]`` are two labels.
   - **Definition line**: like any other definition it is no longer part of the output, also when nothing refers to it. A line that defines nothing as typed, such as ``[`a]b`]: URL``, stays as text.

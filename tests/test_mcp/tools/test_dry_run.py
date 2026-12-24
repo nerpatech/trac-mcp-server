@@ -353,6 +353,43 @@ def test_dry_run_ticket_update_allows_a_comment_at_the_cap():
     assert not result.is_error, _text(result)
 
 
+def _client_with_long_comment_3():
+    client = _client()
+    client.get_ticket_changelog.return_value = [
+        (1700000000, "alice", "comment", "3", "q" * 9990, 1),
+    ]
+    return client
+
+
+def test_dry_run_ticket_update_cap_leaves_out_the_reply_quote():
+    client = _client_with_long_comment_3()
+    result = _call(
+        "ticket_update",
+        client,
+        CLEAN_SOURCE,
+        dry_run=True,
+        reply_to=3,
+    )
+    assert not result.is_error, _text(result)
+    assert result.structured_content == PASSED
+    _assert_nothing_written("ticket_update", client)
+
+
+def test_dry_run_ticket_update_refuses_an_over_cap_reply():
+    client = _client_with_long_comment_3()
+    result = _call(
+        "ticket_update",
+        client,
+        "x" * 10001,
+        dry_run=True,
+        reply_to=3,
+    )
+    assert result.is_error
+    assert "validation_error" in _text(result)
+    assert "Comment exceeds maximum length of 10000" in _text(result)
+    _assert_nothing_written("ticket_update", client)
+
+
 def test_dry_run_ticket_update_link_refusal_comes_before_the_conflict():
     """The real write gates first, then conflicts; so does the dry run."""
     client = _client(BROKEN_HTML)
