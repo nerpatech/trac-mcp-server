@@ -194,4 +194,5 @@ def test_live_the_node_gyp_reference_renders_as_a_link():
         r'<a\b[^>]*href="https://github.com/nodejs/gyp-next"[^>]*>(.*?)</a>',
         html,
     )
-    assert link and "<code>gyp-next</code>" in link.group(1), html
+    # Trac shows backticks in a link label literally, as for an inline link.
+    assert link and "`gyp-next`" in link.group(1), html
