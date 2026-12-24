@@ -19,6 +19,9 @@ import uuid
 from functools import partial
 
 import anyio
+
+# Not a documented name: the import fails if the SDK moves it.
+from mcp.server.streamable_http import GET_STREAM_KEY
 from mcp.server.streamable_http_manager import (
     StreamableHTTPSessionManager,
 )
@@ -127,8 +130,9 @@ class BodyLimiter:
             key = (session_id, hash(str(message["id"])))
         del message
         if key is not None:
+            # The GET stream's key in the SDK is taken as an id too.
             # No await between the check and the add.
-            if key in self._in_flight:
+            if key in self._in_flight or key[1] == hash(GET_STREAM_KEY):
                 response = _error(
                     "Bad Request: Request id is already in use in this "
                     "session",

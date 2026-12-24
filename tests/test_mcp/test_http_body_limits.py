@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
+from mcp.server.streamable_http import GET_STREAM_KEY
 from mcp_types import (
     JSONRPCError,
     JSONRPCNotification,
@@ -850,3 +851,31 @@ def test_a_body_cut_by_a_disconnect_does_not_wait(start):
         time.sleep(0.2)
         assert _until(lambda: _handlers() == 0)
         assert _until(lambda: _in_flight() == 0)
+
+
+def test_the_get_streams_key_is_not_a_request_id():
+    """A request with it would take the GET stream's place in the SDK."""
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        stream = http.client.HTTPConnection(
+            "127.0.0.1", port, timeout=2
+        )
+        try:
+            stream.request(
+                "GET",
+                "/mcp",
+                headers={"Accept": "text/event-stream", **session},
+            )
+            response = stream.getresponse()
+            assert response.status == 200
+            call = _wiki_get("a", GET_STREAM_KEY, pad=LARGE)
+            status, _, answer = http_request(port, call, session)
+            assert status == 400, answer
+            assert answer["error"]["message"] == IN_USE
+            # Still open: a read times out instead of ending.
+            with pytest.raises(TimeoutError):
+                response.read(1)
+        finally:
+            stream.close()
+        assert _freed()
+        assert _in_flight() == 0
