@@ -21,7 +21,10 @@
 # To bump a pin: edit it here, refresh the venv
 #   .venv/bin/pip install -e ".[dev]" -c constraints/deploy.txt
 # run ci.sh, commit, and land it through a PR like any code change; a
-# deployed daemon changes only on the next redeploy.
+# deployed daemon changes only on the next redeploy. The weekly
+# Advisories workflow scans this file and the plugins' constraints for
+# published advisories (Trac #346); locally, with osv-scanner on PATH:
+#   python scripts/scan_advisories.py
 # tests/test_deploy_pins.py fails if a runtime dependency, direct or
 # transitive, has no pin here or a pin its specifier rejects.
 altgraph==0.17.5

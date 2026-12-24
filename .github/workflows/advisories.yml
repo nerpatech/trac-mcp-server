@@ -1,0 +1,63 @@
+# Scans the pin files for published advisories every week (Trac #346): the
+# pins move only when we move them, so an advisory published after a bump
+# is otherwise seen by no one. Its own workflow, because what turns it red
+# is the outside world and not a change here: it must not turn master's CI
+# red, and its red is told apart from upstream.yml's. A red scheduled run
+# is reported by the auto_pm housekeeping check.
+#
+# To clear an advisory, bump the pin, or accept it with a reason in an
+# osv-scanner.toml beside the pin file (it applies to that directory's
+# file only):
+#   [[IgnoredVulns]]
+#   id = "GHSA-..."
+#   reason = "why it does not apply to us"
+name: Advisories (pinned versions)
+
+on:
+  schedule:
+    - cron: "30 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      seed_vulnerable_pin:
+        description: >-
+          Also scan a pin with known advisories, to prove that the job
+          fails
+        type: boolean
+        default: false
+
+# Least privilege for GITHUB_TOKEN (CodeQL actions/missing-workflow-permissions,
+# Trac #304): the job reads the repository and writes nothing.
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - name: Install osv-scanner
+        run: |
+          curl --fail --location --retry 5 --retry-all-errors \
+            --output "$RUNNER_TEMP/osv-scanner" \
+            https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" \
+            | sha256sum --check
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: Seed a vulnerable pin
+        if: inputs.seed_vulnerable_pin
+        run: echo "starlette==0.52.1" > "$RUNNER_TEMP/seeded-pin.txt"
+      - name: Scan the pins
+        env:
+          SEED: ${{ inputs.seed_vulnerable_pin }}
+        run: |
+          files=()
+          if [ "$SEED" = true ]; then
+            files=(constraints/deploy.txt
+              plugins/tracrpc_comment/constraints.txt
+              "$RUNNER_TEMP/seeded-pin.txt")
+          fi
+          python scripts/scan_advisories.py \
+            --scanner "$RUNNER_TEMP/osv-scanner" "${files[@]}"

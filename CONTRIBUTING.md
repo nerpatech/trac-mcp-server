@@ -17,7 +17,11 @@ and commit. A weekly `Upstream (unconstrained)` workflow runs the suite
 against the newest releases within `pyproject.toml`'s ranges (what a fresh
 `pip install` gets) on the newest CPython 3.12 patch, and reports breakage
 ahead of a bump. It does not exercise the exact pins (`ruff`, `pyright`),
-which pip installs as `pyproject.toml` says.
+which pip installs as `pyproject.toml` says. A weekly
+`Advisories (pinned versions)` workflow scans `constraints/deploy.txt` and
+the plugin's `constraints.txt` for published advisories; with
+`osv-scanner` on `PATH`, `python scripts/scan_advisories.py` does the same
+locally.
 
 ### The two CI halves
 

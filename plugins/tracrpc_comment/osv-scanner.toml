@@ -1,0 +1,14 @@
+# Advisories accepted for the pins in this directory (Trac #346).
+# osv-scanner loads this file from the scanned file's own directory, so it
+# applies to the constraints.txt here only, not to
+# constraints/deploy.txt. scripts/scan_advisories.py runs the scan. Every
+# entry needs a reason; remove an entry once its pin no longer matches it
+# (the scan prints a NOTE).
+
+[[IgnoredVulns]]
+id = "GHSA-h35f-9h28-mq5c"
+reason = "MANIFEST.in exclusion bypass when building an sdist on macOS; fixed in setuptools 83.0.0. Accepted: Trac 1.6 needs setuptools<81 (it imports pkg_resources), and these pins only install the plugin's test environment, which builds no sdist."
+
+[[IgnoredVulns]]
+id = "GHSA-xmj3-9gf7-h52w"
+reason = "Path escape on Windows when installing a legacy wheel as an egg; fixed in setuptools 84.1.0. Accepted: Trac 1.6 needs setuptools<81; the plugin tests run on Linux and pip does not use that path."
