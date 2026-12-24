@@ -89,10 +89,6 @@ def test_split_sections_drops_empty_sections():
     assert [s.heading for s in secs] == ["B"]
 
 
-def _headings(text):
-    return [s.heading for s in split_sections("P", text)]
-
-
 @pytest.mark.parametrize(
     "processor", ["div", "rtl", "td", "th", "tr", "table"]
 )
@@ -117,6 +113,17 @@ def test_split_sections_code_nested_in_a_td_hides_headings(opener):
 def test_split_sections_wiki_block_nested_in_code_stays_code():
     text = "{{{\n{{{#!div\n= code =\n}}}\n= still code =\n}}}\n"
     assert _headings(text) == [""]
+
+
+def test_split_sections_reads_a_processor_on_the_next_line():
+    # Trac takes "{{{" alone and "#!div" on the first line after it
+    # (Formatter.handle_code_block), but on no later line.
+    div = "{{{\n#!div\n= Real =\nbody\n}}}\n"
+    assert _headings(div) == ["", "Real"]
+    code = "{{{\n#!sh\n= code =\n}}}\n"
+    assert _headings(code) == [""]
+    late = "{{{\ntext\n#!div\n= code =\n}}}\n"
+    assert _headings(late) == [""]
 
 
 def test_split_sections_sees_a_heading_after_a_block_closes():

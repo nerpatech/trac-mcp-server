@@ -49,6 +49,7 @@ HEADING = re.compile(
     r"(?P<hanchor>#[\w:](?<!\d)[\w:.-]*?)?\s*$"
 )
 _STARTBLOCK = re.compile(r"^\s*\{\{\{(?:(\s*)#!([\w+-][\w+-/]*)|\s*$)")
+_PROCESSOR = re.compile(r"\s*#!([\w+-][\w+-/]*)")
 
 # A word is letters and digits of any script (``[^\W_]``): Cyrillic
 # and accented words are indexed, ``café`` is one token. Only the
@@ -170,6 +171,7 @@ def split_sections(
     raw: list[tuple[str, list[str]]] = [("", [])]
     # The processor name of each open block (None: a plain block).
     blocks: list[str | None] = []
+    opened_plain = False  # the line before was "{{{" alone
     for line in text.splitlines(keepends=True):
         bare = line.rstrip("\r\n")
         if all(p in WIKI_PROCESSORS for p in blocks):
@@ -184,6 +186,10 @@ def split_sections(
             blocks.append(start.group(2))
         elif bare.strip() == "}}}" and blocks:
             blocks.pop()
+        elif opened_plain and (named := _PROCESSOR.match(bare)):
+            # "{{{" alone, then "#!div" on the next line.
+            blocks[-1] = named.group(1)
+        opened_plain = start is not None and start.group(2) is None
     out: list[Section] = []
     for heading, lines in raw:
         body = "".join(lines).strip()
