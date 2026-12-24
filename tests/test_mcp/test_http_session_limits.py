@@ -1,8 +1,9 @@
 """The session manager's limits over streamable HTTP: an idle session is
 closed after 24 hours (30 minutes in OIDC mode) and at most 10,000 are
 open (Trac /trac_mcp_server
-#345, GHSA-84m7-p3x7-pcfv). The request body limit stays off (#343):
-attachments are uploaded inline."""
+#345, GHSA-84m7-p3x7-pcfv). Attachments are uploaded inline, so a body
+over the SDK's 4 MiB is served; the body limits are in
+``test_http_body_limits.py`` (#355)."""
 
 import http.client
 import time

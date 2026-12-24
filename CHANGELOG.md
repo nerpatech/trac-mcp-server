@@ -7,6 +7,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Security
+- **HTTP request bodies are limited, and a session no longer keeps a large message (Trac /trac_mcp_server #355).** Any body was read whole, and a session held its `initialize` request and its last message; in OIDC mode no verified token is needed to open one.
+  - **Limits**: a body over three times `max_inline_bytes` plus 1 MiB (at least 4 MiB; 16 MiB by default) is answered 413. Without an `Mcp-Session-Id`, and for `initialize`, the limit is 64 KiB, and a refused request opens no session.
+  - **Release**: after a request over 64 KiB in a session, the server sends that session a small notification of its own, so the message is freed.
+  - **Proxy**: `client_max_body_size` in nginx should be at least the server's limit.
+  - **Tests**: `tests/test_mcp/test_http_body_limits.py`, seen failing first.
 - **14 dependency pins are bumped, clearing all 49 advisories that osv-scanner reported in 13 packages (Trac /trac_mcp_server #345).** `typing_extensions` moves because `anyio` 4.16 needs it. `requests` 2.34 ships types, hence type fixes that change no behaviour. `python-dotenv` is pinned to 1.2.2, not the newest release: it fixes the advisory and parses `.env` as 1.2.1 did, while later versions drop or empty some values (see `docs/reference/configuration.md`). The bump covers installs made with `-c constraints/deploy.txt`; a plain `pip install` into an existing environment may keep older versions that the ranges still accept, so upgrade those (`pip install --upgrade --upgrade-strategy eager .`).
 
 ### Changed

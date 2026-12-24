@@ -18,6 +18,8 @@ TRAC_MCP_AUTH_TOKEN=$(openssl rand -hex 32) \
 
 Sessions are **stateful** (the SDK default): the server returns an `Mcp-Session-Id` response header on `initialize`, and clients send it back on subsequent requests. Each session gets its own MCP protocol state; multiple concurrent sessions are supported, including calls that pass different `instance` arguments (see [Configuration: Multiple Instances](configuration.md#multiple-instances)). Sessions are bounded. A session with no request in flight and no open `GET` stream for 24 hours (30 minutes in [OIDC mode](#oidc-per-user-auth)) is closed: its `Mcp-Session-Id` then answers `404`, as after a daemon restart, and the client has to `initialize` a new one. At most 10,000 sessions are open at once: at the limit a request that would open another is answered `503`, existing sessions keep working, and room frees up as they are deleted or expire. A caller who fills the limit keeps new clients out (`503`) until those sessions idle out; in OIDC mode, where no verified token is needed to open one, that is 30 minutes after it stops.
 
+Request bodies are limited, and a larger one is answered `413`. The limit is three times `max_inline_bytes` plus 1 MiB, and at least 4 MiB: 16 MiB with the default setting. A request without an `Mcp-Session-Id`, and an `initialize` request, may be at most 64 KiB; a refused one opens no session. After a request over 64 KiB, the server sends the session a `notifications/initialized` of its own, so the session does not keep the large message.
+
 The endpoint must be reached at exactly the configured path (e.g. `http://127.0.0.1:8080/mcp`, no trailing slash) -- it is not a path *prefix*, so there is no redirect to `/mcp/`.
 
 ## Configuration
@@ -131,7 +133,7 @@ So over http those path arguments are refused by default (`file_access: off`), w
 
 To move a file from the caller's machine, run the [`trac-mcp` CLI](cli.md#trac-mcp) there. It reads and writes the local file and calls the same tools over this transport with the inline forms, so the bytes never pass through a model's transcript and the call keeps the caller's identity, Markdown conversion and the link gate.
 
-An inline payload larger than `max_inline_bytes`, in either direction, is refused rather than truncated. A reverse proxy in front of the server has its own request-size limit (nginx's `client_max_body_size` defaults to 1 MB), which caps what `wiki_file_push` and `*_attachment_put` can send inline -- raise it alongside `max_inline_bytes`.
+An inline payload larger than `max_inline_bytes`, in either direction, is refused rather than truncated. Raising `max_inline_bytes` also raises the request body limit (see [Endpoints](#endpoints)). A reverse proxy in front of the server has its own request-size limit (nginx's `client_max_body_size` defaults to 1 MB), which caps what `wiki_file_push` and `*_attachment_put` can send inline. Set it to at least the server's body limit.
 
 ## OIDC Per-User Auth
 
