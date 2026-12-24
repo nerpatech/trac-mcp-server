@@ -245,8 +245,8 @@ def test_first_literal_link_match_memory_grows_linearly_on_a_closed_run(
     small_input = build(CLOSED_RUN_MEMORY_N // GROWTH_FACTOR)
     big_input = build(CLOSED_RUN_MEMORY_N)
     # Peak memory does not depend on host load and repeats within 0.01%,
-    # except that the first small run can include one-time allocations of up
-    # to about 22%: hence the minimum there, and one run of the big input.
+    # except that the first small run can include one-time allocations (22%
+    # and 35% measured): hence the minimum there, and one run of the big input.
     small = min(_peak_bytes(run, small_input) for _ in range(3))
     big = _peak_bytes(run, big_input)
     ratio = big / small
