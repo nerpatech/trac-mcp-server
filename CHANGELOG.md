@@ -51,7 +51,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **Six small defects: an unset milestone date, section search, the image health check, a lost write reply, missing images in an export and the type check of `scripts/` (Trac /trac_mcp_server #354).**
   - **`milestone_get`**: an unset `due` is now `null` in the structured result, as `completed` is. The text still says `(Not set)`.
-  - **`wiki_search`**: a heading inside a `div`, `rtl`, `td`, `th`, `tr` or `table` block starts a section, as Trac renders it. A heading with no text does not.
+  - **`wiki_search`**: a heading inside a `div`, `rtl`, `td`, `th`, `tr` or `table` block starts a section, as Trac renders it. A heading with no text does not, and a piece left holding only block markers is not a section.
   - **Docker health check**: with `TRAC_MCP_PORT` unset or empty it asks port 8080.
   - **Lost write reply**: when a wiki write was sent and no usable answer came back, the page may be stored. The tools now answer `write_outcome_unknown` instead of `server_error`, `trac-mcp wiki-push` exits 5 and `trac-convert --to-wiki` exits 6.
   - **`--assets`**: an image whose attachment does not exist is warned about. Trac shows a placeholder icon there.

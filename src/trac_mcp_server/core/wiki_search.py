@@ -167,8 +167,15 @@ def split_sections(
     """Cut a page at its heading lines (any level, Trac's pattern);
     drop empty sections. Lines inside ``{{{ }}}`` blocks, which nest,
     are body text unless every open block renders its content as wiki
-    (``WIKI_PROCESSORS``). A heading with no text is body text too."""
+    (``WIKI_PROCESSORS``). A heading with no text is body text too.
+
+    A section whose non-blank lines are all block markers (an opener, a
+    ``#!name`` line naming its processor, the closing ``}}}``) is dropped
+    like an empty one: cutting at a heading inside a block leaves such
+    pieces, and being very short they outrank real text. This goes beyond
+    the rule ported from auto_pm:#268."""
     raw: list[tuple[str, list[str]]] = [("", [])]
+    has_text = [False]  # per raw section: a line that is no marker
     # The processor name of each open block (None: a plain block).
     blocks: list[str | None] = []
     opened_plain = False  # the line before was "{{{" alone
@@ -179,9 +186,11 @@ def split_sections(
             name = _heading_name(m) if m else ""
             if name:
                 raw.append((name, []))
+                has_text.append(False)
                 continue
         raw[-1][1].append(line)
         start = None if "}}}" in bare else _STARTBLOCK.match(bare)
+        marker = True
         if start:
             blocks.append(start.group(2))
         elif bare.strip() == "}}}" and blocks:
@@ -189,12 +198,16 @@ def split_sections(
         elif opened_plain and (named := _PROCESSOR.match(bare)):
             # "{{{" alone, then "#!div" on the next line.
             blocks[-1] = named.group(1)
+        else:
+            marker = False
+        if not marker and bare.strip():
+            has_text[-1] = True
         opened_plain = start is not None and start.group(2) is None
     out: list[Section] = []
-    for heading, lines in raw:
-        body = "".join(lines).strip()
-        if not body:
+    for (heading, lines), keep in zip(raw, has_text, strict=True):
+        if not keep:
             continue
+        body = "".join(lines).strip()
         head = f"{page} › {heading}" if heading else page
         for part in _parts(body, max_chars):
             counts: dict[str, int] = {}

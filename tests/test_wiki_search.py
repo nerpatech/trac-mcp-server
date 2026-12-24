@@ -119,7 +119,7 @@ def test_split_sections_reads_a_processor_on_the_next_line():
     # Trac takes "{{{" alone and "#!div" on the first line after it
     # (Formatter.handle_code_block), but on no later line.
     div = "{{{\n#!div\n= Real =\nbody\n}}}\n"
-    assert _headings(div) == ["", "Real"]
+    assert _headings(div) == ["Real"]
     code = "{{{\n#!sh\n= code =\n}}}\n"
     assert _headings(code) == [""]
     late = "{{{\ntext\n#!div\n= code =\n}}}\n"
@@ -555,3 +555,53 @@ def test_snippet_falls_back_to_a_substring_then_to_the_start():
     # no occurrence at all: the start of the body
     sec = split_sections("P", "Body start. " + "x" * 200)[0]
     assert make_snippet(sec, ["zzz"]).startswith("Body start.")
+
+
+# A section holding only block markers is dropped, as an empty one is.
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ["{{{#!div class=x\n", "{{{\n#!div class=x\n"],
+    ids=["same-line", "next-line"],
+)
+def test_split_sections_drops_an_opener_only_section(opener):
+    secs = split_sections("P", f"{opener}= H =\ntext\n}}}}}}\n")
+    assert [s.heading for s in secs] == ["H"]
+
+
+def test_split_sections_drops_a_closer_only_section():
+    secs = split_sections("P", "{{{#!div\ntext\n\n= H =\n\n}}}\n")
+    assert [(s.heading, s.body) for s in secs] == [
+        ("", "{{{#!div\ntext")
+    ]
+
+
+def test_split_sections_drops_nested_openers():
+    text = (
+        "{{{#!table\n{{{#!tr\n{{{\n#!td\n= H =\ntext\n}}}\n}}}\n}}}\n"
+    )
+    assert _headings(text) == ["H"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["{{{inline}}}", "{{{#!TicketQuery status=new}}}", "}}}"],
+)
+def test_split_sections_keeps_a_line_that_is_no_block_marker(line):
+    secs = split_sections("P", f"{line}\n= H =\ntext\n")
+    assert [(s.heading, s.body) for s in secs] == [
+        ("", line),
+        ("H", "text"),
+    ]
+
+
+def test_search_never_shows_a_bare_block_opener():
+    pages = {
+        "Deploy/Guide": "{{{#!div class=x\n= Backup plan =\ntext\n}}}",
+        "Other/Notes": "Read the deploy guide before the first release "
+        "of any project, and follow each step of it in order.",
+    }
+    hits = search_pages(BM25(_sections(pages)), "deploy guide")
+    assert hits
+    assert "{{{#!div class=x" not in [h["snippet"] for h in hits]
