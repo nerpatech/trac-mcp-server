@@ -24,10 +24,11 @@
 #   2  the live suite could NOT run, so there is no verdict: a tool this
 #      script calls is not on PATH, the credential probe exited non-zero
 #      for any reason (missing credentials or python-dotenv, an unreadable
-#      .env), pytest stopped before giving a verdict (any other exit 2, or
-#      3 to 5: interrupted, internal error, usage error, no tests
-#      collected), or the command line was bad. A caller that treats 1 as
-#      "fix the change" and 2 as "fix the environment" can rely on this.
+#      .env, a value still holding a `pass:` reference), pytest stopped
+#      before giving a verdict (any other exit 2, or 3 to 5: interrupted,
+#      internal error, usage error, no tests collected), or the command
+#      line was bad. A caller that treats 1 as "fix the change" and 2 as
+#      "fix the environment" can rely on this.
 #
 # ci-live.sh --daemon <url> [--token-env NAME] [--instance PATH
 #                            [--allow-instance-writes]] [--expect-sha SHA]
@@ -211,6 +212,32 @@ if missing:
         "TRAC_USERNAME_2/TRAC_PASSWORD_2 is a second real Trac account "
         "(ticket #102's multi-identity live test writes as it). The live "
         "suite was NOT run -- this is not a passing result.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+# A `pass:<entry>` value names an entry in a password store. A wrapper
+# resolves it and exports the real value, which beats .env above. Without
+# that wrapper the text itself would go to Trac as the password, and the 401
+# reads like a wrong password (Trac #356). A real password that starts with
+# `pass:` is refused too, an accepted limit, so names only, never the value.
+unresolved = [
+    name for name in REQUIRED if os.environ[name].startswith("pass:")
+]
+
+if unresolved:
+    print("")
+    print(
+        "ERROR: live Trac credentials are unresolved references "
+        "(`pass:<entry>`), not values.",
+        file=sys.stderr,
+    )
+    print("Unresolved: " + ", ".join(unresolved), file=sys.stderr)
+    print("", file=sys.stderr)
+    print(
+        "Start this script through the program that resolves them into the "
+        "environment, or set the values themselves. The live suite was NOT "
+        "run -- this is not a passing result.",
         file=sys.stderr,
     )
     sys.exit(2)
