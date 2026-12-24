@@ -391,32 +391,43 @@ def test_a_tag_that_occurs_in_the_document_is_replaced(monkeypatch):
 
 # -- A label that is no reference label (#336) ------------------------------
 #
-# A label holding a stashed span never resolved (each span has its own
-# number), and `^` opens a footnote, so neither is read as a definition:
-# the text stays.
+# `^` opens a footnote, so such a line is not read as a definition and the
+# text stays.
+@pytest.mark.parametrize(
+    "markdown, expected",
+    [
+        ('[^1]: see "a `b`"\n\nx', '[!^1]: see "a `b`"\n\nx'),
+        ("[^1]: <`cmd`>\n\nx", "[!^1]: <`cmd`>\n\nx"),
+        ('[^1]: see "a b"\n\nx', '[!^1]: see "a b"\n\nx'),
+        ("[^`a`]: /y\n\nx", "[!^`a`]: /y\n\nx"),
+    ],
+)
+def test_a_line_with_such_a_label_stays_as_text(markdown, expected):
+    assert markdown_to_tracwiki(markdown) == expected
+
+
+# These stayed as text until #342: a label is compared as typed now.
 @pytest.mark.parametrize(
     "markdown, expected",
     [
         (
             '[`a`]: https://e.com/doc "The `a` function"\n\n'
             "See [`a`] and [text][`a`].",
-            '[`a`]: https://e.com/doc "The `a` function"\n\n'
-            "See [`a`] and [text][`a`].",
+            "See [https://e.com/doc `a`] and [https://e.com/doc text].",
         ),
         (
             "[`cfg`]: <https://e.com/`cfg`>\n\nSee [`cfg`].",
-            "[`cfg`]: <https://e.com/`cfg`>\n\nSee [`cfg`].",
+            "See [https://e.com/%60cfg%60 `cfg`].",
         ),
         (
             '[`a`]: https://e.com/doc "a y"\n\nSee [`a`].',
-            '[`a`]: https://e.com/doc "a y"\n\nSee [`a`].',
+            "See [https://e.com/doc `a`].",
         ),
-        ('[^1]: see "a `b`"\n\nx', '[!^1]: see "a `b`"\n\nx'),
-        ("[^1]: <`cmd`>\n\nx", "[!^1]: <`cmd`>\n\nx"),
-        ('[^1]: see "a b"\n\nx', '[!^1]: see "a b"\n\nx'),
     ],
 )
-def test_a_line_with_such_a_label_stays_as_text(markdown, expected):
+def test_a_code_span_label_with_a_stashed_tail_resolves(
+    markdown, expected
+):
     assert markdown_to_tracwiki(markdown) == expected
 
 

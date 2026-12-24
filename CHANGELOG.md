@@ -39,6 +39,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **A reference link whose label holds a code span (``[`cfg`][]``, ``[`cfg`]``, ``[text][`cfg`]``) is converted instead of staying as typed, 1 of 2,711 real Markdown files searched had it (Trac /trac_mcp_server #342).**
+  - **Labels**: a definition and a reference are matched by the label as typed, ignoring case and runs of whitespace as for any other label. ``[``a``]`` and ``[`a`]`` are two labels.
+  - **Definition line**: like any other definition it is no longer part of the output, also when nothing refers to it. A line that defines nothing as typed, such as ``[`a]b`]: URL``, stays as text.
+  - **Tests**: `tests/test_converter_code_span_ref_label.py`, seen failing first.
 - **A `!` next to bold or italic no longer escapes the emphasis token (`**Warning!** text` left the bold running on), 11 of 2,711 real Markdown files searched had it (Trac /trac_mcp_server #335).**
   - **Form**: a `!` directly before an emphasis token is written `[[span(!)]]`, a run of them in one macro: `**Warning!**` is `'''Warning[[span(!)]]'''`.
   - **Kept**: after a word holding a `:` (a link or URL, which would swallow the macro) or after a `[`, the `!` stays as it was, now with a warning.
