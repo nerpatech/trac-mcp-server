@@ -49,6 +49,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **The linear-growth tests no longer fail now and then on a busy host (Trac /trac_mcp_server #358).** The small input's run is 8 times shorter than the full-size one, so it could fall whole in a fast spell of the CPU, and linear code then read 17.0x or 16.4x against a limit of 16x. A ratio over the limit is now measured again over five pairs of equally long windows, and the median pair decides. A passing case costs what it did before.
+  - **Tests**: a linear case with lucky small runs, seen failing with the old helper; a confirmed ratio; no second measurement over the CPU ceiling. In 1363 runs of the `pipes` case on a busy host, 25 read over the limit at first and none failed; a quadratic term added to its scanner still fails.
 - **Six small defects: an unset milestone date, section search, the image health check, a lost write reply, missing images in an export and the type check of `scripts/` (Trac /trac_mcp_server #354).**
   - **`milestone_get`**: an unset `due` is now `null` in the structured result, as `completed` is. The text still says `(Not set)`.
   - **`wiki_search`**: a heading inside a `div`, `rtl`, `td`, `th`, `tr` or `table` block starts a section, as Trac renders it. A heading with no text does not, and a piece left holding only block markers is not a section.

@@ -53,8 +53,9 @@ from trac_mcp_server.preview.live import RenderedSection
 
 FULL_SIZE = 64 * 1024
 
-# The small inputs take a few milliseconds, so on a busy host a minimum
-# of 3 runs read 17x once for a linear case; 7 runs do not.
+# On a busy host a minimum of 3 runs read 17x once for a linear case, and one
+# of 7 runs read 16.4x: `_growth` measures a ratio over the limit again before
+# it counts (#358).
 REPEATS = 7
 
 HOSTILE_UNITS = {
