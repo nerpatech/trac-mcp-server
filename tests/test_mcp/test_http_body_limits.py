@@ -9,8 +9,10 @@ import base64
 import gc
 import http.client
 import json
+import threading
 import time
 import tracemalloc
+import types
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -241,7 +243,7 @@ def _held() -> bool:
         JSONRPCError: "error",
     }
     return any(
-        MARKER in str(getattr(o, fields[type(o)]))
+        MARKER in f"{getattr(o, 'id', '')}{getattr(o, fields[type(o)])}"
         for o in gc.get_objects()
         if type(o) in fields
     )
@@ -522,3 +524,147 @@ def test_a_stalled_body_for_an_unknown_session_is_not_accumulated():
         tracemalloc.stop()
     # At most the last chunk.
     assert held[0] < 2 * MIB
+
+
+def _until(done) -> bool:
+    deadline = time.monotonic() + 5
+    while not done():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def _handlers() -> int:
+    """How many large requests in a session are still served."""
+    gc.collect()
+    return sum(
+        1
+        for o in gc.get_objects()
+        if isinstance(o, types.CoroutineType)
+        and o.cr_code.co_name == "_handle_in_session"
+        and o.cr_frame is not None
+        and o.cr_frame.f_locals.get("answer_key") is not None
+    )
+
+
+@contextmanager
+def _clients_gone(count: int = 1, ids: object = LARGE):
+    """``count`` large calls of a slow tool, all with the id ``ids``,
+    whose clients leave while the tool runs. Yields ``(port, session,
+    release)``; the tool ends when ``release`` is set."""
+    release = threading.Event()
+    calls: list[None] = []
+    gone: list[None] = []
+
+    def slow(*args, **kwargs):
+        calls.append(None)
+        release.wait(30)
+        raise RuntimeError("no such page")
+
+    original = http_app._SessionManagerASGIApp.__call__
+
+    async def watching(self, scope, receive, send):
+        size = dict(scope["headers"]).get(b"content-length", 0)
+
+        async def watched():
+            message = await receive()
+            if (
+                message["type"] == "http.disconnect"
+                and int(size) > SMALL_LIMIT
+            ):
+                gone.append(None)
+            return message
+
+        await original(self, scope, watched, send)
+
+    call = rpc(
+        "tools/call",
+        {"name": "wiki_get", "arguments": {"page_name": "X" + LARGE}},
+        ids,
+    )
+    with pytest.MonkeyPatch.context() as patch, _serving() as served:
+        port, instances, _ = served
+        patch.setattr(
+            http_app._SessionManagerASGIApp, "__call__", watching
+        )
+        instances.get_client(None).get_wiki_page.side_effect = slow
+        _, session = open_session(port)
+        connections = []
+        try:
+            for number in range(count):
+                conn = http.client.HTTPConnection(
+                    "127.0.0.1", port, timeout=10
+                )
+                connections.append(conn)
+                conn.request(
+                    "POST",
+                    "/mcp",
+                    body=json.dumps(call),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json, text/event-stream",
+                        **session,
+                    },
+                )
+                assert _until(lambda n=number: len(calls) == n + 1)
+            for conn in connections:
+                conn.close()
+            assert _until(lambda: len(gone) == count)
+            # A round trip, so the server has acted on the disconnects.
+            assert _ping(port, session) == 200
+            yield port, session, release
+        finally:
+            release.set()
+
+
+def _transport_errors(caplog) -> list:
+    # The slow tool's own failure is logged by design.
+    return [
+        r
+        for r in caplog.records
+        if r.levelname == "ERROR"
+        and not r.name.startswith("trac_mcp_server.mcp.tools")
+    ]
+
+
+def test_a_late_answer_to_a_gone_client_is_not_held(caplog):
+    """Pins the SDK's private ``_request_streams``: without it nothing
+    waits, and the answer stays held."""
+    with _clients_gone() as (_, _, release):
+        release.set()
+        assert _freed()
+        assert _until(lambda: _handlers() == 0)
+    assert _transport_errors(caplog) == []
+
+
+def test_a_reused_id_leaves_no_request_waiting():
+    """The SDK never answers the earlier requests of a reused id."""
+    with _clients_gone(count=3, ids=7) as (_, _, release):
+        release.set()
+        assert _until(lambda: _handlers() == 0)
+
+
+def test_deleting_the_session_ends_the_wait(caplog):
+    with _clients_gone() as (port, session, _):
+        assert _handlers() == 1
+        status, _, _ = http_request(
+            port, headers=session, method="DELETE"
+        )
+        assert status == 200
+        assert _until(lambda: _handlers() == 0)
+    assert _transport_errors(caplog) == []
+
+
+@pytest.mark.parametrize("transport", [None, object()])
+def test_nothing_is_waited_for_without_the_streams(transport):
+    """A gone session, or an SDK without the private attribute."""
+    from trac_mcp_server.mcp.body_limits import _wait_for_answer
+
+    class Manager:
+        _server_instances = {"s": transport} if transport else {}
+
+    scope = {"type": "http", "headers": [(b"mcp-session-id", b"s")]}
+    asyncio.run(
+        asyncio.wait_for(_wait_for_answer(Manager(), scope, 1), 1)
+    )

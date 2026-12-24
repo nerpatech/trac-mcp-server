@@ -25,13 +25,14 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
-from .protocol_gate import _is_initialize, handle_http
+from .protocol_gate import _is_initialize, _parse_object, handle_http
 
 logger = logging.getLogger(__name__)
 
 # This low because parsed JSON can take over 20 times its wire size.
 _SMALL_BODY_LIMIT = 16 * 1024
 _RELEASE_TIMEOUT = 5.0
+_ANSWER_POLL = 1.0
 
 
 def request_body_limit(max_inline_bytes: int) -> int:
@@ -127,15 +128,33 @@ async def _handle_in_session(
     first = await receive()
     body = first.get("body", b"")
     large = len(body) > _SMALL_BODY_LIMIT
-    if large and _is_initialize(body):
-        response = Response("Request body too large", status_code=413)
-        await response(scope, receive, send)
-        return
+    answer_key = None
+    if large:
+        message = _parse_object(body)
+        if _is_initialize(message):
+            response = Response(
+                "Request body too large", status_code=413
+            )
+            await response(scope, receive, send)
+            return
+        # Only a request is answered. A hash: the id can be megabytes.
+        if "method" in message and "id" in message:
+            answer_key = hash(str(message["id"]))
+        del message
     pending = [first]
     del first, body
 
     async def replay() -> Message:
-        return pending.pop() if pending else await receive()
+        if pending:
+            return pending.pop()
+        message = await receive()
+        if answer_key is not None and message["type"] == (
+            "http.disconnect"
+        ):
+            # Told now, the SDK would return before the answer exists,
+            # and the ping would not push that answer out.
+            await _wait_for_answer(session_manager, scope, answer_key)
+        return message
 
     try:
         await handle_http(session_manager, scope, replay, send)
@@ -143,6 +162,30 @@ async def _handle_in_session(
         if large:
             pending.clear()
             await _release_last_message(session_manager, scope)
+
+
+async def _wait_for_answer(
+    session_manager: StreamableHTTPSessionManager,
+    scope: Scope,
+    answer_key: int,
+) -> None:
+    """Wait while the session still has an answer stream for the id.
+
+    A reused id orphans the earlier request's stream, which is then never
+    answered, so waiting for the answer itself could last for ever.
+    """
+    session_id = Headers(scope=scope)["mcp-session-id"]
+    logger.debug(
+        "Waiting for the answer to a request whose client left"
+    )
+    while True:
+        transport = session_manager._server_instances.get(session_id)
+        # Private to the SDK; without it nothing is waited for. Pinned by
+        # test_a_late_answer_to_a_gone_client_is_not_held.
+        streams = getattr(transport, "_request_streams", {})
+        if not any(hash(key) == answer_key for key in streams):
+            return
+        await anyio.sleep(_ANSWER_POLL)
 
 
 async def _release_last_message(
