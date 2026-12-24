@@ -38,7 +38,9 @@ are the only place this project exercises the real Trac substrate, so run
 `ci-live.sh` too before deploying a change to a shared daemon. It needs
 `TRAC_URL`, `TRAC_USERNAME` and `TRAC_PASSWORD` (see `.env.example`), and
 without them it exits non-zero without running pytest — *not run* must not be
-able to look like *passed*.
+able to look like *passed*. An exported variable beats `.env`, so a wrapper can
+supply the passwords from a secret store; a value that is still a
+`pass:<entry>` reference is refused the same way.
 
 The live rows write only to the `/trac_test` instance: by default the one on
 `TRAC_URL`'s host and port. If that instance has its own origin, set

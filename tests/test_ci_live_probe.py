@@ -216,3 +216,57 @@ def test_an_interruption_without_collection_errors_stays_exit_2(layout):
     assert result.returncode == 2, (result.stdout, result.stderr)
     assert line in result.stdout
     assert "NOT run" in result.stderr
+
+
+def _reference_dotenv(layout):
+    """The enclosing ``.env``, its passwords replaced by references."""
+    tmp_path = layout[0]
+    text = _dotenv("http://fake.invalid")
+    text = text.replace("=p1\n", "=pass:store/entry-one\n")
+    text = text.replace("=p2\n", "=pass:store/entry-two\n")
+    (tmp_path / "parent" / ".env").write_text(text)
+
+
+def test_an_unresolved_reference_is_not_run(layout):
+    # A `pass:<entry>` value is a reference a wrapper resolves into the
+    # environment. Without the wrapper load_dotenv hands the text itself to
+    # Trac as the password, and the answer is a 401 that reads like a wrong
+    # password (Trac #356).
+    tmp_path, _child, script, env = layout
+    _reference_dotenv(layout)
+    result = _run(tmp_path, script, env)
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert (
+        "Unresolved: TRAC_PASSWORD, TRAC_PASSWORD_2\n" in result.stderr
+    )
+    assert "NOT run" in result.stderr
+    # The text after `pass:` could be a real password that starts that way.
+    assert "store/entry" not in result.stdout + result.stderr
+    assert "STUB-PYTEST-RAN" not in result.stdout
+
+
+def test_one_unresolved_reference_is_enough_to_stop(layout):
+    tmp_path, _child, script, env = layout
+    _reference_dotenv(layout)
+    result = _run(
+        tmp_path, script, {**env, "TRAC_PASSWORD": "resolved"}
+    )
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert "Unresolved: TRAC_PASSWORD_2\n" in result.stderr
+    assert "STUB-PYTEST-RAN" not in result.stdout
+
+
+def test_resolved_values_beat_the_references_and_reach_pytest(layout):
+    # What a wrapper does: the values are exported, .env keeps the text.
+    tmp_path, _child, script, env = layout
+    _reference_dotenv(layout)
+    (tmp_path / "bin" / "pytest").write_text(
+        '#!/bin/sh\necho "STUB-PYTEST-GOT $TRAC_PASSWORD $TRAC_PASSWORD_2"\n'
+    )
+    result = _run(
+        tmp_path,
+        script,
+        {**env, "TRAC_PASSWORD": "r1", "TRAC_PASSWORD_2": "r2"},
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "STUB-PYTEST-GOT r1 r2" in result.stdout
