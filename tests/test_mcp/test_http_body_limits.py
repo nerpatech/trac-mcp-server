@@ -1,14 +1,15 @@
 """Request body limits of the streamable HTTP endpoint (Trac
 /trac_mcp_server #355): 413 over ``max(4 MiB, 3 * max_inline_bytes + 1
 MiB)`` for a POST in an open session, 16 KiB for everything else and for
-``initialize``, and a session keeps no large message after answering it.
-An unknown session stays 404."""
+``initialize``; a session keeps no large message or answer; a request id
+in flight is refused; an unknown session stays 404."""
 
 import asyncio
 import base64
 import gc
 import http.client
 import json
+import socket
 import threading
 import time
 import tracemalloc
@@ -480,7 +481,7 @@ def test_an_unknown_session_over_the_overall_limit_is_413():
 
 
 def test_a_stalled_body_for_an_unknown_session_is_not_accumulated():
-    from trac_mcp_server.mcp.body_limits import handle_limited
+    from trac_mcp_server.mcp.body_limits import BodyLimiter
 
     class Manager:
         _server_instances: dict = {}
@@ -515,7 +516,8 @@ def test_a_stalled_body_for_an_unknown_session_is_not_accumulated():
             "method": "POST",
             "headers": [(b"mcp-session-id", b"made-up")],
         }
-        await handle_limited(Manager(), 16 * MIB, scope, receive, send)
+        limiter = BodyLimiter(Manager(), 16 * MIB)
+        await limiter.handle(scope, receive, send)
 
     tracemalloc.start()
     try:
@@ -535,8 +537,21 @@ def _until(done) -> bool:
     return True
 
 
+def _in_flight() -> int:
+    """How many request ids are in use, in every app of this process."""
+    from trac_mcp_server.mcp import body_limits
+
+    limiter = getattr(body_limits, "BodyLimiter", ())
+    gc.collect()
+    return sum(
+        len(o._in_flight)
+        for o in gc.get_objects()
+        if isinstance(o, limiter)
+    )
+
+
 def _handlers() -> int:
-    """How many large requests in a session are still served."""
+    """How many requests in a session are still served."""
     gc.collect()
     return sum(
         1
@@ -544,7 +559,6 @@ def _handlers() -> int:
         if isinstance(o, types.CoroutineType)
         and o.cr_code.co_name == "_handle_in_session"
         and o.cr_frame is not None
-        and o.cr_frame.f_locals.get("answer_key") is not None
     )
 
 
@@ -629,42 +643,210 @@ def _transport_errors(caplog) -> list:
 
 
 def test_a_late_answer_to_a_gone_client_is_not_held(caplog):
-    """Pins the SDK's private ``_request_streams``: without it nothing
-    waits, and the answer stays held."""
     with _clients_gone() as (_, _, release):
         release.set()
         assert _freed()
         assert _until(lambda: _handlers() == 0)
+        assert _in_flight() == 0
     assert _transport_errors(caplog) == []
-
-
-def test_a_reused_id_leaves_no_request_waiting():
-    """The SDK never answers the earlier requests of a reused id."""
-    with _clients_gone(count=3, ids=7) as (_, _, release):
-        release.set()
-        assert _until(lambda: _handlers() == 0)
 
 
 def test_deleting_the_session_ends_the_wait(caplog):
     with _clients_gone() as (port, session, _):
-        assert _handlers() == 1
+        assert _until(lambda: _in_flight() == 1)
         status, _, _ = http_request(
             port, headers=session, method="DELETE"
         )
         assert status == 200
         assert _until(lambda: _handlers() == 0)
+        assert _in_flight() == 0
     assert _transport_errors(caplog) == []
 
 
-@pytest.mark.parametrize("transport", [None, object()])
-def test_nothing_is_waited_for_without_the_streams(transport):
-    """A gone session, or an SDK without the private attribute."""
-    from trac_mcp_server.mcp.body_limits import _wait_for_answer
+def _cancel(port: int, session: dict, request_id: object) -> None:
+    message = {
+        "jsonrpc": "2.0",
+        "method": "notifications/cancelled",
+        "params": {"requestId": request_id},
+    }
+    assert http_request(port, message, session)[0] == 202
 
-    class Manager:
-        _server_instances = {"s": transport} if transport else {}
 
-    scope = {"type": "http", "headers": [(b"mcp-session-id", b"s")]}
-    asyncio.run(
-        asyncio.wait_for(_wait_for_answer(Manager(), scope, 1), 1)
+@pytest.mark.parametrize("request_id", [7, LARGE], ids=["7", "large"])
+def test_cancelling_the_request_ends_the_wait(caplog, request_id):
+    with _clients_gone(ids=request_id) as (port, session, _):
+        assert _until(lambda: _in_flight() == 1)
+        _cancel(port, session, request_id)
+        # The tool still runs.
+        assert _until(lambda: _handlers() == 0)
+        assert _in_flight() == 0
+        assert _freed()
+        status, _, answer = http_request(
+            port, rpc("ping", request_id=request_id), session
+        )
+        assert (status, answer["result"]) == (200, {})
+    assert _transport_errors(caplog) == []
+
+
+@contextmanager
+def _slow_tool(max_inline_bytes: int = TINY_INLINE):
+    """``wiki_get`` of page ``N`` waits for ``release[N]`` and returns its
+    ``content[N]``. Yields ``(port, session, calls, release, content)``."""
+    release = {name: threading.Event() for name in "ab"}
+    content = {name: f"= {name} =\n" for name in "ab"}
+    calls: list[str] = []
+
+    def get_wiki_page(name, *args, **kwargs):
+        calls.append(name)
+        release[name].wait(30)
+        return content[name]
+
+    with _serving(max_inline_bytes) as (port, instances, _):
+        client = instances.get_client(None)
+        client.get_wiki_page.side_effect = get_wiki_page
+        _, session = open_session(port)
+        try:
+            yield port, session, calls, release, content
+        finally:
+            for event in release.values():
+                event.set()
+
+
+def _wiki_get(page: str, request_id: object = 7, pad: str = "") -> dict:
+    arguments = {"page_name": page}
+    params = {"name": "wiki_get", "arguments": arguments}
+    if pad:
+        params["_meta"] = {"x": pad}
+    return rpc("tools/call", params, request_id)
+
+
+def _send(port: int, session: dict, message: dict):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request(
+        "POST",
+        "/mcp",
+        body=json.dumps(message),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **session,
+        },
     )
+    return conn
+
+
+def _answer_of(conn) -> str:
+    try:
+        return conn.getresponse().read().decode()
+    finally:
+        conn.close()
+
+
+IN_USE = "Bad Request: Request id is already in use in this session"
+
+
+@pytest.mark.parametrize("second", [7, "7"], ids=["int", "str"])
+def test_a_request_id_in_flight_is_400(second):
+    with _slow_tool() as (port, session, calls, release, _):
+        first = _send(port, session, _wiki_get("a"))
+        assert _until(lambda: calls)
+        status, headers, answer = http_request(
+            port, rpc("ping", request_id=second), session
+        )
+        assert status == 400, answer
+        assert answer["error"]["message"] == IN_USE
+        assert headers["mcp-session-id"] == session["mcp-session-id"]
+        # Another session has its own ids.
+        _, other = open_session(port)
+        assert (
+            http_request(port, rpc("ping", request_id=7), other)[0]
+            == 200
+        )
+        release["a"].set()
+        assert '"id":7,"result"' in _answer_of(first)
+        # Each response is read to its end: the id is free by then.
+        for _ in range(20):
+            again = _send(port, session, rpc("ping", request_id=7))
+            assert '"id":7,"result"' in _answer_of(again)
+        assert _until(lambda: _in_flight() == 0)
+
+
+def test_a_reused_id_does_not_strand_a_large_answer():
+    """A large slow request, its client gone, then its id again."""
+    with _slow_tool() as (port, session, calls, release, content):
+        content["a"] = LARGE
+        first = _send(port, session, _wiki_get("a", pad=LARGE))
+        assert _until(lambda: calls)
+        http_request(port, rpc("ping", request_id=7), session)
+        first.close()
+        _ping(port, session)
+        release["a"].set()
+        assert _until(lambda: _handlers() == 0)
+        assert _freed()
+        assert _in_flight() == 0
+
+
+def test_a_reused_id_behind_a_small_request_strands_nothing():
+    """A small slow request, its client gone, then a large one with its
+    id, gone too."""
+    with _slow_tool() as (port, session, calls, release, content):
+        content["b"] = LARGE
+        first = _send(port, session, _wiki_get("a"))
+        assert _until(lambda: calls)
+        first.close()
+        second = _send(port, session, _wiki_get("b", pad=LARGE))
+        time.sleep(0.3)
+        second.close()
+        _ping(port, session)
+        release["a"].set()
+        time.sleep(0.3)
+        release["b"].set()
+        assert _until(lambda: _handlers() == 0)
+        assert _freed()
+        assert _in_flight() == 0
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["stays", "gone"])
+def test_a_large_answer_to_a_small_request_is_not_held(gone):
+    with _slow_tool() as (port, session, calls, release, content):
+        content["a"] = LARGE
+        conn = _send(port, session, _wiki_get("a"))
+        assert _until(lambda: calls)
+        if gone:
+            conn.close()
+            _ping(port, session)
+        release["a"].set()
+        if not gone:
+            assert MARKER in _answer_of(conn)
+        assert _until(lambda: _handlers() == 0)
+        assert _freed()
+        assert _in_flight() == 0
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        b"",
+        b'{"jsonrpc":"2.0",',
+        b'{"jsonrpc":"2.0","method":"ping","id":1}',
+    ],
+    ids=["nothing", "half", "parsable"],
+)
+def test_a_body_cut_by_a_disconnect_does_not_wait(start):
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        head = (
+            "POST /mcp HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            "Content-Type: application/json\r\n"
+            "Accept: application/json, text/event-stream\r\n"
+            "Content-Length: 1000\r\n"
+            + "".join(f"{k}: {v}\r\n" for k, v in session.items())
+            + "\r\n"
+        )
+        with socket.create_connection(("127.0.0.1", port)) as sock:
+            sock.sendall(head.encode() + start)
+            time.sleep(0.2)
+        time.sleep(0.2)
+        assert _until(lambda: _handlers() == 0)
+        assert _until(lambda: _in_flight() == 0)

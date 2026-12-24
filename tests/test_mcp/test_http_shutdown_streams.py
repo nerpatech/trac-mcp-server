@@ -465,7 +465,7 @@ async def test_sigterm_is_prompt_while_a_gone_client_is_waited_for(
             ) as response:
                 assert response.status_code == 200
         deadline = time.monotonic() + 10
-        while "Waiting for the answer" not in log_path.read_text():
+        while "waiting for an answer" not in log_path.read_text():
             assert time.monotonic() < deadline, log_path.read_text()
             await asyncio.sleep(0.05)
         stopped = time.monotonic()

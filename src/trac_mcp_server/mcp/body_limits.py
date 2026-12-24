@@ -4,8 +4,13 @@
 Only a POST in an open session may be large, ``initialize`` excepted.
 Two loops of the SDK hold a session's last item until the next one
 arrives: the read loop its last message, the answer router its last
-answer (which may repeat a large part of the request). So after a large
-request this server sends a ping itself, which passes through both.
+answer. So after a large request or answer this server sends a ping
+itself, which passes through both.
+
+For the ping to follow the answer, the SDK is not told that a client
+left, and it then finishes each request: on the answer, on
+``notifications/cancelled``, or when the session ends. That needs ids
+unique among a session's requests in flight, so a reused one is 400.
 """
 
 import json
@@ -25,14 +30,18 @@ from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
-from .protocol_gate import _is_initialize, _parse_object, handle_http
+from .protocol_gate import (
+    _error,
+    _is_initialize,
+    _parse_object,
+    handle_http,
+)
 
 logger = logging.getLogger(__name__)
 
 # This low because parsed JSON can take over 20 times its wire size.
 _SMALL_BODY_LIMIT = 16 * 1024
 _RELEASE_TIMEOUT = 5.0
-_ANSWER_POLL = 1.0
 
 
 def request_body_limit(max_inline_bytes: int) -> int:
@@ -48,32 +57,129 @@ def request_body_limit(max_inline_bytes: int) -> int:
     )
 
 
-async def handle_limited(
-    session_manager: StreamableHTTPSessionManager,
-    max_body_size: int,
-    scope: Scope,
-    receive: Receive,
-    send: Send,
-) -> None:
-    """``handle_http`` behind the body limits; over one is 413.
+class BodyLimiter:
+    """``handle_http`` behind the body limits, for one app."""
 
-    Outside ``handle_http``, which reads the body itself for some
-    requests. Call this behind authentication.
-    """
-    app = partial(handle_http, session_manager)
-    limit = _SMALL_BODY_LIMIT
-    session_id = Headers(scope=scope).get("mcp-session-id")
-    if session_id is not None:
-        # No public accessor, as in ``protocol_gate.handle_http``.
-        if session_id not in session_manager._server_instances:
-            await _handle_unknown_session(
-                session_manager, max_body_size, scope, receive, send
+    def __init__(
+        self,
+        session_manager: StreamableHTTPSessionManager,
+        max_body_size: int,
+    ) -> None:
+        self._session_manager = session_manager
+        self._max_body_size = max_body_size
+        # (session id, hash of str(id)) of each request being served: the
+        # SDK keys its answer streams by str(id), which can be megabytes.
+        self._in_flight: set[tuple[str, int]] = set()
+
+    async def handle(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        """A body over its limit is 413.
+
+        Outside ``handle_http``, which reads the body itself for some
+        requests. Call this behind authentication.
+        """
+        app = partial(handle_http, self._session_manager)
+        limit = _SMALL_BODY_LIMIT
+        session_id = Headers(scope=scope).get("mcp-session-id")
+        if session_id is not None:
+            # No public accessor, as in ``protocol_gate.handle_http``.
+            if (
+                session_id
+                not in self._session_manager._server_instances
+            ):
+                await _handle_unknown_session(
+                    self._session_manager,
+                    self._max_body_size,
+                    scope,
+                    receive,
+                    send,
+                )
+                return
+            if scope["method"] == "POST":
+                app = partial(self._handle_in_session, session_id)
+                limit = self._max_body_size
+        await RequestBodyLimitMiddleware(app, limit)(
+            scope, receive, send
+        )
+
+    async def _handle_in_session(
+        self,
+        session_id: str,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+    ) -> None:
+        # The limit middleware hands over the whole body as one message.
+        first = await receive()
+        body = first.get("body", b"")
+        large = len(body) > _SMALL_BODY_LIMIT
+        whole = not first.get("more_body", False)
+        message = _parse_object(body)
+        if large and _is_initialize(message):
+            response = Response(
+                "Request body too large", status_code=413
             )
+            await response(scope, receive, send)
             return
-        if scope["method"] == "POST":
-            app = partial(_handle_in_session, session_manager)
-            limit = max_body_size
-    await RequestBodyLimitMiddleware(app, limit)(scope, receive, send)
+        key = None
+        if "method" in message and "id" in message:
+            key = (session_id, hash(str(message["id"])))
+        del message
+        if key is not None:
+            # No await between the check and the add.
+            if key in self._in_flight:
+                response = _error(
+                    "Bad Request: Request id is already in use in this "
+                    "session",
+                    400,
+                    session_id,
+                )
+                await response(scope, receive, send)
+                return
+            self._in_flight.add(key)
+        pending = [first]
+        del first, body
+        answered = 0
+
+        async def replay() -> Message:
+            if pending:
+                return pending.pop()
+            message = await receive()
+            if whole and message["type"] == "http.disconnect":
+                # Told of it, the SDK would return before the answer
+                # exists, and the ping would not push that answer out.
+                logger.debug("A client left; waiting for an answer")
+                await anyio.sleep_forever()
+            return message
+
+        def free_id() -> None:
+            nonlocal key
+            if key is not None:
+                self._in_flight.discard(key)
+                key = None
+
+        async def counting_send(message: Message) -> None:
+            nonlocal answered
+            answered += len(message.get("body", b""))
+            if message["type"] == "http.response.body" and not (
+                message.get("more_body", False)
+            ):
+                # Before the client can see the response end.
+                free_id()
+            await send(message)
+
+        try:
+            await handle_http(
+                self._session_manager, scope, replay, counting_send
+            )
+        finally:
+            free_id()
+            if large or answered > _SMALL_BODY_LIMIT:
+                pending.clear()
+                await _release_last_message(
+                    self._session_manager, scope
+                )
 
 
 async def _handle_unknown_session(
@@ -118,81 +224,11 @@ def _without_body_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
     ]
 
 
-async def _handle_in_session(
-    session_manager: StreamableHTTPSessionManager,
-    scope: Scope,
-    receive: Receive,
-    send: Send,
-) -> None:
-    # The limit middleware hands over the whole body as one message.
-    first = await receive()
-    body = first.get("body", b"")
-    large = len(body) > _SMALL_BODY_LIMIT
-    answer_key = None
-    if large:
-        message = _parse_object(body)
-        if _is_initialize(message):
-            response = Response(
-                "Request body too large", status_code=413
-            )
-            await response(scope, receive, send)
-            return
-        # Only a request is answered. A hash: the id can be megabytes.
-        if "method" in message and "id" in message:
-            answer_key = hash(str(message["id"]))
-        del message
-    pending = [first]
-    del first, body
-
-    async def replay() -> Message:
-        if pending:
-            return pending.pop()
-        message = await receive()
-        if answer_key is not None and message["type"] == (
-            "http.disconnect"
-        ):
-            # Told now, the SDK would return before the answer exists,
-            # and the ping would not push that answer out.
-            await _wait_for_answer(session_manager, scope, answer_key)
-        return message
-
-    try:
-        await handle_http(session_manager, scope, replay, send)
-    finally:
-        if large:
-            pending.clear()
-            await _release_last_message(session_manager, scope)
-
-
-async def _wait_for_answer(
-    session_manager: StreamableHTTPSessionManager,
-    scope: Scope,
-    answer_key: int,
-) -> None:
-    """Wait while the session still has an answer stream for the id.
-
-    A reused id orphans the earlier request's stream, which is then never
-    answered, so waiting for the answer itself could last for ever.
-    """
-    session_id = Headers(scope=scope)["mcp-session-id"]
-    logger.debug(
-        "Waiting for the answer to a request whose client left"
-    )
-    while True:
-        transport = session_manager._server_instances.get(session_id)
-        # Private to the SDK; without it nothing is waited for. Pinned by
-        # test_a_late_answer_to_a_gone_client_is_not_held.
-        streams = getattr(transport, "_request_streams", {})
-        if not any(hash(key) == answer_key for key in streams):
-            return
-        await anyio.sleep(_ANSWER_POLL)
-
-
 async def _release_last_message(
     session_manager: StreamableHTTPSessionManager, scope: Scope
 ) -> None:
-    """Ping the session, so that its read and answer loops drop the large
-    message and its answer. The response is discarded."""
+    """Ping the session, so that its read and answer loops drop what they
+    hold. The response is discarded."""
     # The id keys the response stream, so it must differ from every id
     # in flight.
     ping = json.dumps(
@@ -227,5 +263,5 @@ async def _release_last_message(
             )
     except Exception:
         logger.warning(
-            "Could not release a session's large message", exc_info=True
+            "Could not release a session's last message", exc_info=True
         )
