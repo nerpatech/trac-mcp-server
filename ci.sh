@@ -102,9 +102,8 @@ step ruff ruff format --check src/ tests/ scripts/ plugins/
 
 echo ""
 echo "=== Type check ==="
-# src/ plus scripts/check_env.py, zero errors (Trac #236, #279): pyright
-# exits non-zero on any error, so there is no baseline to keep. The other
-# scripts/ files have errors of their own and are not checked yet.
+# src/ and scripts/, zero errors (Trac #236, #279, #354): pyright exits
+# non-zero on any error, so there is no baseline to keep.
 # --pythonpath names the interpreter that has the dependencies (the venv
 # first on PATH here, setup-python's in Actions). pyrightconfig.json does
 # set venvPath/venv, to ".venv" in the checkout, but that is only the
@@ -113,7 +112,7 @@ echo "=== Type check ==="
 # only prints "venv .venv subdirectory not found". The ignore-warnings
 # variable stops the pip wrapper's newer-version check calling PyPI, which
 # this script must not need.
-step pyright env PYRIGHT_PYTHON_IGNORE_WARNINGS=1 pyright --pythonpath "$(command -v python)" src/ scripts/check_env.py
+step pyright env PYRIGHT_PYTHON_IGNORE_WARNINGS=1 pyright --pythonpath "$(command -v python)" src/ scripts/
 
 echo ""
 echo "=== Unit Tests (no credentials, like GitHub Actions) ==="
