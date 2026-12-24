@@ -61,6 +61,11 @@ _SESSION_IDLE_TIMEOUT = 24 * 60 * 60
 _OIDC_SESSION_IDLE_TIMEOUT = 30 * 60
 _MAX_SESSIONS = 10_000
 
+# Seconds uvicorn waits for open requests at shutdown when 2026-07-28 is
+# served: nothing else cuts a running call there, so without a bound the
+# daemon, and whatever stops it, waits as long as the call takes.
+_MODERN_SHUTDOWN_TIMEOUT = 10
+
 
 class BearerAuthMiddleware:
     """Pure-ASGI middleware requiring ``Authorization: Bearer <token>``.
@@ -536,5 +541,11 @@ async def run_http(
         host=server_config.host,
         port=server_config.port,
         log_config=None,
+        # None is uvicorn's default: no bound.
+        timeout_graceful_shutdown=(
+            _MODERN_SHUTDOWN_TIMEOUT
+            if server_config.modern_protocol
+            else None
+        ),
     )
     await uvicorn.Server(uvicorn_config).serve()

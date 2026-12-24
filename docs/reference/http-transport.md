@@ -33,6 +33,7 @@ On 2026-07-28 over http:
 - **No session.** There is no `initialize` and no `Mcp-Session-Id` (one that is sent is ignored), and every request is a `POST` of its own with its own token. The session limits above (idle timeout, 10,000 sessions) do not apply to it. `GET` and `DELETE` have nothing to act on.
 - **Body limit.** A `POST` whose `MCP-Protocol-Version` header is `2026-07-28` and that has an `Mcp-Method` header, as the protocol requires, has the large limit of a `POST` in a session (16 MiB with the default setting). Every other request without a session, one naming an unknown version included, is still limited to 16 KiB.
 - **Closing the connection does not stop a call.** A client cancels on this protocol by closing the response stream, which the server cannot tell from a lost connection, so a running call runs to its end, a batch included. (Over stdio `notifications/cancelled` stops a call on both protocols.)
+- **Shutdown is bounded.** Nothing else cuts a running call when the server is stopped, so with the setting on it waits at most 10 s for open requests (those of the older protocol too), then exits. A call still running then gets a dropped or unfinished response, never a result, and what it was writing may be partly stored. With the setting off shutdown is as before.
 
 The [`trac-mcp` CLI](cli.md#trac-mcp) always uses the older protocol, whatever the setting.
 
