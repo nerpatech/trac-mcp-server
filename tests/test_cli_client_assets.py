@@ -1216,3 +1216,32 @@ def test_live_wiki_pull_assets_saves_the_attachment_and_relinks(
                     {"page_name": page, "instance": "/trac_test"},
                 )
             )
+
+
+def test_a_placeholder_is_warned_on_a_page_with_no_attachment(
+    tmp_path, capsys
+):
+    """Trac /trac_mcp_server #354."""
+    holder = f"{BASE}/chrome/common/attachment.png"
+
+    class _Gone(AttachedTrac):
+        def get_wiki_page_html(self, name, version=None):
+            return (
+                f'<p><img src="{holder}" '
+                "alt='No image \"gone.png\"' /></p>\n"
+            )
+
+    out = tmp_path / "p.md"
+    img = tmp_path / "img"
+    trac = _Gone()
+    with _served(trac) as url:
+        rc = _cli(url, "wiki-pull", "P", str(out), "--assets", str(img))
+    assert rc == cli.EXIT_OK
+    assert trac.fetched == []
+    assert holder in out.read_text()
+    err = capsys.readouterr().err
+    assert (
+        "trac-mcp: warning: 1 image on the page names an attachment"
+        in err
+    )
+    assert "(0 unchanged, 0 missing)" in err

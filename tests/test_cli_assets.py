@@ -1454,3 +1454,70 @@ def test_an_autolink_label_renders_as_the_file_name(name):
     (label,) = re.findall(r"<a href=\"[^\"]*\">(.*)</a>", html_out)
     assert htmllib.unescape(label) == name
     assert label == htmllib.escape(name, quote=False)
+
+
+# --- the placeholder of a missing image (#354) ---------------------------
+
+_HOLDER = "https://trac.example.org/bcs/chrome/common/attachment.png"
+_ELSEWHERE = (
+    "https://trac.example.org/other/chrome/common/attachment.png"
+)
+
+_PLACEHOLDERS = {
+    "markdown": (
+        f"![No image]({_HOLDER} 'x')\n\n"
+        f'<img src="{_HOLDER}" alt="y">\n\n'
+        f"`![code]({_HOLDER})`\n\n"
+        f"![other]({_ELSEWHERE})\n"
+    ),
+    "html": (
+        f'<img src="{_HOLDER}" alt=\'No image "a"\'>\n'
+        f'<img src="{_HOLDER}">\n'
+        f'<code><img src="{_HOLDER}"></code>\n'
+        f'<img src="{_ELSEWHERE}">\n'
+    ),
+}
+
+
+def _placeholder_warnings(plan):
+    return [w for w in plan.warnings if "placeholder" in w]
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "html"])
+def test_placeholders_of_missing_images_are_counted_and_warned(fmt):
+    text = _PLACEHOLDERS[fmt]
+    scan = assets.scan_text(text, INST, fmt)
+    assert scan.placeholders == 2
+    assert (scan.refs, scan.hits, scan.unmatched) == ((), (), 0)
+    plan = _plan(text, fmt=fmt)
+    assert plan.text == text
+    assert plan.missing == []
+    assert _placeholder_warnings(plan) == [
+        "2 images on the page name an attachment that does not exist: "
+        "Trac shows its placeholder icon "
+        "(…/chrome/common/attachment.png) instead; left as they are"
+    ]
+
+
+def test_one_placeholder_is_singular():
+    plan = _plan(f"![No image]({_HOLDER})\n")
+    assert _placeholder_warnings(plan) == [
+        "1 image on the page names an attachment that does not exist: "
+        "Trac shows its placeholder icon "
+        "(…/chrome/common/attachment.png) instead; left as it is"
+    ]
+
+
+@pytest.mark.parametrize(
+    "url, count",
+    [
+        ("/chrome/common/attachment.png", 1),
+        ("http://h/chrome/common/attachment.png", 1),
+        ("http://elsewhere/chrome/common/attachment.png", 0),
+        ("http://h/x/chrome/common/attachment.png", 0),
+        ("http://h/chrome/common/attachment.png?v=1", 0),
+    ],
+)
+def test_placeholder_of_an_instance_at_the_root(url, count):
+    scan = assets.scan_text(f"![i]({url})\n", "http://h")
+    assert scan.placeholders == count
