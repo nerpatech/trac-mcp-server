@@ -9,7 +9,6 @@ HTTP-specific imports and complexity.
 import contextlib
 import logging
 import secrets
-import sys
 import time
 from collections.abc import AsyncIterator
 
@@ -31,13 +30,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .. import version as _version
 from ..config_schema import ServerConfig
 from ..instances import IDENTITIES_CONFIGURED_STATE, Identity
+from .body_limits import BodyLimiter, request_body_limit
 from .oidc import (
     _OIDC_EXPIRY_LEEWAY_SECONDS,  # noqa: F401  (re-exported; tests import it from here)
     _bearer_token_exp,
     _exp_has_passed,
     extract_bearer_token,
 )
-from .protocol_gate import handle_http
 
 # sse-starlette's shutdown flag. If a future release moves or drops
 # ``AppStatus`` the shutdown check below is treated as False, so the
@@ -356,9 +355,12 @@ class _SessionManagerASGIApp:
     """
 
     def __init__(
-        self, session_manager: StreamableHTTPSessionManager
+        self,
+        session_manager: StreamableHTTPSessionManager,
+        max_body_size: int = request_body_limit(0),
     ) -> None:
         self._session_manager = session_manager
+        self._limiter = BodyLimiter(session_manager, max_body_size)
 
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
@@ -384,9 +386,7 @@ class _SessionManagerASGIApp:
 
         # Behind the auth middlewares, so an unauthenticated request is
         # 401 whatever protocol it asks for.
-        await handle_http(
-            self._session_manager, scope, receive, tracking_send
-        )
+        await self._limiter.handle(scope, receive, tracking_send)
         if (
             scope.get("method") == "GET"
             and started
@@ -444,6 +444,7 @@ def build_http_app(
         if server_config.oidc_rpc_url
         else _SESSION_IDLE_TIMEOUT
     )
+    max_body_size = request_body_limit(server_config.max_inline_bytes)
     session_manager = StreamableHTTPSessionManager(
         app=mcp_server,
         json_response=False,
@@ -460,9 +461,9 @@ def build_http_app(
         # refused until those sessions idle out.
         session_idle_timeout=idle_timeout,
         max_sessions=_MAX_SESSIONS,
-        # The SDK would refuse a body over 4 MiB; attachments are
-        # uploaded inline as base64.
-        max_request_body_size=sys.maxsize,
+        # Not the SDK's 4 MiB: attachments are uploaded inline as
+        # base64. ``BodyLimiter`` sets the smaller limits.
+        max_request_body_size=max_body_size,
     )
 
     @contextlib.asynccontextmanager
@@ -484,7 +485,9 @@ def build_http_app(
             Route("/healthz", _healthz, methods=["GET"]),
             Route(
                 server_config.path,
-                endpoint=_SessionManagerASGIApp(session_manager),
+                endpoint=_SessionManagerASGIApp(
+                    session_manager, max_body_size
+                ),
             ),
         ],
         middleware=[

@@ -78,16 +78,17 @@ def _error(
     )
 
 
-def _is_initialize(body: bytes) -> bool:
+def _parse_object(body: bytes) -> dict[str, Any]:
+    """The JSON object in ``body``, or ``{}``."""
     try:
         message = json.loads(body)
     except (ValueError, RecursionError):
-        return False
-    return (
-        isinstance(message, dict)
-        and message.get("method") == "initialize"
-        and "id" in message
-    )
+        return {}
+    return message if isinstance(message, dict) else {}
+
+
+def _is_initialize(message: dict[str, Any]) -> bool:
+    return message.get("method") == "initialize" and "id" in message
 
 
 async def handle_http(
@@ -133,7 +134,7 @@ async def handle_http(
 
     if request.method == "POST":
         body = await request.body()
-        if _is_initialize(body):
+        if _is_initialize(_parse_object(body)):
             stripped = {
                 **scope,
                 "headers": [

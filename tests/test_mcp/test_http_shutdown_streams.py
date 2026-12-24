@@ -72,6 +72,10 @@ def should_exit(monkeypatch):
     return _set
 
 
+async def _receive() -> dict:
+    return {"type": "http.request", "body": b""}
+
+
 async def _drive(
     script, raises=None, scope_type="http", method="GET", send=None
 ) -> list[dict]:
@@ -80,13 +84,10 @@ async def _drive(
     async def record(message):
         recorded.append(message)
 
-    async def receive():  # pragma: no cover - never awaited
-        return {"type": "http.disconnect"}
-
     app = _SessionManagerASGIApp(_FakeSessionManager(script, raises))
     await app(
         {"type": scope_type, "method": method, "headers": []},
-        receive,
+        _receive,
         send or record,
     )
     return recorded
@@ -146,7 +147,7 @@ class TestCompletionOnShutdown:
         with pytest.raises(RuntimeError, match="x"):
             await app(
                 {"type": "http", "method": "GET", "headers": []},
-                None,
+                _receive,
                 send,
             )
         assert recorded == [_START, _chunk(True)]
@@ -217,6 +218,7 @@ from trac_mcp_server.mcp.http_app import run_http
 
 logging.basicConfig(level=logging.INFO, stream=sys.stdout)
 logging.getLogger("uvicorn").setLevel(logging.WARNING)
+logging.getLogger("trac_mcp_server.mcp.body_limits").setLevel("DEBUG")
 config = ServerConfig(
     transport="http", host="127.0.0.1", port=int(sys.argv[1]), path="/mcp"
 )
@@ -423,3 +425,57 @@ async def test_sigterm_leaves_an_aborted_post_as_an_error(tmp_path):
     assert get_ends == [None] * _N_STREAMS, get_ends
     assert isinstance(post_end, httpx2.HTTPError), (post_end, output)
     assert output.count(_RETURNED) == 1, output
+
+
+@_posix_only
+async def test_sigterm_is_prompt_while_a_gone_client_is_waited_for(
+    tmp_path,
+):
+    """Trac /trac_mcp_server #355: a large request whose client left is
+    still served; stopping the server cuts it."""
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    log_path = tmp_path / "server.log"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-c", _SERVER_SCRIPT, str(port)],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+    call = {
+        **_CALL,
+        "params": {
+            "name": "block",
+            "arguments": {"pad": "y" * (100 * 1024)},
+        },
+    }
+    try:
+        async with httpx2.AsyncClient(timeout=10) as client:
+            await _wait_healthy(client, base, proc)
+            session = await _open_session(client, f"{base}/mcp")
+            # Leaving the block closes the unfinished response.
+            async with client.stream(
+                "POST",
+                f"{base}/mcp",
+                json=call,
+                headers={**_ACCEPT, **session},
+            ) as response:
+                assert response.status_code == 200
+        deadline = time.monotonic() + 10
+        while "waiting for an answer" not in log_path.read_text():
+            assert time.monotonic() < deadline, log_path.read_text()
+            await asyncio.sleep(0.05)
+        stopped = time.monotonic()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=15)
+        assert time.monotonic() - stopped < 5
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+    output = log_path.read_text(errors="replace")
+    assert _SHUTTING_DOWN in output, output
+    assert "ERROR" not in output, output

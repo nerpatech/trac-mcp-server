@@ -2328,6 +2328,8 @@ def _describe(exc: BaseException) -> str:
             401: " -- the bearer token was missing or rejected",
             403: " -- the server or a proxy refused this client",
             404: " -- wrong URL path? (the endpoint is usually /mcp)",
+            413: " -- the request body is over the server's or a proxy's"
+            " limit (max_inline_bytes / client_max_body_size)",
         }.get(status, "")
         return f"HTTP {status} {exc.response.reason_phrase}{hint}"
     if isinstance(exc, httpx2.ConnectError):
@@ -2337,14 +2339,14 @@ def _describe(exc: BaseException) -> str:
 
 def _refused_before_processing(exc: BaseException) -> bool:
     """Whether ``exc`` is the server or a proxy refusing a request
-    outright (HTTP 401, 403 or 404), so the request was not processed and
+    outright (HTTP 401, 403, 404 or 413), so the request was not processed and
     nothing was stored. Any other failure, a 502 or 504 included, may
     follow the daemon having processed it."""
     import httpx2
 
     return isinstance(
         exc, httpx2.HTTPStatusError
-    ) and exc.response.status_code in (401, 403, 404)
+    ) and exc.response.status_code in (401, 403, 404, 413)
 
 
 def main(
