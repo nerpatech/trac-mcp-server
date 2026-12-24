@@ -117,6 +117,7 @@ trac-convert --version
 | `3` | Conversion error (exception raised inside the converter), or `--to-wiki` refusing a Markdown -> TracWiki conversion that would strip code-block indentation (Trac /trac_mcp_server #295); see [Indentation loss](#indentation-loss-in-code-blocks) |
 | `4` | Trac error (auth failure, network/timeout, permission denied, page not found, XML-RPC fault, SSL error) — emitted by `--check-trac`, `--from-wiki`, `--to-wiki`, and the rendering step of TracWiki -> Markdown. TracWiki -> Markdown with no Trac configured also exits `4`: the message says to set `TRAC_URL`, `TRAC_USERNAME`, `TRAC_PASSWORD` (or `.trac_mcp/config.yaml`) or pass `--trac-url`, and nothing is written to stdout. When the configuration exists but is invalid (a bad `TRAC_URL`), the message ends with a `  config error: <reason>` line, here and on `--from-wiki`'s "no Trac credentials found" message; when `--from auto` resolved the input to TracWiki, a last line says so and to pass `--from md` if it is Markdown. With `--to-wiki`, nothing was stored. |
 | `5` | `--to-wiki` stored the page, but reading back its new version failed. The message on stderr says the page WAS stored; do not retry the write. |
+| `6` | `--to-wiki` sent the write and no answer came back (a timeout, a dropped connection, an HTTP 5xx, a reply that is not XML-RPC). The page may be stored: check it before retrying (Trac /trac_mcp_server #354). |
 
 ### Indentation loss in code blocks
 
@@ -228,7 +229,7 @@ The five `ticket-*` commands move ticket bodies. The file is read as UTF-8 and s
 - `ticket-create` prints the server's `Created ticket #N: ...` line.
 - `ticket-pull` writes the stored description (or comment `N`) to `FILE` (`-` for stdout) byte for byte, so `cmp` against the pushed file holds.
 
-`wiki-push` exits **4**, not 1, when the page was stored but its new version could not be read back afterwards (the server reports `readback_failed`): do not retry the push. Exit 1 means nothing was stored.
+`wiki-push` exits **4**, not 1, when the page was stored but its new version could not be read back afterwards (the server reports `readback_failed`): do not retry the push. Exit 1 means nothing was stored. When the server got no answer to its write (`write_outcome_unknown`), `wiki-push` exits **5** and prints the server's message: check the page before retrying.
 
 When the server reports `possible_overwrite` (the page was updated but reads back as a version other than the one after the version the push was based on, so another write most likely landed just before it and was replaced), `wiki-push` prints a `trac-mcp: warning: possible overwrite ...` line on stderr naming the versions in between, and still exits **0**: the page was stored, and a non-zero code would invite a retry that writes it again. Inspect those versions with the `wiki_diff` tool.
 
@@ -311,11 +312,11 @@ Create it once with `mkdir -p ~/.config/trac-mcp && chmod 700 ~/.config/trac-mcp
 | 2 | Usage error, or a local file problem |
 | 3 | No endpoint, a missing token variable, an `.mcp.json` or trust file that fails the file check, a `headersHelper` that is not trusted, an `.mcp.json` whose `url` or `Authorization` header uses `${...}` but is not trusted, or a transport/HTTP failure (e.g. 401) when no write had been sent in the run (every read command), or when the write's own request was refused with HTTP 401, 403, 404 or 413 (not processed, so nothing was stored) |
 | 4 | The write WAS stored, but reading it back failed: a `ticket-comment` whose number could not be determined, a `ticket-comment-edit` whose stored text could not be read back, a `wiki-push` whose new page version could not be read, or a `ticket-create` whose new ticket number could not be read from the result. Do not retry the write |
-| 5 | A write was sent and the run then failed with something other than one of the exits above: no answer came back (a dropped connection, a timeout, an HTTP 5xx from a proxy) or the answer could not be reported (a closed pipe). The server may have stored it. Check the ticket or page before retrying. Once a write has been sent, every such failure in the run is exit 5, whatever call it was in |
+| 5 | A write was sent and the run then failed with something other than one of the exits above: no answer came back (a dropped connection, a timeout, an HTTP 5xx from a proxy) or the answer could not be reported (a closed pipe). The server may have stored it. Check the ticket or page before retrying. Once a write has been sent, every such failure in the run is exit 5, whatever call it was in. Also a `wiki-push` the server answered with `write_outcome_unknown`: its write to Trac got no answer (Trac /trac_mcp_server #354) |
 
 | 6 | `--dry-run` only: the link check did not say it passed. The daemon's gate is off or could not run on the text (`link_check` is `unchecked`: not verified clean), or the daemon predates `dry_run` and refused it as an unknown argument (the message is `trac-mcp: server does not support --dry-run: ...`). Nothing was stored |
 
-Exit 1 means the server answered with an error, so nothing was stored. Exit 3 means no write was sent in the run, or the write's request was refused outright (401, 403, 404, 413), so a retry cannot write twice. Exit 4 and exit 5 both mean a write may be stored (4: it was, and only the read-back failed; 5: no answer came back), so neither is safe to retry blindly. Exit 6 only ever comes from `--dry-run`, which stores nothing; so does a transport failure during one, which is exit 3, never 5.
+Exit 1 means the server answered with an error, so nothing was stored (`write_outcome_unknown` is exit 5). Exit 3 means no write was sent in the run, or the write's request was refused outright (401, 403, 404, 413), so a retry cannot write twice. Exit 4 and exit 5 both mean a write may be stored (4: it was, and only the read-back failed; 5: no answer came back), so neither is safe to retry blindly. Exit 6 only ever comes from `--dry-run`, which stores nothing; so does a transport failure during one, which is exit 3, never 5.
 
 ### Installation
 

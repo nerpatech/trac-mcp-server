@@ -91,7 +91,9 @@ WIKI_FILE_TOOLS = [
             "converting would strip a code block's indentation and "
             "store syntactically invalid content -- pass "
             'format="tracwiki" to push the text verbatim instead. An '
-            "error result means nothing was stored. If the page was "
+            "error result means nothing was stored, except "
+            "write_outcome_unknown: the page may be stored, so read it "
+            "before pushing again. If the page was "
             "stored but its new version could not be read back, the "
             "result is not an error: structuredContent.readback_failed "
             "is true and version is null -- do not push again. If "
@@ -721,8 +723,9 @@ async def _handle_push(
             )
     except WikiPageStoredReadbackFailed as e:
         # Stored, but the new version is unknown. Not an error result:
-        # an error means nothing was stored, and a caller retrying on
-        # one would write the page a second time.
+        # an error other than write_outcome_unknown means nothing was
+        # stored, and a caller retrying on one would write the page a
+        # second time.
         result = {}
         readback_error = str(e)
     except WikiPageNotModified as e:

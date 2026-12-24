@@ -91,7 +91,9 @@ EXIT_STORED_INCOMPLETE = 4
 # Distinct from EXIT_CONNECT_ERROR, which a caller may retry blindly
 # because nothing was sent, and from EXIT_TOOL_ERROR, which means the
 # server answered that nothing was stored: a caller must check the
-# target before retrying on 5.
+# target before retrying on 5. One tool error is a 5 too:
+# ``write_outcome_unknown``, the server's own write getting no answer
+# (#354).
 EXIT_SENT_OUTCOME_UNKNOWN = 5
 # ``--dry-run`` (Trac /trac_mcp_server #256) only: the link check did not
 # say "passed". Either the daemon's gate is off or could not run on the
@@ -1792,6 +1794,12 @@ async def _run(
             # Nothing was stored: no version to read back.
             return _report_dry_run(result)
         rc = _report(result)
+        if result.is_error and _result_text(result).lstrip().startswith(
+            "Error (write_outcome_unknown)"
+        ):
+            # The server's write got no answer (Trac /trac_mcp_server
+            # #354): not 1, which means nothing was stored.
+            return EXIT_SENT_OUTCOME_UNKNOWN
         if rc == EXIT_OK and _sc(result).get("readback_failed"):
             # Stored, but the new version could not be read back (Trac
             # /trac_mcp_server #140): not 1, which means nothing was
