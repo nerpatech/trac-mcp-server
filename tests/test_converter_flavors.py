@@ -997,12 +997,44 @@ def _cpu_time(fn, source, repeats, stop_over=None, stop_under=None):
     return best
 
 
+# A small run is GROWTH_FACTOR times shorter than the big one, so on a busy
+# host it can fall whole in a fast spell of the CPU that no big run fits in.
+# The least small time is then too low, and linear cases read 17.0 (small
+# run 2 ms) and 16.4 (Trac /trac_mcp_server #358). More repeats make such a
+# lucky small run more likely, not less. So a ratio over the limit is
+# measured again before it counts, over windows of equal length: k small
+# runs timed as one, then one big run, CONFIRM_PAIRS times, and the median of
+# the pairs' ratios decides. Measured at a load average of 7 to 11 on 8 cores,
+# that median was 6.8 to 9.0 for eight linear cases, and 58 to 64 for
+# `_quadratic`. A passing case never pays for it.
+CONFIRM_PAIRS = 5
+
+
+def _paired_growth(fn, small_input, big_input, k):
+    """Return (ratio, small, big) of the pair with the median ratio, where a
+    pair is k runs of fn(small_input) timed as one and a run of
+    fn(big_input); `small` is the time of one of the k runs."""
+    pairs = []
+    for _ in range(CONFIRM_PAIRS):
+        started = time.process_time()
+        for _ in range(k):
+            fn(small_input)
+        between = time.process_time()
+        fn(big_input)
+        small = (between - started) / k
+        big = time.process_time() - between
+        pairs.append((big / small, small, big))
+    return sorted(pairs)[CONFIRM_PAIRS // 2]
+
+
 def _growth(fn, build, n, k=GROWTH_FACTOR, repeats=3):
     """Return (ratio, small, big): the least CPU time of `repeats` runs of
     fn(build(n // k)) and of fn(build(n)), and big / small. Inputs are built
     outside the timed region. The big runs stop at one over CPU_CEILING_S, or
     at one under both GROWTH_LIMIT * small and CPU_CEILING_S, so on a pass
-    `big` and the ratio are not the least of all repeats."""
+    `big` and the ratio are not the least of all repeats. A ratio at or over
+    GROWTH_LIMIT is replaced by that of `_paired_growth`, unless `big` is over
+    the ceiling, which fails the case anyway."""
     small_input = build(n // k)
     big_input = build(n)
     small = _cpu_time(fn, small_input, repeats)
@@ -1017,6 +1049,8 @@ def _growth(fn, build, n, k=GROWTH_FACTOR, repeats=3):
         stop_over=CPU_CEILING_S,
         stop_under=min(GROWTH_LIMIT * small, CPU_CEILING_S),
     )
+    if big >= GROWTH_LIMIT * small and big < CPU_CEILING_S:
+        return _paired_growth(fn, small_input, big_input, k)
     return big / small, small, big
 
 
@@ -1119,11 +1153,41 @@ def test_growth_repeats_until_a_run_is_under_the_limit(monkeypatch):
     assert ratio == 8
 
 
-def test_growth_runs_all_repeats_while_over_the_limit(monkeypatch):
+# One confirming pair: 8 runs of the small input, then one of the big one.
+_PAIR_CALLS = [20] * 8 + [160]
+
+
+def test_growth_confirms_a_ratio_over_the_limit(monkeypatch):
     calls, ratio = _growth_on_a_fake_clock(
-        monkeypatch, [0.125] * 3, [3.0] * 3
+        monkeypatch,
+        [0.125] * 3,
+        [3.0] * 3 + ([0.125] * 8 + [3.0]) * CONFIRM_PAIRS,
     )
-    assert calls == [20] * 3 + [160] * 3
+    assert calls == [20] * 3 + [160] * 3 + _PAIR_CALLS * CONFIRM_PAIRS
+    assert ratio == 24
+
+
+def test_growth_clears_a_linear_case_whose_small_runs_were_lucky(
+    monkeypatch,
+):
+    # The first small runs all fall in a fast spell, so the first ratio is
+    # 17.6. Two of the five pairs are disturbed as well; the median is not.
+    quiet = [0.125] * 8 + [1.0]
+    disturbed = [0.125] * 8 + [2.5]
+    calls, ratio = _growth_on_a_fake_clock(
+        monkeypatch,
+        [0.0625] * 3,
+        [1.1] * 3 + quiet + disturbed + quiet + disturbed + quiet,
+    )
+    assert calls == [20] * 3 + [160] * 3 + _PAIR_CALLS * CONFIRM_PAIRS
+    assert ratio == pytest.approx(8)
+
+
+def test_growth_does_not_confirm_a_run_over_the_ceiling(monkeypatch):
+    calls, ratio = _growth_on_a_fake_clock(
+        monkeypatch, [0.125] * 3, [CPU_CEILING_S + 1]
+    )
+    assert calls == [20] * 3 + [160]
     assert ratio >= GROWTH_LIMIT
 
 
