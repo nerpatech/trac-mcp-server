@@ -385,6 +385,7 @@ def _clear_server_env(monkeypatch):
         "TRAC_MCP_AUTH_TOKEN",
         "TRAC_MCP_OIDC_RPC_URL",
         "TRAC_MCP_READ_ONLY",
+        "TRAC_MCP_MODERN_PROTOCOL",
         "TRAC_MCP_DISABLED_TOOLS",
         "TRAC_MCP_ALLOWED_HOSTS",
         "TRAC_MCP_ALLOWED_ORIGINS",
@@ -1248,3 +1249,69 @@ def test_non_positive_inline_bytes_yaml_names_the_setting(
         match="max_inline_bytes",
     ):
         _bootstrap_server(yaml_server={"max_inline_bytes": value})
+
+
+# --- modern_protocol: env > YAML > default (False), Trac #344 ---
+
+
+def test_modern_protocol_defaults_to_false(monkeypatch):
+    _clear_server_env(monkeypatch)
+    assert _bootstrap_with_yaml(None).modern_protocol is False
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("true", True),
+        ("1", True),
+        ("YES", True),
+        ("on ", True),
+        ("false", False),
+        ("0", False),
+        ("No", False),
+        ("off", False),
+    ],
+)
+def test_modern_protocol_env(monkeypatch, value, expected):
+    _clear_server_env(monkeypatch)
+    monkeypatch.setenv("TRAC_MCP_MODERN_PROTOCOL", value)
+    yaml_data = {"server": {"modern_protocol": not expected}}
+    assert _bootstrap_with_yaml(yaml_data).modern_protocol is expected
+
+
+@pytest.mark.parametrize("value", ["", "  "])
+def test_modern_protocol_blank_env_keeps_yaml(monkeypatch, value):
+    _clear_server_env(monkeypatch)
+    monkeypatch.setenv("TRAC_MCP_MODERN_PROTOCOL", value)
+    yaml_data = {"server": {"modern_protocol": True}}
+    assert _bootstrap_with_yaml(yaml_data).modern_protocol is True
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (True, True),
+        (False, False),
+        ("false", False),
+        ("off", False),
+        ("TRUE", True),
+        ("", False),
+        ("  ", False),
+    ],
+)
+def test_modern_protocol_yaml(monkeypatch, value, expected):
+    """A string is what ``${VAR}`` interpolation yields."""
+    _clear_server_env(monkeypatch)
+    yaml_data = {"server": {"modern_protocol": value}}
+    assert _bootstrap_with_yaml(yaml_data).modern_protocol is expected
+
+
+@pytest.mark.parametrize("value", ["y", "t", "enabled", "2026-07-28"])
+def test_modern_protocol_unrecognised_value_refused(monkeypatch, value):
+    _clear_server_env(monkeypatch)
+    yaml_data = {"server": {"modern_protocol": value}}
+    with pytest.raises(ValueError, match="modern_protocol"):
+        _bootstrap_with_yaml(yaml_data)
+    monkeypatch.setenv("TRAC_MCP_MODERN_PROTOCOL", value)
+    with pytest.raises(ValueError, match="TRAC_MCP_MODERN_PROTOCOL"):
+        _bootstrap_with_yaml(None)

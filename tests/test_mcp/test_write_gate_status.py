@@ -266,3 +266,50 @@ def test_ping_and_list_instances_share_the_line(state):
     line = write_gate_line(state)
     assert line in _ping(state).content[0].text
     assert line in _list_instances(state).content[0].text
+
+
+@pytest.mark.parametrize(
+    "setting, expected",
+    [
+        (False, "modern_protocol=off: 2026-07-28 is not served"),
+        (True, "modern_protocol=on: 2026-07-28 is served"),
+    ],
+)
+def test_startup_log_states_the_modern_protocol(
+    caplog, setting, expected
+):
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    log_startup_settings(ServerConfig(modern_protocol=setting), True)
+    (record,) = _records(caplog, "modern_protocol=")
+    assert record.levelno == logging.INFO
+    assert record.getMessage() == expected
+
+
+@pytest.mark.parametrize("setting", [False, True])
+async def test_main_hands_the_setting_to_stdio(setting):
+    registry = InstanceRegistry(_config(), {})
+    served: list[bool] = []
+
+    @asynccontextmanager
+    async def _fake_lifespan(config_overrides=None):
+        yield {"instances": registry, "client": MagicMock()}
+
+    async def _fake_run_stdio(modern=False):
+        served.append(modern)
+
+    with (
+        patch.object(
+            server_module,
+            "bootstrap_server_config",
+            return_value=ServerConfig(modern_protocol=setting),
+        ),
+        patch.object(server_module, "setup_logging"),
+        patch.object(
+            server_module, "load_declared_instances", return_value=[]
+        ),
+        patch.object(server_module, "server_lifespan", _fake_lifespan),
+        patch.object(server_module, "_run_stdio", _fake_run_stdio),
+    ):
+        await server_module.main()
+
+    assert served == [setting]

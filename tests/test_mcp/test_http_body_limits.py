@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
+from mcp.server import _streamable_http_modern
 from mcp.server.streamable_http import GET_STREAM_KEY
 from mcp_types import (
     JSONRPCError,
@@ -31,6 +32,7 @@ from tests.test_mcp.wire_harness import (
     INITIALIZE,
     free_port,
     http_request,
+    modern,
     open_session,
     rpc,
     running_app,
@@ -879,3 +881,129 @@ def test_the_get_streams_key_is_not_a_request_id():
             stream.close()
         assert _freed()
         assert _in_flight() == 0
+
+
+# -- 2026-07-28, with the setting on (Trac /trac_mcp_server #344) --------
+
+MODERN_HEADER = {"mcp-protocol-version": "2026-07-28"}
+
+
+def _modern_call(name: str, arguments: dict) -> tuple[dict, dict]:
+    return modern("tools/call", {"name": name, "arguments": arguments})
+
+
+def _modern_status(port: int, size: int, headers: dict) -> int:
+    message, extra = modern("tools/list")
+    return http_request(
+        port, _padded(message, size), {**extra, **headers}
+    )[0]
+
+
+def test_a_modern_attachment_of_max_inline_bytes_uploads():
+    payload = bytes(range(256)) * (INLINE // 256)
+    message, headers = _modern_call(
+        "ticket_attachment_put",
+        {
+            "ticket_id": 1,
+            "filename": "a.bin",
+            "content_base64": base64.b64encode(payload).decode("ascii"),
+        },
+    )
+    with _serving(INLINE, modern_protocol=True) as (port, instances, _):
+        status, _, answer = http_request(port, message, headers)
+        assert status == 200, (status, answer)
+        assert not answer["result"].get("isError"), answer
+        put = instances.get_client(None).put_ticket_attachment
+        assert put.call_args.args[3].data == payload
+
+
+def test_a_modern_request_has_the_overall_limit():
+    with _serving(modern_protocol=True) as (port, _, made):
+        assert _modern_status(port, FLOOR, {}) == 200
+        assert _modern_status(port, FLOOR + 1, {}) == 413
+        assert made[0]._server_instances == {}
+
+
+def test_an_unknown_version_keeps_the_small_limit():
+    headers = {"mcp-protocol-version": "1999-01-01"}
+    with _serving(modern_protocol=True) as (port, _, _):
+        over = _status_of(port, "POST", headers, SMALL_LIMIT + 1)
+        assert over == 413
+        # At the limit it reaches the SDK, which refuses the version.
+        status = _status_of(port, "POST", headers, SMALL_LIMIT)
+        assert status == 400
+
+
+def test_a_modern_request_with_a_session_id_is_served():
+    with _serving(modern_protocol=True) as (port, _, _):
+        _, session = open_session(port)
+        for session_id in (session["mcp-session-id"], "made-up"):
+            headers = {"mcp-session-id": session_id}
+            assert _modern_status(port, 100 * KIB, headers) == 200
+        assert _ping(port, session) == 200
+        assert _in_flight() == 0
+
+
+@pytest.mark.parametrize("version", ["2025-11-25", "1999-01-01"])
+def test_an_unknown_session_stays_404_with_the_setting_on(version):
+    headers = {
+        "mcp-session-id": "made-up",
+        "mcp-protocol-version": version,
+    }
+    with _serving(modern_protocol=True) as (port, _, _):
+        large = _padded(rpc("ping"), 100 * KIB)
+        assert http_request(port, large, headers)[0] == 404
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_a_large_modern_get_is_not_read(monkeypatch, method):
+    with _serving(modern_protocol=True) as (port, _, _):
+        sizes = _record_bodies(monkeypatch)
+        over = SMALL_LIMIT + 1
+        assert _status_of(port, method, MODERN_HEADER, over) == 413
+        assert sizes == []
+
+
+@pytest.mark.parametrize("plant", [None, "request", "answer"])
+def test_nothing_large_is_held_after_a_modern_request(
+    monkeypatch, plant
+):
+    """``plant`` keeps the message the SDK parsed or the answer it wrote,
+    which shows that ``_held`` sees either."""
+    kept: list = []
+    sdk = _streamable_http_modern
+    serve, write = sdk._serve_request, sdk._write
+
+    async def serving(app, request, req, *args, **kwargs):
+        if plant == "request":
+            kept.append(req)
+        await serve(app, request, req, *args, **kwargs)
+
+    async def writing(msg, *args, **kwargs):
+        if plant == "answer":
+            kept.append(msg)
+        await write(msg, *args, **kwargs)
+
+    monkeypatch.setattr(sdk, "_serve_request", serving)
+    monkeypatch.setattr(sdk, "_write", writing)
+    message, headers = modern(
+        "tools/call",
+        {
+            "name": "wiki_get",
+            "arguments": {"page_name": "WikiStart"},
+            "_meta": {"x": LARGE},
+        },
+    )
+    with _serving(modern_protocol=True) as (port, instances, _):
+        instances.get_client(None).get_wiki_page.return_value = LARGE
+        status, _, answer = http_request(port, message, headers)
+        assert status == 200, (status, answer)
+        assert MARKER in str(answer)
+        del answer
+        if plant is None:
+            assert _freed()
+        else:
+            assert kept
+            assert _held()
+            kept.clear()
+            assert _freed()

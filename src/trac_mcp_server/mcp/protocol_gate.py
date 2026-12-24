@@ -1,9 +1,11 @@
-"""Keep clients on the handshake protocol (2025-11-25 and older).
+"""Which protocol versions a client may use.
 
 ``mcp`` 2.x also serves 2026-07-28, which has no ``initialize`` handshake
-and no session. This server does not serve it yet (Trac /trac_mcp_server
-#343); THIS module is the whole of that decision, one function per
-transport, and the place to turn it off (#344):
+and no session. ``server.modern_protocol`` allows it and is off by
+default (Trac /trac_mcp_server #343, #344); THIS module is where that
+setting takes effect, one function per transport, and with it on the SDK
+serves both eras. With it off, which keeps clients on the handshake
+protocol (2025-11-25 and older):
 
 * :func:`serve_stdio` runs the handshake-only loop. ``Server.run`` would
   serve both eras and lock onto the client's first request.
@@ -11,8 +13,8 @@ transport, and the place to turn it off (#344):
   header names no handshake version itself, because the session manager
   would route it to its 2026-07-28 path. Only that header routes there.
 
-A client that probes with ``server/discover`` gets an error from either
-and falls back to ``initialize``.
+A client that probes with ``server/discover`` then gets an error from
+either and falls back to ``initialize``.
 """
 
 import json
@@ -20,7 +22,7 @@ from typing import Any
 
 from mcp.server import Server
 from mcp.server.models import InitializationOptions
-from mcp.server.runner import serve_loop
+from mcp.server.runner import serve_dual_era_loop, serve_loop
 from mcp.server.streamable_http_manager import (
     StreamableHTTPSessionManager,
 )
@@ -40,14 +42,18 @@ async def serve_stdio(
     write_stream: Any,
     init_options: InitializationOptions,
     extra_state: dict[str, Any],
+    *,
+    modern: bool = False,
 ) -> None:
-    """What ``Server.run`` does, with the handshake-only loop.
+    """What ``Server.run`` does, with the handshake-only loop unless
+    ``modern``.
 
     ``extra_state`` is added to the lifespan state the handlers see.
     """
+    loop = serve_dual_era_loop if modern else serve_loop
     async with server.lifespan(server) as state:
         try:
-            await serve_loop(
+            await loop(
                 server,
                 read_stream,
                 write_stream,
@@ -78,6 +84,19 @@ def _error(
     )
 
 
+def _protocol_version(scope: Scope) -> str | None:
+    """The first ``MCP-Protocol-Version`` header, as the session manager
+    reads it."""
+    return next(
+        (
+            value.decode("latin-1")
+            for name, value in scope["headers"]
+            if name == _VERSION_HEADER
+        ),
+        None,
+    )
+
+
 def _parse_object(body: bytes) -> dict[str, Any]:
     """The JSON object in ``body``, or ``{}``."""
     try:
@@ -96,23 +115,22 @@ async def handle_http(
     scope: Scope,
     receive: Receive,
     send: Send,
+    *,
+    modern: bool = False,
 ) -> None:
-    """``session_manager.handle_request``, for handshake versions only.
+    """``session_manager.handle_request``, for handshake versions only
+    unless ``modern``, which passes every request on.
 
-    Any other version is answered as ``mcp`` 1.26 answered it: an unknown
+    Without it any other version is answered as ``mcp`` 1.26 answered it: an unknown
     session 404, ``initialize`` served (its version is negotiated in the
     body), otherwise 400. Call this behind authentication.
     """
-    # The first header of the name, as the session manager reads it.
-    version = next(
-        (
-            value.decode("latin-1")
-            for name, value in scope["headers"]
-            if name == _VERSION_HEADER
-        ),
-        None,
-    )
-    if version is None or version in HANDSHAKE_PROTOCOL_VERSIONS:
+    version = _protocol_version(scope)
+    if (
+        modern
+        or version is None
+        or version in HANDSHAKE_PROTOCOL_VERSIONS
+    ):
         await session_manager.handle_request(scope, receive, send)
         return
 

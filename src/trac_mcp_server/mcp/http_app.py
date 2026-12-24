@@ -358,9 +358,13 @@ class _SessionManagerASGIApp:
         self,
         session_manager: StreamableHTTPSessionManager,
         max_body_size: int = request_body_limit(0),
+        *,
+        modern: bool = False,
     ) -> None:
         self._session_manager = session_manager
-        self._limiter = BodyLimiter(session_manager, max_body_size)
+        self._limiter = BodyLimiter(
+            session_manager, max_body_size, modern=modern
+        )
 
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
@@ -486,7 +490,9 @@ def build_http_app(
             Route(
                 server_config.path,
                 endpoint=_SessionManagerASGIApp(
-                    session_manager, max_body_size
+                    session_manager,
+                    max_body_size,
+                    modern=server_config.modern_protocol,
                 ),
             ),
         ],

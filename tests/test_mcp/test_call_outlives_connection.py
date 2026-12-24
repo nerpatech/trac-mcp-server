@@ -8,6 +8,9 @@ ended and whose request it saw after the wait.
 
 import asyncio
 import contextlib
+import http.client
+import json
+import logging
 import threading
 import time
 
@@ -26,6 +29,7 @@ from .wire_harness import (
     INITIALIZE,
     free_port,
     http_request,
+    modern,
     open_session,
     rpc,
     running_app,
@@ -74,9 +78,12 @@ def slow(monkeypatch) -> _SlowCalls:
 
 
 @contextlib.contextmanager
-def _served_app():
+def _served_app(**settings):
     server_config = ServerConfig(
-        transport="http", host="127.0.0.1", port=free_port()
+        transport="http",
+        host="127.0.0.1",
+        port=free_port(),
+        **settings,
     )
     with served_globals(), running_app(server_config) as port:
         yield port
@@ -133,6 +140,33 @@ def test_notifications_cancelled_still_stops_the_call(slow):
         assert slow.ended.acquire(timeout=BOUND)
         thread.join(BOUND)
     assert slow.outcomes == [("cancelled", None, None)]
+
+
+def test_a_modern_call_runs_to_its_end_when_its_client_leaves(
+    slow, caplog
+):
+    """On 2026-07-28 over HTTP closing the response stream is also how a
+    client cancels; the two cannot be told apart (#344)."""
+    caplog.set_level(logging.INFO, logger=server_module.__name__)
+    message, headers = modern("tools/call", CALL, 7)
+    with _served_app(modern_protocol=True) as port:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request(
+            "POST",
+            "/mcp",
+            body=json.dumps(message),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                **headers,
+            },
+        )
+        assert slow.started.acquire(timeout=BOUND)
+        conn.close()
+        assert slow.ended.acquire(timeout=BOUND)
+    assert slow.outcomes == [("finished", None, None)]
+    # The server did see the client leave, before the call ended.
+    assert "the call runs to its end" in caplog.text
 
 
 def test_each_call_keeps_its_callers_identity(slow):

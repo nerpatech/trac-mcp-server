@@ -27,7 +27,13 @@ from .config_loader import (
     discover_config_files,
     load_hierarchical_config,
 )
-from .config_schema import ServerConfig, build_config
+from .config_schema import BOOL_FALSE as _BOOL_FALSE
+from .config_schema import BOOL_TRUE as _BOOL_TRUE
+from .config_schema import (
+    ServerConfig,
+    build_config,
+    parse_strict_bool,
+)
 from .instances import load_identities
 from .link_rewrites import LinkRewrites, validate_link_rewrites
 from .logger import LOG_LEVEL_ALIASES, LOG_LEVEL_NAMES
@@ -274,10 +280,6 @@ def load_local_link_rewrites() -> LinkRewrites | None:
         raise ValueError(f"invalid config file: {e}") from e
 
 
-_BOOL_TRUE = frozenset({"true", "1", "yes", "on"})
-_BOOL_FALSE = frozenset({"false", "0", "no", "off"})
-
-
 def bootstrap_server_config(
     cli_overrides: dict[str, Any] | None = None,
 ) -> ServerConfig:
@@ -303,6 +305,10 @@ def bootstrap_server_config(
     the tools marked ``Tool.annotations.readOnlyHint``, on every transport.
     Its value is true/false, 1/0, yes/no or on/off; anything else raises
     ``ValueError``, an empty value counts as unset.
+
+    ``TRAC_MCP_MODERN_PROTOCOL`` (or YAML ``server.modern_protocol``)
+    allows protocol 2026-07-28; off by default, parsed like
+    ``TRAC_MCP_READ_ONLY``.
 
     ``TRAC_MCP_DISABLED_TOOLS`` (comma-separated tool names, or YAML
     ``server.disabled_tools``) drops individual tools from the tool list,
@@ -427,6 +433,16 @@ def bootstrap_server_config(
     else:
         read_only = bool(yaml_server.get("read_only", False))
 
+    modern_env = parse_strict_bool(
+        "TRAC_MCP_MODERN_PROTOCOL",
+        os.getenv("TRAC_MCP_MODERN_PROTOCOL", ""),
+    )
+    modern_protocol = (
+        yaml_server.get("modern_protocol", False)
+        if modern_env is None
+        else modern_env
+    )
+
     def _parse_csv_env(key: str) -> list[str] | None:
         """Comma-separated env var -> list, or None if unset or blank.
 
@@ -522,6 +538,7 @@ def bootstrap_server_config(
         oidc_allow_insecure_http=oidc_allow_insecure_http,
         allow_unauthenticated=allow_unauthenticated,
         read_only=read_only,
+        modern_protocol=modern_protocol,
         disabled_tools=disabled_tools,
         allowed_hosts=allowed_hosts,
         allowed_origins=allowed_origins,
