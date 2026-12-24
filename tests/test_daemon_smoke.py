@@ -18,6 +18,7 @@ test can reach. What these tests pin is everything that does not need one:
 """
 
 import asyncio
+import contextvars
 import http.server
 import importlib.util
 import io
@@ -895,11 +896,17 @@ def test_comment_plugin_fails_without_a_comment_number(trac):
 # ---------------------------------------------------------------------------
 
 
+current_version: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "protocol_version"
+)
+
+
 def _fake_daemon_server(trac, version="9.9.9"):
     async def _list_tools(ctx, params):
         return types.ListToolsResult(tools=trac.tools())
 
     async def _call(ctx, params):
+        current_version.set(ctx.protocol_version)
         return await trac.call(params.name, params.arguments or {})
 
     return Server(
@@ -910,8 +917,9 @@ def _fake_daemon_server(trac, version="9.9.9"):
     )
 
 
-def _config(port):
+def _config(port, modern_protocol=False):
     return ServerConfig(
+        modern_protocol=modern_protocol,
         transport="http",
         host="127.0.0.1",
         port=port,
@@ -921,7 +929,12 @@ def _config(port):
 
 
 def _smoke_against(
-    trac, path_suffix="", instance="/trac_test", expect_sha=None
+    trac,
+    path_suffix="",
+    instance="/trac_test",
+    expect_sha=None,
+    modern=False,
+    setting=False,
 ):
     """Run the whole smoke against a real server; (exit, output)."""
     out = io.StringIO()
@@ -929,7 +942,7 @@ def _smoke_against(
     async def body():
         port = _free_port()
         with _running_app(
-            _fake_daemon_server(trac), _config(port)
+            _fake_daemon_server(trac), _config(port, setting)
         ) as base:
             return await smoke.run_smoke(
                 smoke.normalise_base(base + path_suffix),
@@ -937,6 +950,7 @@ def _smoke_against(
                 out,
                 instance,
                 expect_sha,
+                modern,
             )
 
     code = anyio.run(body)
@@ -996,6 +1010,70 @@ def test_all_six_checks_pass_against_a_real_server(trac):
     )
     assert output.strip().splitlines()[-1].endswith("(server 9.9.9)")
     assert TOKEN not in output
+
+
+def _seen_versions(trac) -> list[str]:
+    """The protocol version of each tool call the stand-in gets."""
+    seen: list[str] = []
+    original = trac.call
+
+    async def call(name, arguments):
+        seen.append(current_version.get())
+        return await original(name, arguments)
+
+    trac.call = call
+    return seen
+
+
+@pytest.mark.parametrize("setting", [False, True])
+def test_without_the_flag_the_checks_run_on_the_handshake(
+    trac, setting
+):
+    seen = _seen_versions(trac)
+    code, output = _smoke_against(trac, setting=setting)
+    assert code == 0, output
+    assert set(seen) == {"2025-11-25"}
+    assert "2026-07-28" not in output
+
+
+def test_modern_runs_the_checks_on_2026_07_28(trac):
+    seen = _seen_versions(trac)
+    code, output = _smoke_against(trac, modern=True, setting=True)
+    assert code == 0, output
+    assert set(seen) == {"2026-07-28"}
+    assert "PASS 3 tools (server trac-mcp-server 9.9.9" in output
+    assert "protocol 2026-07-28" in output
+    assert "PASS 6 comment_plugin" in output
+    assert output.strip().splitlines()[-1].endswith("(server 9.9.9)")
+
+
+def test_modern_fails_against_a_daemon_with_the_setting_off(trac):
+    seen = _seen_versions(trac)
+    code, output = _smoke_against(trac, modern=True)
+    assert code == 1, output
+    assert (
+        "FAIL 3 tools: the daemon does not serve 2026-07-28" in output
+    )
+    assert "TRAC_MCP_MODERN_PROTOCOL" in output
+    assert "server.modern_protocol" in output
+    assert seen == []
+    assert output.strip().splitlines()[-1] == (
+        "DAEMON SMOKE FAILED at check 3"
+    )
+
+
+def test_main_passes_the_modern_flag_on(monkeypatch):
+    passed = []
+
+    async def run_smoke(*args, **kwargs):
+        passed.append(kwargs["modern"])
+        return 0
+
+    monkeypatch.setenv(DEFAULT_ENV, TOKEN)
+    monkeypatch.setattr(smoke, "run_smoke", run_smoke)
+    assert smoke.main(["http://localhost:1", "--modern"]) == 0
+    assert smoke.main(["http://localhost:1"]) == 0
+    assert passed == [True, False]
 
 
 def test_the_url_may_end_in_mcp(trac):
@@ -1250,6 +1328,16 @@ def test_daemon_mode_skips_the_probe_and_pytest(shell_env):
     assert "Full Suite" not in result.stdout
     assert "Live checks passed" not in result.stdout
     assert not marker.exists()
+
+
+@pytestmark_shell
+def test_ci_live_passes_the_modern_flag_on(shell_env):
+    tmp_path, env, _ = shell_env
+    env[DEFAULT_ENV] = TOKEN
+    url = f"http://127.0.0.1:{_closed_port()}"
+    result = _ci_live(tmp_path, env, "--daemon", url, "--modern")
+    assert "usage:" not in result.stderr
+    assert "DAEMON SMOKE NOT RUN at check 1" in result.stdout
 
 
 @pytestmark_shell
