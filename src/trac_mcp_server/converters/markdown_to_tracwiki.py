@@ -702,12 +702,30 @@ def _typed_parse_link(placeholders: Stash) -> Callable[..., Any]:
     return parse
 
 
-def _link_close_with(parse: Callable[..., Any]) -> Callable[..., int]:
-    """mistune's `link_close` rule with `parse` as its `parse_link`. The
-    rule reads that name from its module, so its two functions are rebuilt
-    over a copy of the module's globals; the module itself is untouched."""
-    scope = dict(vars(mistune_links), parse_link=parse)
-    for name in ("_close_bracket", "parse_link_close"):
+def _typed_unikey(placeholders: Stash) -> Callable[[str], str]:
+    """mistune's `unikey` (the key of a reference label) for the label as
+    typed. Each stashed span has its own number, so two labels that hold
+    the same code span are equal only as typed (ticket #342)."""
+
+    def key(label: str) -> str:
+        return unikey(placeholders.restore(label, as_typed=True))
+
+    return key
+
+
+def _link_close_with(
+    parse: Callable[..., Any], key: Callable[[str], str]
+) -> Callable[..., int]:
+    """mistune's `link_close` rule with `parse` as its `parse_link` and
+    `key` as its `unikey`. The rule reads those names from its module, so
+    its functions are rebuilt over a copy of the module's globals; the
+    module itself is untouched."""
+    scope = dict(vars(mistune_links), parse_link=parse, unikey=key)
+    for name in (
+        "_parse_reference",
+        "_close_bracket",
+        "parse_link_close",
+    ):
         function = getattr(mistune_links, name)
         scope[name] = FunctionType(
             function.__code__, scope, name, function.__defaults__
@@ -716,17 +734,17 @@ def _link_close_with(parse: Callable[..., Any]) -> Callable[..., int]:
 
 
 def _typed_ref_link(
-    placeholders: Stash,
+    placeholders: Stash, typed_key: Callable[[str], str]
 ) -> Callable[[Any, re.Match[str], Any], int | None]:
     """mistune's `ref_link` rule (a reference definition), checked against
-    the typed text. One that is none as typed is read with a NUL for each
-    placeholder, which mistune refuses in a title or destination: the
-    definition without its title, or no definition.
+    the typed text and stored under `typed_key` of its label. One whose
+    tail is none as typed is read with a NUL for each placeholder, which
+    mistune refuses in a title or destination: the definition without its
+    title, or no definition.
 
-    No definition either, so the line stays as text: a label that holds a
-    placeholder, which no reference can match (each span has its own
-    number), and a `^` label, a footnote's (`_reject_unrepresentable_footnotes`
-    leaves an orphan as typed)."""
+    No definition either, so the line stays as text: a label that is none
+    as typed (the span hides a bare bracket), and a `^` label, a footnote's
+    (`_reject_unrepresentable_footnotes` leaves an orphan as typed)."""
 
     def rule(block: Any, m: re.Match[str], state: Any) -> int | None:
         last = state.last_token()
@@ -734,19 +752,22 @@ def _typed_ref_link(
             # A paragraph's next line, not a definition.
             return block.parse_ref_link(m, state)
         label = m.group("reflink_1")
-        if label.startswith("^") or placeholders.pattern.search(label):
+        if label.startswith("^"):
             return None
         refs = state.env["ref_links"]
-        key = unikey(label)
+        stashed_key, key = unikey(label), typed_key(label)
         known = key in refs
         end = block.parse_ref_link(m, state)
         if end is None or not placeholders.pattern.search(
-            state.src, m.end(), end
+            state.src, m.start(), end
         ):
             return end
-        if not known:
-            refs.pop(key, None)
-        head = state.src[m.start() : m.end()]
+        # Stored by the call above from the stashed text.
+        if stashed_key != key or not known:
+            refs.pop(stashed_key, None)
+        head = placeholders.restore(
+            state.src[m.start() : m.end()], as_typed=True
+        )
         tail = state.src[m.end() : end]
         for typed, whole in (
             (placeholders.restore(tail, as_typed=True), True),
@@ -755,6 +776,8 @@ def _typed_ref_link(
             probe = block.state_cls()
             probe.process(head + typed)
             match = block.compile_sc(["ref_link"]).match(probe.src)
+            if match is None or match.end() != len(head):
+                return None
             probe_end = block.parse_ref_link(match, probe)
             if probe_end is None or (
                 whole and probe_end != len(probe.src)
@@ -763,25 +786,28 @@ def _typed_ref_link(
             data = probe.env["ref_links"].get(key)
             if data is not None and not known:
                 refs[key] = data
-            return end if whole else m.start() + probe_end
+            return end if whole else m.end() + probe_end - len(head)
         return None
 
     return rule
 
 
-def _typed_tails(placeholders: Stash) -> Plugin:
-    """mistune plugin: the two checks above for one document's stash."""
+def _typed_links(placeholders: Stash) -> Plugin:
+    """mistune plugin: the checks above for one document's stash."""
     parse = _typed_parse_link(placeholders)
+    key = _typed_unikey(placeholders)
 
     def plugin(md: Any) -> None:
-        md.inline.register("link_close", None, _link_close_with(parse))
+        md.inline.register(
+            "link_close", None, _link_close_with(parse, key)
+        )
         md.block.register(
-            "ref_link", None, _typed_ref_link(placeholders)
+            "ref_link", None, _typed_ref_link(placeholders, key)
         )
         # For `_link_forms_at`, which has only the inline state.
         md.before_parse_hooks.append(
             lambda md, state: state.env.update(
-                tracwiki_parse_link=parse
+                tracwiki_parse_link=parse, tracwiki_unikey=key
             )
         )
 
@@ -1029,7 +1055,8 @@ def _link_forms_at_uncached(
         key_label, _ = parse_link_label(src, end + 1)
     if not key_label:
         key_label = label
-    return key_label is not None and unikey(key_label) in refs
+    key = state.env.get("tracwiki_unikey", unikey)
+    return key_label is not None and key(key_label) in refs
 
 
 # Trac's numeric changeset and log bracket links, as one pattern (ticket
@@ -3517,7 +3544,7 @@ def _render_markdown(
         plugins=[
             *_MISTUNE_PLUGINS,
             *flavor_plugins(flavor),
-            _typed_tails(placeholders),
+            _typed_links(placeholders),
         ],
     )
 
@@ -3834,7 +3861,7 @@ def find_list_item_splits(
         plugins=[
             *_MISTUNE_PLUGINS,
             *flavor_plugins(flavor),
-            _typed_tails(placeholders),
+            _typed_links(placeholders),
         ],
     )
     # renderer=None makes mistune return its AST: a list of token dicts.
