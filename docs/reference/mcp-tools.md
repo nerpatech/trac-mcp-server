@@ -3144,6 +3144,8 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
 }
 ```
 
+Structured content: `{"name": "v2.0", "due": "2025-06-30T23:59:59", "completed": null, "description": "Major release with new features:..."}`. `due` and `completed` are `null` when not set; the text shows `(Not set)`.
+
 **Error Responses:**
 
 - **not_found:** Milestone does not exist

@@ -346,10 +346,8 @@ async def _handle_get(
     # Build structured JSON
     milestone_json = {
         "name": milestone_name,
-        "due": due_str,
-        "completed": completed_str
-        if completed_str != _NOT_SET
-        else None,
+        "due": None if due in _UNSET_RAW else due_str,
+        "completed": None if completed in _UNSET_RAW else completed_str,
         "description": description_output,
     }
 

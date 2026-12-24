@@ -189,8 +189,15 @@ class TestMilestoneGetUnsetCompleted:
     def test_empty_string_completed_is_none_in_structured_content(self):
         result = self._get(completed="", due="")
         assert result.structured_content["completed"] is None
+        assert result.structured_content["due"] is None
         assert "Completed: (Not set)" in result.content[0].text
         assert "Due: (Not set)" in result.content[0].text
+
+    def test_unset_due_is_none_in_structured_content(self):
+        for unset in (0, None, ""):
+            result = self._get(due=unset)
+            assert result.structured_content["due"] is None
+            assert "Due: (Not set)" in result.content[0].text
 
     def test_set_completed_is_the_formatted_date(self):
         result = self._get(completed=DT)
