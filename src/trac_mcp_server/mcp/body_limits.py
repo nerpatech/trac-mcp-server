@@ -2,13 +2,18 @@
 /trac_mcp_server #355).
 
 A request without a session, and an ``initialize``, need no large body.
-The SDK's read loop holds a session's last message until the next one
-arrives, so after a large one this server sends a small one itself.
+Two loops of the SDK hold a session's last item until the next one
+arrives: the read loop its last message, the answer router its last
+answer (which may repeat a large part of the request). So after a large
+request this server sends a ping itself, which passes through both.
 """
 
+import json
 import logging
+import uuid
 from functools import partial
 
+import anyio
 from mcp.server.streamable_http_manager import (
     StreamableHTTPSessionManager,
 )
@@ -25,9 +30,7 @@ from .protocol_gate import _is_initialize, handle_http
 logger = logging.getLogger(__name__)
 
 _SMALL_BODY_LIMIT = 64 * 1024
-_NOTIFICATION = (
-    b'{"jsonrpc":"2.0","method":"notifications/initialized"}'
-)
+_RELEASE_TIMEOUT = 5.0
 
 
 def request_body_limit(max_inline_bytes: int) -> int:
@@ -98,37 +101,44 @@ async def _handle_in_session(
 async def _release_last_message(
     session_manager: StreamableHTTPSessionManager, scope: Scope
 ) -> None:
-    """Send the session a small notification, so that its read loop drops
-    the large message. The response is discarded."""
+    """Ping the session, so that its read and answer loops drop the large
+    message and its answer. The response is discarded."""
+    # The id keys the response stream, so it must differ from every id
+    # in flight.
+    ping = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": f"trac-mcp-release-{uuid.uuid4().hex}",
+            "method": "ping",
+        }
+    ).encode()
     headers = [
         header
         for header in scope["headers"]
         if header[0] not in (b"content-length", b"transfer-encoding")
     ]
-    headers.append(
-        (b"content-length", str(len(_NOTIFICATION)).encode())
-    )
+    headers.append((b"content-length", str(len(ping)).encode()))
     pending: list[Message] = [
-        {
-            "type": "http.request",
-            "body": _NOTIFICATION,
-            "more_body": False,
-        }
+        {"type": "http.request", "body": ping, "more_body": False}
     ]
 
     async def receive() -> Message:
-        return pending.pop() if pending else {"type": "http.disconnect"}
+        if not pending:
+            # A disconnect would cancel the response before it is routed.
+            await anyio.sleep_forever()
+        return pending.pop()
 
     async def discard(message: Message) -> None:
         pass
 
     try:
-        await handle_http(
-            session_manager,
-            {**scope, "headers": headers},
-            receive,
-            discard,
-        )
+        with anyio.fail_after(_RELEASE_TIMEOUT):
+            await handle_http(
+                session_manager,
+                {**scope, "headers": headers},
+                receive,
+                discard,
+            )
     except Exception:
         logger.warning(
             "Could not release a session's large message", exc_info=True

@@ -8,10 +8,16 @@ import gc
 import http.client
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
-from mcp_types import JSONRPCNotification, JSONRPCRequest
+from mcp_types import (
+    JSONRPCError,
+    JSONRPCNotification,
+    JSONRPCRequest,
+    JSONRPCResponse,
+)
 
 import trac_mcp_server.mcp.http_app as http_app
 from tests.test_mcp.wire_harness import (
@@ -32,8 +38,8 @@ SMALL_LIMIT = 64 * KIB
 # Small enough that the 4 MiB floor is the limit.
 TINY_INLINE = 1000
 FLOOR = 4 * MIB
-# Large enough that three times it, plus 1 MiB, is the limit (7 MiB).
-INLINE = 2 * MIB
+# The default: its base64 is over a 1x limit, its escaped text over 2x.
+INLINE = 5 * MIB
 MARKER = "keep-me-355"
 LARGE = MARKER + "y" * (100 * KIB)
 
@@ -222,12 +228,19 @@ def test_escaped_text_of_max_inline_bytes_passes_the_limit():
 
 
 def _held() -> bool:
-    """True while a parsed message carrying ``MARKER`` is alive."""
+    """True while a message or an answer carrying ``MARKER`` is
+    alive."""
     gc.collect()
+    fields = {
+        JSONRPCRequest: "params",
+        JSONRPCNotification: "params",
+        JSONRPCResponse: "result",
+        JSONRPCError: "error",
+    }
     return any(
-        isinstance(o, (JSONRPCRequest, JSONRPCNotification))
-        and MARKER in str(o.params)
+        MARKER in str(getattr(o, fields[type(o)]))
         for o in gc.get_objects()
+        if type(o) in fields
     )
 
 
@@ -248,8 +261,13 @@ NOTIFICATION = {
 }
 
 
+# Refused, and the answer repeats the name.
+UNKNOWN_TOOL = rpc("tools/call", {"name": LARGE, "arguments": {}})
+
+
 @pytest.mark.parametrize(
-    "message, status", [(PING, 200), (NOTIFICATION, 202)]
+    "message, status",
+    [(PING, 200), (NOTIFICATION, 202), (UNKNOWN_TOOL, 200)],
 )
 def test_a_session_keeps_no_large_message(message, status):
     with _serving() as (port, _, _):
@@ -291,7 +309,7 @@ def test_a_handler_that_raises_leaves_no_large_message(monkeypatch):
 def test_a_small_message_gets_no_follow_up(monkeypatch):
     with _serving() as (port, _, _):
         _, session = open_session(port)
-        sizes = _wrap_handle_request(monkeypatch, lambda size: None)
+        sizes = _wrap_handle_request(monkeypatch, lambda _: None)
         assert _ping(port, session) == 200
         assert _ping(port, session) == 200
         time.sleep(0.2)
@@ -302,7 +320,7 @@ def test_a_failed_follow_up_does_not_affect_the_client(
     monkeypatch, caplog
 ):
     def after(size):
-        if size < 100 and len(sizes) == 2:
+        if len(sizes) == 2:
             raise RuntimeError("follow-up failed")
 
     with _serving() as (port, _, _):
@@ -315,3 +333,55 @@ def test_a_failed_follow_up_does_not_affect_the_client(
     assert len(sizes) == 3
     assert "follow-up failed" in caplog.text
     assert "Exception in ASGI application" not in caplog.text
+
+
+def test_each_large_request_is_followed_by_an_answered_ping(
+    monkeypatch,
+):
+    follow_ups: list[tuple[dict, bytes]] = []
+    manager = http_app.StreamableHTTPSessionManager
+    real = manager.handle_request
+
+    async def handle_request(self, scope, receive, send):
+        received, sent = bytearray(), bytearray()
+
+        async def recording_receive():
+            message = await receive()
+            received.extend(message.get("body", b""))
+            return message
+
+        async def recording_send(message):
+            sent.extend(message.get("body", b""))
+            await send(message)
+
+        await real(self, scope, recording_receive, recording_send)
+        if len(received) < SMALL_LIMIT:
+            follow_ups.append((json.loads(received), bytes(sent)))
+
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        monkeypatch.setattr(manager, "handle_request", handle_request)
+        requests = [
+            rpc("ping", {"_meta": {"x": LARGE}}, request_id)
+            for request_id in (7, 8)
+        ]
+        with ThreadPoolExecutor(2) as pool:
+            answers = list(
+                pool.map(
+                    lambda body: http_request(port, body, session),
+                    requests,
+                )
+            )
+        for (status, _, answer), request_id in zip(
+            answers, (7, 8), strict=True
+        ):
+            assert (status, answer["id"]) == (200, request_id)
+        deadline = time.monotonic() + 5
+        while len(follow_ups) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+    assert len({request["id"] for request, _ in follow_ups}) == 2
+    for request, response in follow_ups:
+        assert request["method"] == "ping"
+        assert request["id"].startswith("trac-mcp-release-")
+        assert f'"id":"{request["id"]}","result"'.encode() in response
