@@ -16,11 +16,28 @@ TRAC_MCP_AUTH_TOKEN=$(openssl rand -hex 32) \
 | `POST/GET/DELETE <path>` (default `/mcp`) | Yes, if `auth_token` is configured; or requires an `Authorization: Bearer <token>` per caller if `oidc_rpc_url` is configured instead (mutually exclusive, see [OIDC Per-User Auth](#oidc-per-user-auth)) | The MCP JSON-RPC endpoint (streamable HTTP: `POST` for requests, `GET` for the SSE stream, `DELETE` to end a session) |
 | `GET /healthz` | No, always open | Liveness/readiness probe. Returns `{"status": "ok", "release": "<40-hex sha>"}`, with `"unknown"` for a build without a stamp (an editable install, an sdist, the Docker image); `ci-live.sh --daemon <url> --expect-sha <sha>` compares it. |
 
-Sessions are **stateful** (the SDK default): the server returns an `Mcp-Session-Id` response header on `initialize`, and clients send it back on subsequent requests. Each session gets its own MCP protocol state; multiple concurrent sessions are supported, including calls that pass different `instance` arguments (see [Configuration: Multiple Instances](configuration.md#multiple-instances)). Sessions are bounded. A session with no request in flight and no open `GET` stream for 24 hours (30 minutes in [OIDC mode](#oidc-per-user-auth)) is closed: its `Mcp-Session-Id` then answers `404`, as after a daemon restart, and the client has to `initialize` a new one. At most 10,000 sessions are open at once: at the limit a request that would open another is answered `503`, existing sessions keep working, and room frees up as they are deleted or expire. A caller who fills the limit keeps new clients out (`503`) until those sessions idle out; in OIDC mode, where no verified token is needed to open one, that is 30 minutes after it stops.
+Sessions are **stateful** (the SDK default; protocol [2026-07-28](#protocol-2026-07-28-modern_protocol) has none): the server returns an `Mcp-Session-Id` response header on `initialize`, and clients send it back on subsequent requests. Each session gets its own MCP protocol state; multiple concurrent sessions are supported, including calls that pass different `instance` arguments (see [Configuration: Multiple Instances](configuration.md#multiple-instances)). Sessions are bounded. A session with no request in flight and no open `GET` stream for 24 hours (30 minutes in [OIDC mode](#oidc-per-user-auth)) is closed: its `Mcp-Session-Id` then answers `404`, as after a daemon restart, and the client has to `initialize` a new one. At most 10,000 sessions are open at once: at the limit a request that would open another is answered `503`, existing sessions keep working, and room frees up as they are deleted or expire. A caller who fills the limit keeps new clients out (`503`) until those sessions idle out; in OIDC mode, where no verified token is needed to open one, that is 30 minutes after it stops.
 
 Request bodies are limited, and a larger one is answered `413`. A `POST` in an open session may be three times `max_inline_bytes` plus 1 MiB, and at least 4 MiB: 16 MiB with the default setting. Everything else, an `initialize` request included, may be at most 16 KiB; a refused one opens no session. A request naming an unknown or expired session is still answered `404`, unless its body is over the larger limit. A request whose id is already in flight in the session is answered `400`. After a request or an answer over 16 KiB, the server sends the session a small message of its own, so the session keeps neither.
 
 The endpoint must be reached at exactly the configured path (e.g. `http://127.0.0.1:8080/mcp`, no trailing slash) -- it is not a path *prefix*, so there is no redirect to `/mcp/`.
+
+## Protocol 2026-07-28 (`modern_protocol`)
+
+By default only protocol 2025-11-25 and older is served: a client that probes for 2026-07-28 with `server/discover` gets an error and falls back to `initialize`. `server.modern_protocol: true` (or `TRAC_MCP_MODERN_PROTOCOL=true`) serves 2026-07-28 as well, over http and stdio; clients of the older protocol keep working. It is read at startup, so changing it needs a restart, and the startup log states it.
+
+`initialize` is the handshake under any `MCP-Protocol-Version`, as with the setting off, unless the request has an `Mcp-Method` header.
+
+On 2026-07-28 over http:
+
+- **No session.** There is no `initialize` and no `Mcp-Session-Id` (one that is sent is ignored), and every request is a `POST` of its own with its own token. The session limits above (idle timeout, 10,000 sessions) do not apply to it. `GET` and `DELETE` have nothing to act on.
+- **Body limit.** A `POST` whose `MCP-Protocol-Version` header is `2026-07-28` and that has an `Mcp-Method` header, as the protocol requires, has the large limit of a `POST` in a session (16 MiB with the default setting). Every other request without a session, one naming an unknown version included, is still limited to 16 KiB.
+- **Closing the connection does not stop a call.** A client cancels on this protocol by closing the response stream, which the server cannot tell from a lost connection, so a running call runs to its end, a batch included. (Over stdio `notifications/cancelled` stops a call on both protocols.)
+- **Shutdown is bounded.** Nothing else cuts a running call when the server is stopped, so with the setting on it waits at most 10 s for open requests (those of the older protocol too), then exits. A call still running then gets a dropped or unfinished response, never a result, and what it was writing may be partly stored. With the setting off shutdown is as before.
+
+**Turning the setting off** breaks the connections already open on 2026-07-28: every request gets `Bad Request: Missing session ID` until the client reconnects (`/mcp` in Claude Code). A new connection falls back to the older protocol by itself.
+
+The [`trac-mcp` CLI](cli.md#trac-mcp) always uses the older protocol, whatever the setting.
 
 ## Configuration
 
@@ -35,6 +52,7 @@ Same precedence as the rest of the server's config: CLI flag > env var (`TRAC_MC
 | Bearer token | *(none -- see below)* | `TRAC_MCP_AUTH_TOKEN` | `auth_token` | unset |
 | OIDC per-user RPC URL | -- | `TRAC_MCP_OIDC_RPC_URL` | `oidc_rpc_url` | unset |
 | Accept plain http for that URL on a non-loopback host | -- | `TRAC_MCP_OIDC_ALLOW_INSECURE_HTTP` | `oidc_allow_insecure_http` | `false` |
+| Serve protocol 2026-07-28 too | -- | `TRAC_MCP_MODERN_PROTOCOL` | `modern_protocol` | `false` |
 | Allow unauthenticated non-loopback bind | `--allow-unauthenticated` | -- | `allow_unauthenticated` | `false` |
 | Extra allowed `Host` headers | -- | `TRAC_MCP_ALLOWED_HOSTS` (comma-separated) | `allowed_hosts` | `[]` |
 | Extra allowed `Origin` headers | -- | `TRAC_MCP_ALLOWED_ORIGINS` (comma-separated) | `allowed_origins` | `[]` |
@@ -50,6 +68,7 @@ server:
   path: /mcp
   auth_token: ${TRAC_MCP_AUTH_TOKEN}
   allow_unauthenticated: false
+  modern_protocol: false
   allowed_hosts: []
   allowed_origins: []
   file_access: "off"      # quoted: YAML reads a bare off as false (also accepted)

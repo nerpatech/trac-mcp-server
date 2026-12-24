@@ -148,6 +148,25 @@ class InstanceConfig(BaseModel):
     model_config = {"frozen": True}
 
 
+BOOL_TRUE = frozenset({"true", "1", "yes", "on"})
+BOOL_FALSE = frozenset({"false", "0", "no", "off"})
+
+
+def parse_strict_bool(name: str, value: str) -> bool | None:
+    """``value`` of the setting ``name`` as a boolean, None when it is
+    empty or blank (unset). Anything else that is no boolean is a
+    ``ValueError``."""
+    text = value.strip().lower()
+    if not text:
+        return None
+    if text not in BOOL_TRUE | BOOL_FALSE:
+        raise ValueError(
+            f"Invalid {name}: {value!r}"
+            " (expected true/false, 1/0, yes/no or on/off)"
+        )
+    return text in BOOL_TRUE
+
+
 class ServerConfig(BaseModel):
     """MCP server process settings: transport, bind address, and auth.
 
@@ -206,6 +225,25 @@ class ServerConfig(BaseModel):
         default=False,
         description="Allow binding a non-loopback host without an auth_token",
     )
+    modern_protocol: bool = Field(
+        default=False,
+        description=(
+            "Serve MCP protocol 2026-07-28, which has no handshake and no "
+            "session, besides the older ones"
+        ),
+    )
+
+    @field_validator("modern_protocol", mode="before")
+    @classmethod
+    def _modern_protocol_from_yaml(cls, value: Any) -> Any:
+        """``${VAR}`` in YAML yields a string, parsed as the environment
+        variable is: blank is unset. So is a key with no value."""
+        if value is None:
+            return False
+        if isinstance(value, str):
+            return bool(parse_strict_bool("modern_protocol", value))
+        return value
+
     read_only: bool = Field(
         default=False,
         description=(

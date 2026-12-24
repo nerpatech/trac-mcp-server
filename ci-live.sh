@@ -31,7 +31,7 @@
 #
 # ci-live.sh --daemon <url> [--token-env NAME] [--instance PATH
 #                            [--allow-instance-writes]] [--expect-sha SHA]
-#                            [--allow-http]
+#                            [--allow-http] [--modern]
 #
 # The in-process suite above builds its own app from this checkout, so it
 # cannot see what only a DEPLOYED daemon has: the FreeBSD wheels it really
@@ -59,7 +59,9 @@
 # before any network call. http:// is accepted only for localhost, a
 # loopback address or a private or link-local IP literal (the token is sent
 # in the clear); any other http:// host is refused (exit 2) unless
-# --allow-http is given. Any other argument prints usage and
+# --allow-http is given. --modern runs the checks over protocol 2026-07-28
+# and fails against a daemon without server.modern_protocol (without it they
+# run on the older protocol). Any other argument prints usage and
 # exits 2. The daemon must be started WITHOUT --permissions-file: a daemon
 # that filters its tool list by permission is unsupported (check 3 expects
 # every tool this checkout defines, so it fails by design).
@@ -103,6 +105,7 @@ usage() {
     echo "       ci-live.sh --daemon URL [--token-env NAME]" >&2
     echo "                          [--instance PATH [--allow-instance-writes]]" >&2
     echo "                          [--expect-sha SHA] [--allow-http]" >&2
+    echo "                          [--modern]" >&2
     echo "       (--daemon: the daemon must run without --permissions-file)" >&2
 }
 
@@ -129,7 +132,7 @@ if [ "$#" -gt 0 ]; then
                 smoke_args+=("$1" "$2")
                 shift 2
                 ;;
-            --allow-instance-writes | --allow-http)
+            --allow-instance-writes | --allow-http | --modern)
                 smoke_args+=("$1")
                 shift
                 ;;

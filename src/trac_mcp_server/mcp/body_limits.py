@@ -1,7 +1,10 @@
 """Request body limits of the streamable HTTP endpoint (Trac
 /trac_mcp_server #355).
 
-Only a POST in an open session may be large, ``initialize`` excepted.
+Only a POST in an open session may be large, ``initialize`` excepted,
+and, with ``server.modern_protocol`` on, a POST whose headers name
+2026-07-28 and a method (``Mcp-Method``) (#344): the SDK serves that one without a session and holds
+nothing of it between requests, so none of what follows applies to it.
 Two loops of the SDK hold a session's last item until the next one
 arrives: the read loop its last message, the answer router its last
 answer. So after a large request or answer this server sends a ping
@@ -29,6 +32,7 @@ from mcp.server.transport_security import (
     DEFAULT_MAX_REQUEST_BODY_SIZE,
     RequestBodyLimitMiddleware,
 )
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
@@ -36,7 +40,9 @@ from starlette.types import Message, Receive, Scope, Send
 from .protocol_gate import (
     _error,
     _is_initialize,
+    _names_method,
     _parse_object,
+    _protocol_version,
     handle_http,
 )
 
@@ -67,9 +73,12 @@ class BodyLimiter:
         self,
         session_manager: StreamableHTTPSessionManager,
         max_body_size: int,
+        *,
+        modern: bool = False,
     ) -> None:
         self._session_manager = session_manager
         self._max_body_size = max_body_size
+        self._modern = modern
         # (session id, hash of str(id)) of each request being served: the
         # SDK keys its answer streams by str(id), which can be megabytes.
         self._in_flight: set[tuple[str, int]] = set()
@@ -82,10 +91,22 @@ class BodyLimiter:
         Outside ``handle_http``, which reads the body itself for some
         requests. Call this behind authentication.
         """
-        app = partial(handle_http, self._session_manager)
+        app = partial(
+            handle_http, self._session_manager, modern=self._modern
+        )
         limit = _SMALL_BODY_LIMIT
         session_id = Headers(scope=scope).get("mcp-session-id")
-        if session_id is not None:
+        if (
+            self._modern
+            and scope["method"] == "POST"
+            and _protocol_version(scope) in MODERN_PROTOCOL_VERSIONS
+            # Without it ``handle_http`` may serve it as ``initialize``,
+            # which a session would hold.
+            and _names_method(scope)
+        ):
+            # Whatever session it names: the SDK reads none.
+            limit = self._max_body_size
+        elif session_id is not None:
             # No public accessor, as in ``protocol_gate.handle_http``.
             if (
                 session_id
@@ -175,7 +196,11 @@ class BodyLimiter:
 
         try:
             await handle_http(
-                self._session_manager, scope, replay, counting_send
+                self._session_manager,
+                scope,
+                replay,
+                counting_send,
+                modern=self._modern,
             )
         finally:
             free_id()

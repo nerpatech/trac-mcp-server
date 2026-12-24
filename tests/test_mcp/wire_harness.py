@@ -23,6 +23,16 @@ from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.http_app import build_http_app
 
 TRAC_URL = "http://trac.invalid/env"
+MODERN = "2026-07-28"
+# What every 2026-07-28 request carries in ``params._meta``.
+ENVELOPE = {
+    "io.modelcontextprotocol/protocolVersion": MODERN,
+    "io.modelcontextprotocol/clientInfo": {
+        "name": "wire-test",
+        "version": "1",
+    },
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 0,
@@ -186,3 +196,23 @@ def rpc(method: str, params: Any = None, request_id: int = 1) -> dict:
     if params is not None:
         message["params"] = params
     return message
+
+
+def modern(
+    method: str, params: dict | None = None, request_id: object = 1
+) -> tuple[dict, dict[str, str]]:
+    """A 2026-07-28 request: ``(message, headers)``. There is no session;
+    the version and the method are in the headers and in the body."""
+    params = dict(params or {})
+    params["_meta"] = {**params.get("_meta", {}), **ENVELOPE}
+    headers = {"mcp-protocol-version": MODERN, "mcp-method": method}
+    name = params.get("name", params.get("uri"))
+    if name is not None:
+        headers["mcp-name"] = name
+    message = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": params,
+    }
+    return message, headers

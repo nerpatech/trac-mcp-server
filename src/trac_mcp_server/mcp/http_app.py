@@ -61,6 +61,11 @@ _SESSION_IDLE_TIMEOUT = 24 * 60 * 60
 _OIDC_SESSION_IDLE_TIMEOUT = 30 * 60
 _MAX_SESSIONS = 10_000
 
+# Seconds uvicorn waits for open requests at shutdown when 2026-07-28 is
+# served: nothing else cuts a running call there, so without a bound the
+# daemon, and whatever stops it, waits as long as the call takes.
+_MODERN_SHUTDOWN_TIMEOUT = 10
+
 
 class BearerAuthMiddleware:
     """Pure-ASGI middleware requiring ``Authorization: Bearer <token>``.
@@ -358,9 +363,13 @@ class _SessionManagerASGIApp:
         self,
         session_manager: StreamableHTTPSessionManager,
         max_body_size: int = request_body_limit(0),
+        *,
+        modern: bool = False,
     ) -> None:
         self._session_manager = session_manager
-        self._limiter = BodyLimiter(session_manager, max_body_size)
+        self._limiter = BodyLimiter(
+            session_manager, max_body_size, modern=modern
+        )
 
     async def __call__(
         self, scope: Scope, receive: Receive, send: Send
@@ -486,7 +495,9 @@ def build_http_app(
             Route(
                 server_config.path,
                 endpoint=_SessionManagerASGIApp(
-                    session_manager, max_body_size
+                    session_manager,
+                    max_body_size,
+                    modern=server_config.modern_protocol,
                 ),
             ),
         ],
@@ -530,5 +541,11 @@ async def run_http(
         host=server_config.host,
         port=server_config.port,
         log_config=None,
+        # None is uvicorn's default: no bound.
+        timeout_graceful_shutdown=(
+            _MODERN_SHUTDOWN_TIMEOUT
+            if server_config.modern_protocol
+            else None
+        ),
     )
     await uvicorn.Server(uvicorn_config).serve()

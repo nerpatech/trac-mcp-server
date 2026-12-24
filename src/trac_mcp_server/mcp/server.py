@@ -574,7 +574,11 @@ async def _run_to_the_end(
     call: Coroutine[Any, Any, types.CallToolResult],
 ) -> types.CallToolResult:
     """``call``, not cancelled when the connection closes under it, so a
-    batch is not left half stored. ``notifications/cancelled`` stops it."""
+    batch is not left half stored. ``notifications/cancelled`` stops it.
+
+    On 2026-07-28 over HTTP a client cancels by closing the response
+    stream, which cannot be told from a lost connection, so such a call
+    runs to its end too."""
     task = asyncio.ensure_future(call)
     _running_calls.add(task)
     task.add_done_callback(_running_calls.discard)
@@ -673,6 +677,9 @@ async def _on_read_resource(
 server = Server(
     "trac-mcp-server",
     version=_SERVER_VERSION,
+    # Else the SDK's 2026-07-28 HTTP path runs the whole ``tools/list``
+    # handler before each call that has arguments.
+    get_tool_input_schema=_served_input_schema,
     on_list_tools=_in_request_context(_on_list_tools),
     on_call_tool=_in_request_context(_on_call_tool),
     on_list_resources=_in_request_context(_on_list_resources),
@@ -691,7 +698,8 @@ server = Server(
 def log_startup_settings(
     server_config: ServerConfig, write_gate: bool
 ) -> None:
-    """Log the write gate's state (ticket #153).
+    """Log whether 2026-07-28 is served (Trac /trac_mcp_server #344) and
+    the write gate's state (ticket #153).
 
     The Trac config that carries ``write_gate`` is only loaded by the
     lifespan, which is why this line is written once that has run. The
@@ -701,6 +709,11 @@ def log_startup_settings(
     gate is off, so a switch left set after a test stands out in the
     journal instead of reading like every other startup.
     """
+    logger.info(
+        "modern_protocol=%s: 2026-07-28 %s served",
+        "on" if server_config.modern_protocol else "off",
+        "is" if server_config.modern_protocol else "is not",
+    )
     if write_gate:
         logger.info("write_gate=on")
     else:
@@ -951,7 +964,7 @@ async def main(config_overrides: dict | None = None):
             set_oidc_cache(OidcClientCache(ctx["config"], oidc_rpc_url))
         try:
             if server_config.transport == "stdio":
-                await _run_stdio()
+                await _run_stdio(modern=server_config.modern_protocol)
             else:
                 await run_http(server, server_config)
         finally:
@@ -962,7 +975,7 @@ async def main(config_overrides: dict | None = None):
             set_file_access("off")
 
 
-async def _run_stdio() -> None:
+async def _run_stdio(modern: bool = False) -> None:
     """Serve the MCP protocol over stdio JSON-RPC."""
     async with mcp.server.stdio.stdio_server() as (
         read_stream,
@@ -983,6 +996,7 @@ async def _run_stdio() -> None:
             write_stream,
             init_options,
             {_STDIO_STATE: True},
+            modern=modern,
         )
         # Calls still running at EOF; the process must not end under them.
         if _running_calls:

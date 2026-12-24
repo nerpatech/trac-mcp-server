@@ -32,6 +32,7 @@ Usage:
     python scripts/daemon_smoke.py URL --token-env OTHER_VAR
     python scripts/daemon_smoke.py URL --instance /other --allow-instance-writes
     python scripts/daemon_smoke.py URL --expect-sha SHA
+    python scripts/daemon_smoke.py URL --modern
     python scripts/daemon_smoke.py http://public-host:8092 --allow-http
 
 ``http://`` is accepted only for ``localhost``, a loopback address or an
@@ -44,6 +45,10 @@ its prefix) makes check 1 fail unless ``/healthz`` reports a clean
 release starting with SHA; anything else is refused before any network
 call (exit 2, NOT RUN).
 
+``--modern`` runs checks 3-6 over protocol 2026-07-28, which the daemon
+serves only with ``server.modern_protocol`` on; against one with it off
+check 3 fails, with no fallback to the older protocol.
+
 ``URL`` is the daemon's base (``http://host:8092``); a trailing ``/mcp`` or
 ``/`` is accepted and removed. Checks run in order and stop at the first
 failure, one ``PASS <n> <name>`` / ``FAIL <n> <name>: <reason>`` line each:
@@ -52,7 +57,9 @@ failure, one ``PASS <n> <name>`` / ``FAIL <n> <name>: <reason>`` line each:
                    "release"; with --expect-sha that must be the commit
   2 auth_enforced  POST /mcp with no Authorization is 401
   3 tools          initialize + tools/list; every tool this checkout
-                   defines is listed by the daemon
+                   defines is listed by the daemon (with --modern,
+                   server/discover must negotiate 2026-07-28 in place of
+                   initialize)
   4 read           wiki_get WikiStart on the test instance
   5 write_read     write Smoke/DaemonSmoke with a fresh nonce, read it
                    back, compare byte for byte
@@ -130,6 +137,7 @@ EXIT_NOT_RUN = 2
 WIKI_PAGE = "Smoke/DaemonSmoke"
 TICKET_SUMMARY = "ci-live.sh --daemon smoke ticket"
 TICKET_SEARCH = f"summary~={TICKET_SUMMARY}&status!=closed"
+MODERN_PROTOCOL = "2026-07-28"
 
 HTTP_TIMEOUT = 15.0
 # One MCP call. A tool call that reaches Trac and back is seconds, so a
@@ -966,8 +974,30 @@ _CHECK_NAMES = {
 }
 
 
+async def _connect(session, modern: bool):
+    """``initialize``, or with ``modern`` ``server/discover``; the object
+    that has the daemon's ``server_info``."""
+    if not modern:
+        return await session.initialize()
+    from mcp.shared.exceptions import MCPError
+
+    refused = (
+        f"the daemon does not serve {MODERN_PROTOCOL}; is "
+        "server.modern_protocol (TRAC_MCP_MODERN_PROTOCOL) on?"
+    )
+    try:
+        await session.discover()
+    except MCPError as exc:
+        raise CheckFailed(f"{refused} server/discover: {exc}") from None
+    if session.protocol_version != MODERN_PROTOCOL:
+        raise CheckFailed(
+            f"{refused} negotiated {session.protocol_version}"
+        )
+    return session
+
+
 async def _session_checks(
-    base, token, reporter, progress, instance
+    base, token, reporter, progress, instance, modern
 ) -> None:
     """Checks 3-6 on one MCP session, recording where they got to."""
     import anyio
@@ -987,11 +1017,14 @@ async def _session_checks(
 
                 async def tools():
                     with anyio.fail_after(INIT_TIMEOUT):
-                        init = await session.initialize()
+                        init = await _connect(session, modern)
                         progress.version = init.server_info.version
-                        return await check_tools(
+                        detail = await check_tools(
                             session, init, reporter
                         )
+                        if modern:
+                            detail += f", protocol {MODERN_PROTOCOL}"
+                        return detail
 
                 scoped = Scoped(session, instance)
 
@@ -1024,6 +1057,7 @@ async def run_smoke(
     out=None,
     instance: str = DEFAULT_INSTANCE,
     expect_sha: str | None = None,
+    modern: bool = False,
 ) -> int:
     """Run the checks against ``base``; the process exit code.
 
@@ -1061,7 +1095,9 @@ async def run_smoke(
 
     progress = Progress()
     try:
-        await _session_checks(base, token, reporter, progress, instance)
+        await _session_checks(
+            base, token, reporter, progress, instance, modern
+        )
     except Exception as exc:
         # The session machinery failed outside any one check: opening
         # it, or closing it afterwards. Closing noise after a verdict is
@@ -1155,6 +1191,12 @@ def main(argv: list[str] | None = None) -> int:
         help="fail check 1 unless /healthz reports a clean release "
         "that starts with SHA (7 to 40 lowercase hex characters)",
     )
+    parser.add_argument(
+        "--modern",
+        action="store_true",
+        help=f"run checks 3-6 over protocol {MODERN_PROTOCOL}; fails "
+        "against a daemon without server.modern_protocol",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -1206,6 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
             token,
             instance=args.instance,
             expect_sha=args.expect_sha,
+            modern=args.modern,
         )
     )
 

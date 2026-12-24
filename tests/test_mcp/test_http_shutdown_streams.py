@@ -32,6 +32,7 @@ import pytest
 from sse_starlette.sse import AppStatus
 
 from tests.test_mcp.test_http_identity import _free_port
+from tests.test_mcp.wire_harness import modern
 from trac_mcp_server.mcp import http_app
 from trac_mcp_server.mcp.http_app import _SessionManagerASGIApp
 
@@ -479,3 +480,165 @@ async def test_sigterm_is_prompt_while_a_gone_client_is_waited_for(
     output = log_path.read_text(errors="replace")
     assert _SHUTTING_DOWN in output, output
     assert "ERROR" not in output, output
+
+
+# -- 2026-07-28: nothing cuts a running call but uvicorn's bound (#344) --
+
+_BOUND = 2
+_MARGIN = 3
+
+# ``block`` waits ``seconds``, without them for ever: in a worker thread,
+# as a real tool's RPC does, when ``thread`` is set.
+_MODERN_SERVER_SCRIPT = """
+import anyio, asyncio, logging, sys, time
+import mcp.types as types
+from mcp.server import _streamable_http_modern
+from mcp.server.lowlevel import Server
+from trac_mcp_server.config_schema import ServerConfig
+from trac_mcp_server.mcp import http_app
+
+logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+http_app._MODERN_SHUTDOWN_TIMEOUT = int(sys.argv[2])
+_streamable_http_modern._SSE_PING_INTERVAL = float(sys.argv[3])
+config = ServerConfig(
+    transport="http",
+    host="127.0.0.1",
+    port=int(sys.argv[1]),
+    path="/mcp",
+    modern_protocol=True,
+)
+
+async def call_tool(ctx, params):
+    arguments = params.arguments or {}
+    print("call started", flush=True)
+    if arguments.get("thread"):
+        await asyncio.to_thread(time.sleep, arguments["seconds"])
+    elif "seconds" in arguments:
+        await anyio.sleep(arguments["seconds"])
+    else:
+        await anyio.sleep_forever()
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text="done")]
+    )
+
+server = Server("t", on_call_tool=call_tool)
+
+asyncio.run(http_app.run_http(server, config))
+"""
+
+
+async def _sigterm_during_a_modern_call(
+    tmp_path, arguments: dict, ping_interval: float = 30
+) -> tuple[float, int | None, bytes, BaseException | None, str]:
+    """SIGTERM the daemon while a 2026-07-28 call runs; returns the
+    seconds it took to exit, then the client's status, body and error,
+    and the child's output."""
+    port = _free_port()
+    base = f"http://127.0.0.1:{port}"
+    log_path = tmp_path / "server.log"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+    message, headers = modern(
+        "tools/call", {"name": "block", "arguments": arguments}
+    )
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                _MODERN_SERVER_SCRIPT,
+                str(port),
+                str(_BOUND),
+                str(ping_interval),
+            ],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=env,
+        )
+    status: int | None = None
+    body = b""
+    error: BaseException | None = None
+    try:
+        async with httpx2.AsyncClient(timeout=20) as client:
+            await _wait_healthy(client, base, proc)
+
+            async def call() -> None:
+                nonlocal status, body, error
+                try:
+                    async with client.stream(
+                        "POST",
+                        f"{base}/mcp",
+                        json=message,
+                        headers={**_ACCEPT, **headers},
+                    ) as response:
+                        status = response.status_code
+                        async for chunk in response.aiter_raw():
+                            body += chunk
+                except httpx2.HTTPError as exc:
+                    error = exc
+
+            calling = asyncio.ensure_future(call())
+            deadline = time.monotonic() + 10
+            while "call started" not in log_path.read_text():
+                assert time.monotonic() < deadline, log_path.read_text()
+                await asyncio.sleep(0.02)
+            # Long enough for a short ping interval to commit the stream.
+            await asyncio.sleep(0.5)
+            stopped = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            while proc.poll() is None:
+                assert time.monotonic() - stopped < 15, "still running"
+                await asyncio.sleep(0.05)
+            took = time.monotonic() - stopped
+            await asyncio.wait_for(calling, 10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+    output = log_path.read_text(errors="replace")
+    return took, status, body, error, output
+
+
+@_posix_only
+@pytest.mark.parametrize(
+    "arguments",
+    [{}, {"seconds": 12, "thread": True}],
+    ids=["loop", "thread"],
+)
+@pytest.mark.parametrize(
+    "ping_interval", [30, 0.1], ids=["not-started", "streaming"]
+)
+async def test_sigterm_ends_a_long_modern_call_at_the_bound(
+    tmp_path, ping_interval, arguments
+):
+    (
+        took,
+        status,
+        body,
+        error,
+        output,
+    ) = await _sigterm_during_a_modern_call(
+        tmp_path, arguments, ping_interval
+    )
+    assert took < _BOUND + _MARGIN, (took, output)
+    assert b'"result"' not in body, body
+    # Never a clean-looking success: a 500, or a stream cut short.
+    if ping_interval < 1:
+        assert status == 200, (status, output)
+        assert isinstance(error, httpx2.HTTPError), (body, output)
+    else:
+        assert status == 500 or error is not None, (status, body)
+
+
+@_posix_only
+async def test_a_modern_call_within_the_bound_is_answered(tmp_path):
+    (
+        took,
+        status,
+        body,
+        error,
+        output,
+    ) = await _sigterm_during_a_modern_call(tmp_path, {"seconds": 1})
+    assert (status, error) == (200, None), (status, error, output)
+    assert b'"text":"done"' in body, body
+    assert took < _BOUND + _MARGIN, (took, output)

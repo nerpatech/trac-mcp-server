@@ -7,6 +7,7 @@ called on. So an answer names whose credentials served the request.
 """
 
 import contextlib
+import dataclasses
 import threading
 from types import SimpleNamespace
 
@@ -33,9 +34,11 @@ from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.oidc import OidcClientCache
 
 from .wire_harness import (
+    MODERN,
     TRAC_URL,
     free_port,
     http_request,
+    modern,
     open_session,
     rpc,
     running_app,
@@ -69,6 +72,7 @@ def _served(
     permissions: frozenset[str] | None = None,
     read_only: bool = False,
     oidc: bool = False,
+    modern_protocol: bool = False,
 ):
     """The production server over HTTP, its globals filled as ``main()``
     fills them. Yields the port."""
@@ -84,6 +88,7 @@ def _served(
         host="127.0.0.1",
         port=free_port(),
         read_only=read_only,
+        modern_protocol=modern_protocol,
         **auth,
     )
     server_module.set_instances(instances)
@@ -111,13 +116,29 @@ def _bearer(token: str | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
+def _request(port, session, token, method, params, request_id) -> tuple:
+    """One request with ``token``'s bearer. A ``session`` from
+    ``_session_for(..., modern=True)`` makes it a 2026-07-28 one."""
+    headers = {**session, **_bearer(token)}
+    if session.get("mcp-protocol-version") == MODERN:
+        message, extra = modern(method, params, request_id)
+        headers.update(extra)
+    else:
+        message = rpc(method, params, request_id)
+    status, _, answer = http_request(port, message, headers)
+    return status, answer
+
+
 def _call(port, session, token, name="ping", request_id=1) -> str:
     """``tools/call`` on ``session`` with ``token``'s bearer; the text of
     the answer's first block."""
-    status, _, answer = http_request(
+    status, answer = _request(
         port,
-        rpc("tools/call", {"name": name, "arguments": {}}, request_id),
-        {**session, **_bearer(token)},
+        session,
+        token,
+        "tools/call",
+        {"name": name, "arguments": {}},
+        request_id,
     )
     assert status == 200, (status, answer)
     assert answer["id"] == request_id
@@ -125,14 +146,13 @@ def _call(port, session, token, name="ping", request_id=1) -> str:
 
 
 def _read_index(port, session, token, request_id=1) -> str:
-    status, _, answer = http_request(
+    status, answer = _request(
         port,
-        rpc(
-            "resources/read",
-            {"uri": "trac://wiki/_index"},
-            request_id,
-        ),
-        {**session, **_bearer(token)},
+        session,
+        token,
+        "resources/read",
+        {"uri": "trac://wiki/_index"},
+        request_id,
     )
     assert status == 200, (status, answer)
     return answer["result"]["contents"][0]["text"]
@@ -142,17 +162,43 @@ def _served_as(who: str) -> str:
     return f"API version: {who}\n"
 
 
-def _session_for(port, token):
+def _session_for(port, token, modern=False):
+    """The headers of a client's next requests. 2026-07-28 has no
+    session to open."""
+    if modern:
+        return {"mcp-protocol-version": MODERN, **_bearer(token)}
     return open_session(port, headers=_bearer(token))[1]
+
+
+@dataclasses.dataclass
+class _Protocol:
+    """Which protocol a test's clients speak, and the server setting."""
+
+    modern: bool
+    setting: bool
+
+    def served(self, **kwargs):
+        return _served(modern_protocol=self.setting, **kwargs)
+
+    def session(self, port, token):
+        return _session_for(port, token, modern=self.modern)
+
+
+@pytest.fixture(
+    params=[(False, False), (False, True), (True, True)],
+    ids=["handshake", "handshake-setting-on", "modern"],
+)
+def protocol(request) -> _Protocol:
+    return _Protocol(*request.param)
 
 
 @pytest.mark.parametrize(
     "token, who",
     [(ALICE, "alice-u"), (BOB, "bob-u"), (STATIC, "default")],
 )
-def test_token_selects_the_credentials(token, who):
-    with _served() as port:
-        session = _session_for(port, token)
+def test_token_selects_the_credentials(protocol, token, who):
+    with protocol.served() as port:
+        session = protocol.session(port, token)
         assert _served_as(who) in _call(port, session, token)
         assert who in _read_index(port, session, token)
 
@@ -165,10 +211,10 @@ class _PassThrough:
         await self._app(scope, receive, send)
 
 
-def test_unmarked_request_is_refused(monkeypatch):
+def test_unmarked_request_is_refused(protocol, monkeypatch):
     monkeypatch.setattr(http_app, "BearerAuthMiddleware", _PassThrough)
-    with _served() as port:
-        session = _session_for(port, None)
+    with protocol.served() as port:
+        session = protocol.session(port, None)
         for text in (
             _call(port, session, None),
             _read_index(port, session, None),
@@ -233,10 +279,10 @@ def _assert_no_crossing(
             assert _served_as(who) in str(answer), answers
 
 
-def test_two_identities_on_separate_sessions(monkeypatch):
+def test_two_identities_on_separate_sessions(protocol, monkeypatch):
     _interleaved(monkeypatch, 2)
-    with _served() as port:
-        sessions = [_session_for(port, t) for t in (ALICE, BOB)]
+    with protocol.served() as port:
+        sessions = [protocol.session(port, t) for t in (ALICE, BOB)]
         _assert_no_crossing(
             port, sessions, [ALICE, BOB], ["alice-u", "bob-u"]
         )
@@ -265,11 +311,11 @@ def test_each_bearer_is_served_on_one_session_id(monkeypatch):
     _same_session_check(monkeypatch)
 
 
-def test_oidc_tokens_never_cross(monkeypatch):
+def test_oidc_tokens_never_cross(protocol, monkeypatch):
     _interleaved(monkeypatch, 2)
-    with _served(oidc=True) as port:
+    with protocol.served(oidc=True) as port:
         sessions = [
-            _session_for(port, t) for t in ("oidc-one", "oidc-two")
+            protocol.session(port, t) for t in ("oidc-one", "oidc-two")
         ]
         _assert_no_crossing(
             port,
@@ -293,33 +339,54 @@ def test_oidc_tokens_never_cross(monkeypatch):
         assert "oidc-one" in str(answers[1]), answers
 
 
-def test_read_only_mode_keeps_the_callers_credentials():
-    with _served(read_only=True) as port:
-        session = _session_for(port, ALICE)
+def test_read_only_mode_keeps_the_callers_credentials(protocol):
+    with protocol.served(read_only=True) as port:
+        session = protocol.session(port, ALICE)
         assert _served_as("alice-u") in _call(port, session, ALICE)
         assert "unknown_tool" in _call(
             port, session, ALICE, name="ticket_create"
         )
 
 
-def test_permissions_filter_keeps_the_callers_credentials():
-    with _served(permissions=frozenset({"WIKI_VIEW"})) as port:
-        session = _session_for(port, BOB)
+def test_permissions_filter_keeps_the_callers_credentials(protocol):
+    with protocol.served(permissions=frozenset({"WIKI_VIEW"})) as port:
+        session = protocol.session(port, BOB)
         assert "bob-u" in _read_index(port, session, BOB)
         assert "unknown_tool" in _call(
             port, session, BOB, name="ticket_get"
         )
 
 
-def test_the_identity_reaches_worker_threads(monkeypatch):
+def test_the_identity_reaches_worker_threads(protocol, monkeypatch):
     monkeypatch.setattr(
         TracClient,
         "validate_connection",
         lambda self: getattr(caller_identity(), "name", "none"),
     )
-    with _served() as port:
-        session = _session_for(port, ALICE)
+    with protocol.served() as port:
+        session = protocol.session(port, ALICE)
         assert _served_as("alice") in _call(port, session, ALICE)
+
+
+def test_a_request_without_its_http_request_gets_no_credentials(
+    protocol, monkeypatch
+):
+    """Through the real server: the SDK hands the handlers a context with
+    no request object."""
+
+    async def strip(ctx, call_next):
+        return await call_next(dataclasses.replace(ctx, request=None))
+
+    monkeypatch.setattr(
+        server_module.server,
+        "middleware",
+        [*server_module.server.middleware, strip],
+    )
+    with protocol.served() as port:
+        session = protocol.session(port, ALICE)
+        text = _call(port, session, ALICE)
+        assert text.startswith("Error (permission_denied)"), text
+        assert "API version" not in text
 
 
 # -- the request object itself ------------------------------------------
