@@ -129,6 +129,24 @@ class TestProjectIndexScraping:
             == []
         )
 
+    def test_scrape_missing_ca_bundle_returns_empty_list(
+        self, tmp_path
+    ):
+        """``requests`` raises a plain ``OSError`` for this, before it
+        connects."""
+        from trac_mcp_server.detection.web_scraper import (
+            scrape_project_index,
+        )
+
+        with requests.Session() as session:
+            session.trust_env = False
+            session.verify = str(tmp_path / "missing.pem")
+            result = scrape_project_index(
+                "https://127.0.0.1:1/", session, 5
+            )
+
+        assert result == []
+
     def test_scrape_ignores_links_without_href(self):
         from trac_mcp_server.detection.web_scraper import (
             scrape_project_index,

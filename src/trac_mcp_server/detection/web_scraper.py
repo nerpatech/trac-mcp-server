@@ -42,9 +42,11 @@ def scrape_project_index(
         Returns an empty list, with a warning in the log, when the page
         cannot be fetched or parsed.
 
-    Any other exception propagates: a caller's mistake, such as passing
-    something that is not a session, must not look like a host that lists
-    no projects (Trac /trac_mcp_server #326).
+    Any other exception propagates: passing something that is not a
+    session must not look like a host that lists no projects (Trac
+    /trac_mcp_server #326). A malformed ``host_url`` or ``timeout``
+    still gives an empty list: requests reports it with the same
+    ``ValueError`` as a redirect to a malformed URL.
     """
     try:
         response = session.get(host_url, timeout=timeout)
@@ -87,7 +89,9 @@ def scrape_project_index(
         )
         return []
 
-    except requests.RequestException as e:
+    # RequestException is an OSError; requests also raises a plain one,
+    # for a CA bundle that does not exist.
+    except OSError as e:
         logger.warning(
             "Project index scrape failed: connection error - %s", e
         )
@@ -101,6 +105,7 @@ def scrape_project_index(
         # ParserError: a body with no element in it. ValueError: requests
         # lets it out unwrapped for a redirect to a malformed URL.
         logger.warning(
-            "Project index scrape failed: malformed response - %s", e
+            "Project index scrape failed: malformed response or argument - %s",
+            e,
         )
         return []
