@@ -1393,6 +1393,7 @@ class TracClient:
         attributes: dict[str, Any] | None = None,
         notify: bool = False,
         base_ts: str | int | None = None,
+        quoted_chars: int = 0,
     ) -> list[Any]:
         """
         Update an existing ticket.
@@ -1419,19 +1420,23 @@ class TracClient:
                 refuses it), not anything since the caller's own read
                 (ticket #50). Kept for backward compatibility; prefer
                 passing ``base_ts``.
+            quoted_chars: How many characters at the start of
+                ``comment`` are a quote the server prepended, not the
+                author's text; they do not count toward the limit.
 
         Returns:
             Updated ticket data [id, created, modified, attributes]
 
         Raises:
-            ValueError: If comment exceeds 10000 characters
+            ValueError: If comment, less quoted_chars, exceeds 10000
+                characters
             TicketUpdateConflict: If base_ts was supplied and is stale --
                 the ticket changed since that token was read
             xmlrpc.client.Fault: If ticket not found, validation fails, or
                 (when base_ts is omitted) another other server-side error
         """
         # Validate comment length
-        if comment and len(comment) > MAX_COMMENT_CHARS:
+        if comment and len(comment) - quoted_chars > MAX_COMMENT_CHARS:
             raise ValueError(
                 f"Comment exceeds maximum length of {MAX_COMMENT_CHARS} "
                 "characters"

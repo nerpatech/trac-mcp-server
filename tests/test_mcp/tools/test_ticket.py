@@ -1573,6 +1573,83 @@ class TestHandleTicketUpdate(unittest.TestCase):
             self.assertIn("> Second line.", posted_comment)
             self.assertIn("New reply text", posted_comment)
 
+    def test_update_reply_to_long_comment_passes_the_real_cap(self):
+        """A short reply to a long comment reaches Trac with the whole
+        quote: the real update_ticket does not count it (#286).
+        """
+        client = TracClient(
+            Config(
+                trac_url="https://trac.example.com",
+                username="u",
+                password="p",
+            )
+        )
+        quoted = "q" * 9990
+        own = "Short reply, well past the ten characters left."
+        changelog = [(1700000000, "alice", "comment", "3", quoted, 1)]
+
+        with (
+            patch.object(
+                client, "get_ticket_changelog", return_value=changelog
+            ),
+            patch.object(
+                client, "wiki_to_html", return_value="<p>ok</p>"
+            ),
+            patch.object(
+                client,
+                "_rpc_request",
+                return_value=[42, "c", "m", {"_ts": "2"}],
+            ) as rpc,
+        ):
+            result = asyncio.run(
+                _handle_update(
+                    client,
+                    {
+                        "ticket_id": 42,
+                        "comment": own,
+                        "reply_to": 3,
+                        "base_ts": "1",
+                    },
+                )
+            )
+
+        self.assertFalse(result.is_error, result.content)
+        # The handler reads the posted comment back afterwards, so pick
+        # the write out of the calls.
+        updates = [
+            c for c in rpc.call_args_list if c.args[1] == "update"
+        ]
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(
+            updates[0].args[:4],
+            (
+                "ticket",
+                "update",
+                42,
+                f"Replying to [comment:3 alice]:\n> {quoted}\n\n{own}",
+            ),
+        )
+
+    def test_update_without_reply_to_passes_no_quoted_chars(self):
+        """Without reply_to the update_ticket call carries no keyword."""
+        with patch(
+            "trac_mcp_server.mcp.tools.ticket_write.run_sync"
+        ) as mock_run_sync:
+            mock_run_sync.return_value = True
+            asyncio.run(
+                _handle_update(
+                    self.mock_client,
+                    {"ticket_id": 42, "comment": "Plain text"},
+                )
+            )
+
+        update_call = next(
+            c
+            for c in mock_run_sync.call_args_list
+            if c.args[0] is self.mock_client.update_ticket
+        )
+        self.assertEqual(update_call.kwargs, {})
+
     def test_update_reply_to_missing_comment_number_errors(self):
         """reply_to pointing at a comment number that doesn't exist in
         the changelog returns a not_found error instead of silently

@@ -585,6 +585,7 @@ async def _handle_update(
     # comments; correcting or removing one is ticket_comment_edit/delete
     # (the tracrpc_comment plugin, see ticket_comment.py).
     reply_to = args.get("reply_to")
+    quoted_chars = 0
     if reply_to is not None:
         if not comment:
             return build_error_response(
@@ -631,10 +632,12 @@ async def _handle_update(
             f"> {line}"
             for line in re.split(r"\r?\n", quoted_text.rstrip())
         )
+        own_chars = len(comment)
         comment = (
             f"Replying to [comment:{wanted.cnum} {quoted_author}]:\n"
             f"{quote_lines}\n\n{comment}"
         )
+        quoted_chars = len(comment) - own_chars
 
     # Build attributes dict (skip None values)
     attributes: dict[str, Any] = {}
@@ -701,8 +704,8 @@ async def _handle_update(
         if gate.refusal is None:
             # What update_ticket refuses before or at the write, answered
             # with the same codes (ticket #256). The comment cap is on
-            # the text as it would be sent, reply_to's quote included.
-            if comment and len(comment) > MAX_COMMENT_CHARS:
+            # the author's own text, reply_to's quote left out (#286).
+            if len(args.get("comment", "")) > MAX_COMMENT_CHARS:
                 return build_error_response(
                     "validation_error",
                     f"Comment exceeds maximum length of "
@@ -735,6 +738,10 @@ async def _handle_update(
     # Update ticket. base_ts, when supplied, is forwarded verbatim as
     # Trac's optimistic-lock token -- see TracClient.update_ticket (#50).
     base_ts = args.get("base_ts")
+    # The reply quote does not count toward the comment cap (#286).
+    quote_kwargs = (
+        {"quoted_chars": quoted_chars} if quoted_chars else {}
+    )
     try:
         update_result = await run_sync(
             client.update_ticket,
@@ -743,6 +750,7 @@ async def _handle_update(
             attributes,
             False,
             base_ts,
+            **quote_kwargs,
         )
     except TicketUpdateConflict as e:
         if e.changes:

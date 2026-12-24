@@ -1355,6 +1355,32 @@ def test_update_ticket_comment_too_long(mock_post, mock_config):
     assert "Comment exceeds maximum length" in str(exc_info.value)
 
 
+def test_update_ticket_comment_cap_leaves_out_quoted_chars(mock_config):
+    """The first quoted_chars characters are a quote the server
+    prepended: only the rest counts toward the limit (#286)."""
+    client = TracClient(mock_config)
+    quote = "> quoted\n\n"
+    at_cap = quote + "x" * 10000
+
+    with patch.object(client, "_rpc_request") as rpc:
+        client.update_ticket(
+            42, comment=at_cap, base_ts="1", quoted_chars=len(quote)
+        )
+        assert rpc.call_args[0][3] == at_cap
+
+        rpc.reset_mock()
+        with pytest.raises(ValueError) as exc_info:
+            client.update_ticket(
+                42,
+                comment=at_cap + "x",
+                base_ts="1",
+                quoted_chars=len(quote),
+            )
+        rpc.assert_not_called()
+
+    assert "Comment exceeds maximum length" in str(exc_info.value)
+
+
 @patch("trac_mcp_server.core.client.requests.Session.post")
 def test_update_ticket_without_base_ts_mints_own_token(
     mock_post, mock_config
