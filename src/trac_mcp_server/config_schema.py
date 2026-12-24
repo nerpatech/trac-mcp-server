@@ -235,9 +235,11 @@ class ServerConfig(BaseModel):
 
     @field_validator("modern_protocol", mode="before")
     @classmethod
-    def _modern_protocol_from_string(cls, value: Any) -> Any:
+    def _modern_protocol_from_yaml(cls, value: Any) -> Any:
         """``${VAR}`` in YAML yields a string, parsed as the environment
-        variable is: blank is unset."""
+        variable is: blank is unset. So is a key with no value."""
+        if value is None:
+            return False
         if isinstance(value, str):
             return bool(parse_strict_bool("modern_protocol", value))
         return value

@@ -1315,3 +1315,21 @@ def test_modern_protocol_unrecognised_value_refused(monkeypatch, value):
     monkeypatch.setenv("TRAC_MCP_MODERN_PROTOCOL", value)
     with pytest.raises(ValueError, match="TRAC_MCP_MODERN_PROTOCOL"):
         _bootstrap_with_yaml(None)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["modern_protocol:", "modern_protocol: ~", 'modern_protocol: ""'],
+)
+def test_modern_protocol_without_a_value_in_a_yaml_file(
+    monkeypatch, tmp_path, line
+):
+    """Through the real loader: a key with no value is unset."""
+    _clear_server_env(monkeypatch)
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(f"server:\n  transport: http\n  {line}\n")
+    monkeypatch.setenv("TRAC_MCP_CONFIG", str(config_file))
+    with patch("trac_mcp_server.config_bootstrap.load_dotenv"):
+        server_config = bootstrap_server_config(None)
+    assert server_config.transport == "http"
+    assert server_config.modern_protocol is False
