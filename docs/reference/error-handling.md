@@ -113,7 +113,7 @@ Error (write_outcome_unknown): The write of page 'Page' was sent, but no answer 
 Action: Read the page with wiki_get(page_name='Page') before writing again.
 ```
 
-**Resolution:** Read the page and compare it with what was sent; write again only if it was not stored. From `wiki_create`, `wiki_update` and `wiki_file_push`, when the write request itself (`wiki.putPage` or `wiki.putPageIfVersion`) got a read timeout, a dropped connection, a broken reply, an HTTP 5xx, or a reply that is not XML-RPC. A connection that was never made, a certificate that does not verify, an HTTP 4xx and an XML-RPC fault mean nothing was stored and keep their own error type, as does a failing read before the write (Trac /trac_mcp_server #354).
+**Resolution:** Read the page and compare it with what was sent; write again only if it was not stored. From `wiki_create`, `wiki_update` and `wiki_file_push`, when the write request itself (`wiki.putPage` or `wiki.putPageIfVersion`) got a read timeout, a dropped connection, a broken reply, an HTTP 5xx, or a reply that is not XML-RPC. A connection that was never made, a certificate that does not verify, an HTTP 4xx and an XML-RPC fault mean nothing was stored and keep their own error type, as does a failing read before the write (Trac /trac_mcp_server #354). Two failures where nothing was sent are still reported as `write_outcome_unknown`: a TLS failure other than certificate verification (an `https://` URL on a plain HTTP port, for example), because the same error also covers failures after the request was sent; and an HTTP proxy that refuses the tunnel to Trac.
 
 ### server_error
 
