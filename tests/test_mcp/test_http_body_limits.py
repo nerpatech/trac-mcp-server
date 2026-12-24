@@ -1,13 +1,16 @@
 """Request body limits of the streamable HTTP endpoint (Trac
 /trac_mcp_server #355): 413 over ``max(4 MiB, 3 * max_inline_bytes + 1
-MiB)``, 64 KiB without a session and for ``initialize``, and a session
-keeps no large message after answering it."""
+MiB)`` for a POST in an open session, 16 KiB for everything else and for
+``initialize``, and a session keeps no large message after answering it.
+An unknown session stays 404."""
 
+import asyncio
 import base64
 import gc
 import http.client
 import json
 import time
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
@@ -34,7 +37,7 @@ from trac_mcp_server.mcp.tools import file_io
 
 KIB = 1024
 MIB = 1024 * KIB
-SMALL_LIMIT = 64 * KIB
+SMALL_LIMIT = 16 * KIB
 # Small enough that the 4 MiB floor is the limit.
 TINY_INLINE = 1000
 FLOOR = 4 * MIB
@@ -385,3 +388,137 @@ def test_each_large_request_is_followed_by_an_answered_ping(
         assert request["method"] == "ping"
         assert request["id"].startswith("trac-mcp-release-")
         assert f'"id":"{request["id"]}","result"'.encode() in response
+
+
+def _status_of(port: int, method: str, headers: dict, size: int) -> int:
+    """The status of a request with a body of ``size`` bytes; the
+    response is not read, so an SSE stream does not block."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(
+            method,
+            "/mcp",
+            body=b" " * size,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                **headers,
+            },
+        )
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE", "PUT"])
+def test_only_a_post_in_a_session_gets_the_large_limit(method):
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        over = SMALL_LIMIT + 1
+        assert _status_of(port, method, session, over) == 413
+        assert _ping(port, session) == 200
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_a_large_body_without_a_session_is_413_whatever_the_method(
+    method,
+):
+    with _serving() as (port, _, made):
+        assert _status_of(port, method, {}, SMALL_LIMIT + 1) == 413
+        assert made[0]._server_instances == {}
+
+
+def _record_bodies(monkeypatch) -> list[int]:
+    """The size of each request body the session manager reads."""
+    sizes: list[int] = []
+    manager = http_app.StreamableHTTPSessionManager
+    real = manager.handle_request
+
+    async def handle_request(self, scope, receive, send):
+        first = await receive()
+        sizes.append(len(first.get("body", b"")))
+        pending = [first]
+
+        async def replay():
+            return pending.pop() if pending else await receive()
+
+        await real(self, scope, replay, send)
+
+    monkeypatch.setattr(manager, "handle_request", handle_request)
+    return sizes
+
+
+@pytest.mark.parametrize(
+    "version", ["2025-11-25", "2026-07-28"], ids=["handshake", "odd"]
+)
+def test_an_unknown_session_is_404_whatever_the_size(
+    monkeypatch, version
+):
+    headers = {
+        "mcp-session-id": "made-up",
+        "mcp-protocol-version": version,
+    }
+    large = {**_large_initialize(), "pad": "y" * (10 * MIB)}
+    with _serving(INLINE) as (port, _, _):
+        sizes = _record_bodies(monkeypatch)
+        small = http_request(port, rpc("ping"), headers)
+        status, _, answer = http_request(port, large, headers)
+        assert (status, answer) == (small[0], small[2])
+        assert status == 404
+        # The odd version is answered before the session manager, and
+        # no ping follows either.
+        assert all(size < KIB for size in sizes)
+        assert len(sizes) == (2 if version == "2025-11-25" else 0)
+
+
+def test_an_unknown_session_over_the_overall_limit_is_413():
+    with _serving() as (port, _, _):
+        headers = {"mcp-session-id": "made-up"}
+        assert _status_of(port, "POST", headers, FLOOR + 1) == 413
+
+
+def test_a_stalled_body_for_an_unknown_session_is_not_accumulated():
+    from trac_mcp_server.mcp.body_limits import handle_limited
+
+    class Manager:
+        _server_instances: dict = {}
+
+        async def handle_request(self, scope, receive, send):
+            pass
+
+    held: list[int] = []
+
+    async def drive():
+        sent = 0
+
+        async def receive():
+            nonlocal sent
+            if sent < 8:
+                sent += 1
+                body = bytes(MIB)
+                return {
+                    "type": "http.request",
+                    "body": body,
+                    "more_body": True,
+                }
+            held.append(tracemalloc.get_traced_memory()[0] - before)
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            pass
+
+        before = tracemalloc.get_traced_memory()[0]
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "headers": [(b"mcp-session-id", b"made-up")],
+        }
+        await handle_limited(Manager(), 16 * MIB, scope, receive, send)
+
+    tracemalloc.start()
+    try:
+        asyncio.run(drive())
+    finally:
+        tracemalloc.stop()
+    # At most the last chunk.
+    assert held[0] < 2 * MIB

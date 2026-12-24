@@ -1846,7 +1846,7 @@ class TestExitSentOutcomeUnknown:
         monkeypatch.setattr(cli, "_report", _incomplete)
         assert self._create(tmp_path) == cli.EXIT_STORED_INCOMPLETE
 
-    @pytest.mark.parametrize("status", [401, 403, 404])
+    @pytest.mark.parametrize("status", [401, 403, 404, 413])
     def test_a_refused_write_request_stays_3(
         self, tmp_path, monkeypatch, status
     ):

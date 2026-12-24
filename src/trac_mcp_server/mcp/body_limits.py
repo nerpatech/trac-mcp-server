@@ -1,7 +1,7 @@
 """Request body limits of the streamable HTTP endpoint (Trac
 /trac_mcp_server #355).
 
-A request without a session, and an ``initialize``, need no large body.
+Only a POST in an open session may be large, ``initialize`` excepted.
 Two loops of the SDK hold a session's last item until the next one
 arrives: the read loop its last message, the answer router its last
 answer (which may repeat a large part of the request). So after a large
@@ -29,7 +29,8 @@ from .protocol_gate import _is_initialize, handle_http
 
 logger = logging.getLogger(__name__)
 
-_SMALL_BODY_LIMIT = 64 * 1024
+# This low because parsed JSON can take over 20 times its wire size.
+_SMALL_BODY_LIMIT = 16 * 1024
 _RELEASE_TIMEOUT = 5.0
 
 
@@ -58,16 +59,62 @@ async def handle_limited(
     Outside ``handle_http``, which reads the body itself for some
     requests. Call this behind authentication.
     """
-    if scope.get("method") in ("GET", "DELETE"):
-        await handle_http(session_manager, scope, receive, send)
-        return
-    if Headers(scope=scope).get("mcp-session-id") is None:
-        app = partial(handle_http, session_manager)
-        limit = _SMALL_BODY_LIMIT
-    else:
-        app = partial(_handle_in_session, session_manager)
-        limit = max_body_size
+    app = partial(handle_http, session_manager)
+    limit = _SMALL_BODY_LIMIT
+    session_id = Headers(scope=scope).get("mcp-session-id")
+    if session_id is not None:
+        # No public accessor, as in ``protocol_gate.handle_http``.
+        if session_id not in session_manager._server_instances:
+            await _handle_unknown_session(
+                session_manager, max_body_size, scope, receive, send
+            )
+            return
+        if scope["method"] == "POST":
+            app = partial(_handle_in_session, session_manager)
+            limit = max_body_size
     await RequestBodyLimitMiddleware(app, limit)(scope, receive, send)
+
+
+async def _handle_unknown_session(
+    session_manager: StreamableHTTPSessionManager,
+    max_body_size: int,
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+) -> None:
+    """Read the body and drop it, so that ``handle_http`` answers 404,
+    which clients re-initialize on, whatever the size."""
+    size = 0
+    more_body = True
+    while more_body:
+        message = await receive()
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        more_body = message.get("more_body", False)
+        del message, chunk
+        if size > max_body_size:
+            response = Response(
+                "Request body too large", status_code=413
+            )
+            await response(scope, receive, send)
+            return
+    pending: list[Message] = [{"type": "http.request", "body": b""}]
+
+    async def replay() -> Message:
+        return pending.pop() if pending else await receive()
+
+    headers = _without_body_headers(scope)
+    await handle_http(
+        session_manager, {**scope, "headers": headers}, replay, send
+    )
+
+
+def _without_body_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
+    return [
+        header
+        for header in scope["headers"]
+        if header[0] not in (b"content-length", b"transfer-encoding")
+    ]
 
 
 async def _handle_in_session(
@@ -112,11 +159,7 @@ async def _release_last_message(
             "method": "ping",
         }
     ).encode()
-    headers = [
-        header
-        for header in scope["headers"]
-        if header[0] not in (b"content-length", b"transfer-encoding")
-    ]
+    headers = _without_body_headers(scope)
     headers.append((b"content-length", str(len(ping)).encode()))
     pending: list[Message] = [
         {"type": "http.request", "body": ping, "more_body": False}

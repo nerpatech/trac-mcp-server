@@ -72,6 +72,10 @@ def should_exit(monkeypatch):
     return _set
 
 
+async def _receive() -> dict:
+    return {"type": "http.request", "body": b""}
+
+
 async def _drive(
     script, raises=None, scope_type="http", method="GET", send=None
 ) -> list[dict]:
@@ -80,13 +84,10 @@ async def _drive(
     async def record(message):
         recorded.append(message)
 
-    async def receive():  # pragma: no cover - never awaited
-        return {"type": "http.disconnect"}
-
     app = _SessionManagerASGIApp(_FakeSessionManager(script, raises))
     await app(
         {"type": scope_type, "method": method, "headers": []},
-        receive,
+        _receive,
         send or record,
     )
     return recorded
@@ -146,7 +147,7 @@ class TestCompletionOnShutdown:
         with pytest.raises(RuntimeError, match="x"):
             await app(
                 {"type": "http", "method": "GET", "headers": []},
-                None,
+                _receive,
                 send,
             )
         assert recorded == [_START, _chunk(True)]
