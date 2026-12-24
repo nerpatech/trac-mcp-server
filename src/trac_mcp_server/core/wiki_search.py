@@ -39,7 +39,11 @@ SNIPPET_FALLBACK_CHARS = 2 * SNIPPET_RADIUS
 # Trac's own heading and code-block rules (trac/wiki/parser.py and
 # formatter.py, Trac 1.6), as auto_pm:#268 applies them to the splitter
 # the measured arm used: a heading is one to six "=" and whitespace, then
-# its text; a line inside a {{{ }}} block is never a heading.
+# its text. {{{ }}} blocks nest. A block's content is code unless its
+# processor renders it as wiki (WIKI_PROCESSORS), and then it can hold
+# real headings; a line is a heading only if every open block is one of
+# those.
+WIKI_PROCESSORS = frozenset({"div", "rtl", "td", "th", "tr", "table"})
 HEADING = re.compile(
     r"^\s*(?P<hdepth>={1,6})\s(?P<htext>.*?)"
     r"(?P<hanchor>#[\w:](?<!\d)[\w:.-]*?)?\s*$"
@@ -161,20 +165,25 @@ def split_sections(
 ) -> list[Section]:
     """Cut a page at its heading lines (any level, Trac's pattern);
     drop empty sections. Lines inside ``{{{ }}}`` blocks, which nest,
-    are body text, never headings."""
+    are body text unless every open block renders its content as wiki
+    (``WIKI_PROCESSORS``). A heading with no text is body text too."""
     raw: list[tuple[str, list[str]]] = [("", [])]
-    depth = 0
+    # The processor name of each open block (None: a plain block).
+    blocks: list[str | None] = []
     for line in text.splitlines(keepends=True):
         bare = line.rstrip("\r\n")
-        m = HEADING.match(bare) if depth == 0 else None
-        if m:
-            raw.append((_heading_name(m), []))
-            continue
+        if all(p in WIKI_PROCESSORS for p in blocks):
+            m = HEADING.match(bare)
+            name = _heading_name(m) if m else ""
+            if name:
+                raw.append((name, []))
+                continue
         raw[-1][1].append(line)
-        if "}}}" not in bare and _STARTBLOCK.match(bare):
-            depth += 1
-        elif bare.strip() == "}}}" and depth > 0:
-            depth -= 1
+        start = None if "}}}" in bare else _STARTBLOCK.match(bare)
+        if start:
+            blocks.append(start.group(2))
+        elif bare.strip() == "}}}" and blocks:
+            blocks.pop()
     out: list[Section] = []
     for heading, lines in raw:
         body = "".join(lines).strip()

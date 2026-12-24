@@ -89,6 +89,54 @@ def test_split_sections_drops_empty_sections():
     assert [s.heading for s in secs] == ["B"]
 
 
+def _headings(text):
+    return [s.heading for s in split_sections("P", text)]
+
+
+@pytest.mark.parametrize(
+    "processor", ["div", "rtl", "td", "th", "tr", "table"]
+)
+def test_split_sections_sees_a_heading_in_a_wiki_processor_block(
+    processor,
+):
+    text = f"lead\n{{{{{{#!{processor}\n= Inside =\nbody\n}}}}}}\n"
+    assert _headings(text) == ["", "Inside"]
+
+
+def test_split_sections_sees_a_heading_in_a_td_in_a_tr():
+    text = "{{{#!tr\n{{{#!td\n= Cell =\nbody\n}}}\n}}}\n"
+    assert "Cell" in _headings(text)
+
+
+@pytest.mark.parametrize("opener", ["{{{", "{{{#!sh"])
+def test_split_sections_code_nested_in_a_td_hides_headings(opener):
+    text = f"{{{{{{#!td\n{opener}\n= code =\n}}}}}}\n= After =\nbody\n}}}}}}\n"
+    assert _headings(text) == ["", "After"]
+
+
+def test_split_sections_wiki_block_nested_in_code_stays_code():
+    text = "{{{\n{{{#!div\n= code =\n}}}\n= still code =\n}}}\n"
+    assert _headings(text) == [""]
+
+
+def test_split_sections_sees_a_heading_after_a_block_closes():
+    text = "{{{#!sh\n= code =\n}}}\n= Real =\nbody\n"
+    assert _headings(text) == ["", "Real"]
+
+
+def test_split_sections_ignores_a_stray_close():
+    text = "}}}\n= Real =\nbody\n"
+    assert _headings(text) == ["", "Real"]
+
+
+def test_split_sections_empty_heading_is_body_text():
+    text = "= One =\nbody\n= =\nmore\n"
+    secs = split_sections("P", text)
+    assert [(s.heading, s.body) for s in secs] == [
+        ("One", "body\n= =\nmore")
+    ]
+
+
 def test_split_sections_body_is_a_substring_of_the_stored_text():
     # CRLF, as the Trac editor stores it. A body rebuilt with "\n" would
     # not be found in `text`.
