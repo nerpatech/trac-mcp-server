@@ -10,7 +10,9 @@ from typing import Any
 from urllib.parse import urljoin
 
 import requests
-from lxml import html
+from lxml import etree, html
+
+from ..core.scope import DestinationOutOfScope
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,13 @@ def scrape_project_index(
     Returns:
         List of dicts with keys: path, title, description, url -- one per
         project link found in the page's ``<ul><li><a>`` listing.
-        Returns an empty list on any failure (never raises).
+        A link whose ``href`` is not a valid URL is skipped.
+        Returns an empty list, with a warning in the log, when the page
+        cannot be fetched or parsed.
+
+    Any other exception propagates: a caller's mistake, such as passing
+    something that is not a session, must not look like a host that lists
+    no projects (Trac /trac_mcp_server #326).
     """
     try:
         response = session.get(host_url, timeout=timeout)
@@ -48,12 +56,19 @@ def scrape_project_index(
             href = link.get("href")
             if not href:
                 continue
+            try:
+                url = urljoin(host_url, href)
+            except ValueError as e:
+                logger.warning(
+                    "Project index: skipped the link %r - %s", href, e
+                )
+                continue
             results.append(
                 {
                     "path": href,
                     "title": link.text_content().strip(),
                     "description": link.get("title", ""),
-                    "url": urljoin(host_url, href),
+                    "url": url,
                 }
             )
 
@@ -77,8 +92,14 @@ def scrape_project_index(
         )
         return []
 
-    except Exception as e:
+    except DestinationOutOfScope as e:
+        logger.warning("Project index scrape failed: %s", e)
+        return []
+
+    except (etree.ParserError, ValueError) as e:
+        # ParserError: a body with no element in it. ValueError: requests
+        # lets it out unwrapped for a redirect to a malformed URL.
         logger.warning(
-            "Project index scrape failed: unexpected error - %s", e
+            "Project index scrape failed: malformed response - %s", e
         )
         return []

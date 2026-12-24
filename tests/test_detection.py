@@ -5,6 +5,8 @@ Used by ``list_instances``. Uses mocking to avoid live Trac dependency.
 """
 
 import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import Mock
 from urllib.parse import urlparse
 
@@ -147,6 +149,92 @@ class TestProjectIndexScraping:
 
         assert len(result) == 1
         assert result[0]["path"] == "/bcs"
+
+    @pytest.mark.parametrize(
+        "not_a_session", [("user", "password"), None]
+    )
+    def test_scrape_raises_on_a_caller_error(self, not_a_session):
+        """An empty index must not be what a wrong argument looks like
+        (Trac /trac_mcp_server #326)."""
+        from trac_mcp_server.detection.web_scraper import (
+            scrape_project_index,
+        )
+
+        with pytest.raises(AttributeError):
+            scrape_project_index(
+                "https://trac.example.org", not_a_session
+            )
+
+    @pytest.mark.parametrize("body", [b"", b"  ", b"<!-- only -->"])
+    def test_scrape_empty_document_returns_empty_list(self, body):
+        from trac_mcp_server.detection.web_scraper import (
+            scrape_project_index,
+        )
+
+        session = Mock()
+        session.get.return_value = Mock(content=body)
+
+        assert (
+            scrape_project_index("https://trac.example.org", session)
+            == []
+        )
+
+    @pytest.mark.parametrize(
+        "location", ["http://[bad/", "http://.x/", "http://a:b/"]
+    )
+    def test_scrape_malformed_redirect_returns_empty_list(
+        self, location
+    ):
+        """``requests`` lets a bare ``ValueError`` out for some of these,
+        so a real session and server are used."""
+        from trac_mcp_server.detection.web_scraper import (
+            scrape_project_index,
+        )
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", location)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with requests.Session() as session:
+                session.trust_env = False
+                result = scrape_project_index(
+                    f"http://127.0.0.1:{server.server_port}/",
+                    session,
+                    5,
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+        assert result == []
+
+    def test_scrape_skips_only_the_malformed_link(self):
+        from trac_mcp_server.detection.web_scraper import (
+            scrape_project_index,
+        )
+
+        session = Mock()
+        session.get.return_value = Mock(
+            content=b'<ul><li><a href="http://[bad/">Bad</a></li>'
+            b'<li><a href="/bcs">BCS</a></li></ul>'
+        )
+
+        result = scrape_project_index(
+            "https://trac.example.org", session
+        )
+
+        assert [entry["path"] for entry in result] == ["/bcs"]
 
 
 @pytest.mark.live
