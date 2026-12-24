@@ -121,6 +121,38 @@ def test_discover_offers_the_modern_version():
         assert "mcp-session-id" not in headers
 
 
+@pytest.mark.parametrize("version", [MODERN, "1999-01-01"])
+def test_initialize_with_a_modern_header_is_the_handshake(version):
+    """As with the setting off: a real 2026-07-28 request carries
+    ``Mcp-Method``, which this one does not."""
+    with _app() as (port, _):
+        status, headers, answer = http_request(
+            port, INITIALIZE, {"mcp-protocol-version": version}
+        )
+        assert status == 200, answer
+        assert answer["result"]["protocolVersion"] == "2025-11-25"
+        assert headers["mcp-session-id"]
+
+
+@pytest.mark.parametrize(
+    "version, code", [(MODERN, -32020), ("1999-01-01", -32020)]
+)
+def test_without_mcp_method_the_sdk_refuses(version, code):
+    """The body reaches the SDK again after the gate has read it: its
+    rejection is about the headers, not about a body that will not
+    parse."""
+    message, headers = modern("tools/list")
+    del headers["mcp-method"]
+    headers["mcp-protocol-version"] = version
+    with _app() as (port, _):
+        status, response_headers, answer = http_request(
+            port, message, headers
+        )
+        assert status == 400, answer
+        assert answer["error"]["code"] == code, answer
+        assert "mcp-session-id" not in response_headers
+
+
 def test_disabled_tools_hides_a_tool():
     disabled = ["wiki_get"]
     server_config = ServerConfig(disabled_tools=disabled)

@@ -9,7 +9,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 - **A setting, off by default, allows MCP protocol 2026-07-28: `server.modern_protocol` or `TRAC_MCP_MODERN_PROTOCOL` (Trac /trac_mcp_server #344).** With it off every client keeps the protocol it uses today. Going back is a restart, not a redeploy.
   - **Both protocols**: with it on, 2026-07-28 (no handshake, no session) is served over HTTP and stdio beside 2025-11-25 and older. The startup log states the setting. The `trac-mcp` CLI stays on the older protocol.
-  - **Body limit**: a `POST` naming 2026-07-28 has the large limit a session's `POST` has; other requests without a session keep 16 KiB.
+  - **Body limit**: a `POST` naming 2026-07-28, with the `Mcp-Method` header that protocol requires, has the large limit a session's `POST` has; other requests without a session keep 16 KiB.
   - **Cancelling**: over HTTP a 2026-07-28 client cancels by closing the connection, which looks like losing it, so the call runs to its end.
   - **Smoke test**: `ci-live.sh --daemon <url> --modern` runs the checks over 2026-07-28.
   - **Tests**: `tests/test_mcp/test_modern_protocol.py`, and the identity, OIDC, read-only and permission tests of `test_http_request_context.py` on both protocols, seen failing first.

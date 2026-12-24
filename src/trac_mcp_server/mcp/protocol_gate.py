@@ -15,6 +15,11 @@ protocol (2025-11-25 and older):
 
 A client that probes with ``server/discover`` then gets an error from
 either and falls back to ``initialize``.
+
+With the setting on, :func:`handle_http` still serves ``initialize`` as
+the handshake under a header that names no handshake version, as it does
+with it off. A real 2026-07-28 request carries ``Mcp-Method``, so only a
+request without that header is read to see whether it is one.
 """
 
 import json
@@ -33,6 +38,7 @@ from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
 
 _VERSION_HEADER = b"mcp-protocol-version"
+_METHOD_HEADER = b"mcp-method"
 _SESSION_HEADER = "mcp-session-id"
 
 
@@ -97,6 +103,30 @@ def _protocol_version(scope: Scope) -> str | None:
     )
 
 
+def _names_method(scope: Scope) -> bool:
+    """Whether the request has the ``Mcp-Method`` header, which every
+    2026-07-28 request must."""
+    return any(name == _METHOD_HEADER for name, _ in scope["headers"])
+
+
+def _replaying(body: bytes, receive: Receive) -> Receive:
+    """``receive`` for a request whose ``body`` has been read."""
+    replayed = False
+
+    async def replay() -> Message:
+        nonlocal replayed
+        if replayed:
+            return await receive()
+        replayed = True
+        return {
+            "type": "http.request",
+            "body": body,
+            "more_body": False,
+        }
+
+    return replay
+
+
 def _parse_object(body: bytes) -> dict[str, Any]:
     """The JSON object in ``body``, or ``{}``."""
     try:
@@ -119,39 +149,45 @@ async def handle_http(
     modern: bool = False,
 ) -> None:
     """``session_manager.handle_request``, for handshake versions only
-    unless ``modern``, which passes every request on.
+    unless ``modern``.
 
-    Without it any other version is answered as ``mcp`` 1.26 answered it: an unknown
-    session 404, ``initialize`` served (its version is negotiated in the
-    body), otherwise 400. Call this behind authentication.
+    ``initialize`` under any other version is served as the handshake (its
+    version is negotiated in the body). Without ``modern`` the rest is
+    answered as ``mcp`` 1.26 answered it: an unknown session 404,
+    otherwise 400. With it the rest goes to the session manager, unread
+    when it has ``Mcp-Method``. Call this behind authentication.
     """
     version = _protocol_version(scope)
     if (
-        modern
-        or version is None
+        version is None
         or version in HANDSHAKE_PROTOCOL_VERSIONS
+        or (modern and _names_method(scope))
     ):
         await session_manager.handle_request(scope, receive, send)
         return
 
     request = Request(scope, receive)
-    refusal = await TransportSecurityMiddleware(
-        session_manager.security_settings
-    ).validate_request(request, is_post=request.method == "POST")
-    if refusal is not None:
-        await refusal(scope, receive, send)
-        return
-
     session_id = request.headers.get(_SESSION_HEADER)
-    # No public accessor. The HTTP tests pin that a live session is known.
-    if session_id is not None and (
-        session_id not in session_manager._server_instances
-    ):
-        await _error("Session not found", 404)(scope, receive, send)
-        return
+    # With ``modern`` the SDK makes these two checks itself.
+    if not modern:
+        refusal = await TransportSecurityMiddleware(
+            session_manager.security_settings
+        ).validate_request(request, is_post=request.method == "POST")
+        if refusal is not None:
+            await refusal(scope, receive, send)
+            return
+
+        # No public accessor. The HTTP tests pin that a live session is
+        # known.
+        if session_id is not None and (
+            session_id not in session_manager._server_instances
+        ):
+            await _error("Session not found", 404)(scope, receive, send)
+            return
 
     if request.method == "POST":
         body = await request.body()
+        replay = _replaying(body, receive)
         if _is_initialize(_parse_object(body)):
             stripped = {
                 **scope,
@@ -161,21 +197,13 @@ async def handle_http(
                     if header[0] != _VERSION_HEADER
                 ],
             }
-            replayed = False
-
-            async def replay() -> Message:
-                nonlocal replayed
-                if replayed:
-                    return await receive()
-                replayed = True
-                return {
-                    "type": "http.request",
-                    "body": body,
-                    "more_body": False,
-                }
-
             await session_manager.handle_request(stripped, replay, send)
             return
+        receive = replay
+
+    if modern:
+        await session_manager.handle_request(scope, receive, send)
+        return
 
     if session_id is None:
         message = "Bad Request: Missing session ID"

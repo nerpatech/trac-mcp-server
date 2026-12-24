@@ -2,8 +2,8 @@
 /trac_mcp_server #355).
 
 Only a POST in an open session may be large, ``initialize`` excepted,
-and, with ``server.modern_protocol`` on, a POST whose header names
-2026-07-28 (#344): the SDK serves that one without a session and holds
+and, with ``server.modern_protocol`` on, a POST whose headers name
+2026-07-28 and a method (``Mcp-Method``) (#344): the SDK serves that one without a session and holds
 nothing of it between requests, so none of what follows applies to it.
 Two loops of the SDK hold a session's last item until the next one
 arrives: the read loop its last message, the answer router its last
@@ -40,6 +40,7 @@ from starlette.types import Message, Receive, Scope, Send
 from .protocol_gate import (
     _error,
     _is_initialize,
+    _names_method,
     _parse_object,
     _protocol_version,
     handle_http,
@@ -99,6 +100,9 @@ class BodyLimiter:
             self._modern
             and scope["method"] == "POST"
             and _protocol_version(scope) in MODERN_PROTOCOL_VERSIONS
+            # Without it ``handle_http`` may serve it as ``initialize``,
+            # which a session would hold.
+            and _names_method(scope)
         ):
             # Whatever session it names: the SDK reads none.
             limit = self._max_body_size

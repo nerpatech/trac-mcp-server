@@ -26,10 +26,12 @@ The endpoint must be reached at exactly the configured path (e.g. `http://127.0.
 
 By default only protocol 2025-11-25 and older is served: a client that probes for 2026-07-28 with `server/discover` gets an error and falls back to `initialize`. `server.modern_protocol: true` (or `TRAC_MCP_MODERN_PROTOCOL=true`) serves 2026-07-28 as well, over http and stdio; clients of the older protocol keep working. It is read at startup, so changing it needs a restart, and the startup log states it.
 
+`initialize` is the handshake under any `MCP-Protocol-Version`, as with the setting off, unless the request has an `Mcp-Method` header.
+
 On 2026-07-28 over http:
 
 - **No session.** There is no `initialize` and no `Mcp-Session-Id` (one that is sent is ignored), and every request is a `POST` of its own with its own token. The session limits above (idle timeout, 10,000 sessions) do not apply to it. `GET` and `DELETE` have nothing to act on.
-- **Body limit.** A `POST` whose `MCP-Protocol-Version` header is `2026-07-28` has the large limit of a `POST` in a session (16 MiB with the default setting). Every other request without a session, one naming an unknown version included, is still limited to 16 KiB.
+- **Body limit.** A `POST` whose `MCP-Protocol-Version` header is `2026-07-28` and that has an `Mcp-Method` header, as the protocol requires, has the large limit of a `POST` in a session (16 MiB with the default setting). Every other request without a session, one naming an unknown version included, is still limited to 16 KiB.
 - **Closing the connection does not stop a call.** A client cancels on this protocol by closing the response stream, which the server cannot tell from a lost connection, so a running call runs to its end, a batch included. (Over stdio `notifications/cancelled` stops a call on both protocols.)
 
 The [`trac-mcp` CLI](cli.md#trac-mcp) always uses the older protocol, whatever the setting.

@@ -944,6 +944,31 @@ def test_a_modern_request_with_a_session_id_is_served():
         assert _in_flight() == 0
 
 
+def test_a_large_initialize_with_a_modern_header_opens_no_session():
+    """Without ``Mcp-Method`` it is the handshake, which would hold it."""
+    with _serving(modern_protocol=True) as (port, _, made):
+        over = _padded(INITIALIZE, SMALL_LIMIT + 1)
+        status, headers, _ = http_request(port, over, MODERN_HEADER)
+        assert status == 413
+        assert "mcp-session-id" not in headers
+        assert made[0]._server_instances == {}
+
+
+@pytest.mark.parametrize("version", ["2026-07-28", "1999-01-01"])
+def test_an_initialize_with_mcp_method_opens_no_session(version):
+    headers = {
+        "mcp-protocol-version": version,
+        "mcp-method": "initialize",
+    }
+    with _serving(modern_protocol=True) as (port, _, made):
+        status, response_headers, answer = http_request(
+            port, INITIALIZE, headers
+        )
+        assert status != 200, answer
+        assert "mcp-session-id" not in response_headers
+        assert made[0]._server_instances == {}
+
+
 @pytest.mark.parametrize("version", ["2025-11-25", "1999-01-01"])
 def test_an_unknown_session_stays_404_with_the_setting_on(version):
     headers = {
