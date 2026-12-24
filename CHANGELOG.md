@@ -50,6 +50,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **`trac-convert --to-wiki` refuses a page with a broken link, as `wiki_file_push` does (Trac /trac_mcp_server #318).** It stored the page without the write-time link check.
+  - **Scripts**: a script storing a page with a broken link now gets exit 3, and nothing is stored.
+  - **Unchecked**: when the check cannot run, or is switched off, the page is stored and a `NOTE:` line says it was not checked, also under `--quiet`.
+  - **`--target-cap N`**: new, 1 to 500, default 50.
+  - **Gap**: a `prefix:PageName` link without `wiki:` is not caught by the CLI.
 - **`ticket_render_check` gives the checked ticket its own title in `ticket_refs` (Trac /trac_mcp_server #333).** On its own page Trac titles a comment link just `Comment M` or `Description`, which was reported as the summary, and a `Description for #N: ` prefix on another ticket's title is now stripped too.
 - **`scrape_project_index` no longer hides a caller's mistake behind an empty list (Trac /trac_mcp_server #326).** It caught every exception, so passing something that is not a session returned `[]`, like a host that lists no projects. Such an error is now raised. A page that cannot be fetched or parsed, a malformed redirect, a missing CA bundle and a refused destination still give `[]` and a warning, so `list_instances` keeps its configured list. One link with a malformed address is now skipped; before, it emptied the whole index.
   - **Tests**: in `tests/test_detection.py`, the caller's mistake and the malformed link seen failing first.

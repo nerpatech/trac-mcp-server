@@ -13,6 +13,7 @@ verbosity flags (--quiet, --verbose) on top of this skeleton.
 """
 
 import argparse
+import logging
 import os
 import shlex
 import shutil
@@ -58,6 +59,7 @@ from ..link_rewrites import (
     parse_pairs,
 )
 from ..preview.checks import _allowed_codes
+from ..preview.targets import DEFAULT_TARGET_CAP
 from ..version import cli_version
 from . import assets as export_assets
 
@@ -67,7 +69,7 @@ from . import assets as export_assets
 EXIT_OK = 0
 EXIT_RUNTIME_ERROR = 1  # I/O, clipboard, mutual-exclusion
 EXIT_USAGE_ERROR = 2  # argparse default (not raised by us directly)
-EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text(), or --to-wiki refused a conversion that loses code-block indentation (#295)
+EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text(), or --to-wiki refused a conversion that loses code-block indentation (#295) or a page the link check refuses (#318)
 EXIT_TRAC = 4  # Trac client errors (auth, network, protocol) — used by --check-trac and Phases 21-23
 # --to-wiki stored the page, but reading back its new version failed
 # (Trac /trac_mcp_server #140). Distinct from EXIT_TRAC, which means
@@ -76,6 +78,19 @@ EXIT_TRAC_STORED = 5
 # --to-wiki sent the write and no answer came back (#354): the page may be
 # stored, so check it before retrying.
 EXIT_TRAC_OUTCOME_UNKNOWN = 6
+
+# The top of --target-cap: TARGET_CAP_SCHEMA["maximum"] of the MCP write
+# tools. Repeated here, and held equal by a test, because importing the
+# gate costs a plain conversion about a second (#318).
+_MAX_TARGET_CAP = 500
+
+# --to-wiki with the write gate switched off (#318). The daemon's
+# GATE_OFF_LINE speaks of "this daemon", which the CLI is not.
+_GATE_OFF_NOTE = (
+    "NOTE: the link check is off (TRAC_WRITE_GATE=0, or write_gate: "
+    "false in the config file), so this page was NOT link-checked -- "
+    "not verified clean."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -604,6 +619,55 @@ def _fetch_wiki_page(
     return text, EXIT_OK
 
 
+def _run_link_gate(
+    client: TracClient,
+    page_name: str,
+    content: str,
+    target_cap: int,
+) -> tuple[str, list[str], list[str]]:
+    """Run the write-time link gate (#64) on a page about to be stored.
+
+    The gate is ``wiki_file_push``'s own (Trac /trac_mcp_server #318).
+    Returns ``(refusal, notes, advisories)``: ``refusal`` is the gate's
+    text when the page must not be stored, else empty; ``notes`` say the
+    content is unchecked and are printed even under --quiet;
+    ``advisories`` are the non-blocking findings of a check that ran.
+
+    One known gap: ``missing_intertrac_realm`` needs the daemon's list
+    of instances, so it does not fire here.
+    """
+    # Imported here: it costs about a second, which a conversion that
+    # stores nothing must not pay.
+    import asyncio
+
+    from ..mcp.tools import write_gate
+
+    # The gate logs a WARNING when it cannot run. With no logging
+    # configured Python would print that beside the note below.
+    logger = logging.getLogger(write_gate.__name__)
+    if not any(
+        isinstance(h, logging.NullHandler) for h in logger.handlers
+    ):
+        logger.addHandler(logging.NullHandler())
+
+    if not write_gate.gate_enabled(client):
+        return "", [_GATE_OFF_NOTE], []
+    result = asyncio.run(
+        write_gate.gate_write(
+            client,
+            {"content": content},
+            {"target_cap": target_cap},
+            recheck_with="wiki_render_check",
+            wiki_page=page_name,
+        )
+    )
+    if result.refused:
+        return result.refusal_text, [], []
+    if not result.checked:
+        return "", result.lines, []
+    return "", [], [line.removeprefix("- ") for line in result.lines]
+
+
 def _put_wiki_page(
     page_name: str,
     content: str,
@@ -618,6 +682,11 @@ def _put_wiki_page(
 
     Passes version=None -> create-or-update semantics (no optimistic
     locking) per Phase 22 roadmap goal.
+
+    The link gate runs first (#318). A refused page is not stored:
+    returns (None, EXIT_CONVERSION_ERROR) after printing the findings.
+    Its notes and advisories are printed only when the page was or may
+    have been stored.
 
     Returns (info, EXIT_OK) on success or (None, EXIT_TRAC) on any
     failure. info is the dict returned by put_wiki_page:
@@ -651,6 +720,28 @@ def _put_wiki_page(
         return None, EXIT_TRAC
 
     client = TracClient(config)
+    refusal, notes, advisories = _run_link_gate(
+        client, page_name, content, args.target_cap
+    )
+    if refusal:
+        sys.stderr.write(
+            f"trac-convert: refusing to store wiki page {page_name}:"
+            f" link check failed\n{refusal}\n"
+        )
+        if "[target_check_capped]" in refusal:
+            sys.stderr.write(
+                "  raise the limit with --target-cap N"
+                f" (1 to {_MAX_TARGET_CAP})\n"
+            )
+        return None, EXIT_CONVERSION_ERROR
+
+    def report_gate() -> None:
+        for note in notes:
+            sys.stderr.write(f"{note}\n")
+        if not args.quiet:
+            for advisory in advisories:
+                sys.stderr.write(f"warning: {advisory}\n")
+
     try:
         info = client.put_wiki_page(page_name, content, comment)
     except WikiPageStoredReadbackFailed as e:
@@ -659,6 +750,7 @@ def _put_wiki_page(
             f" back its new version failed -- do not retry the write"
             f" (exit {EXIT_TRAC_STORED}): {e}\n"
         )
+        report_gate()
         return None, EXIT_TRAC_STORED
     except WikiPageWriteOutcomeUnknown as e:
         sys.stderr.write(
@@ -666,6 +758,7 @@ def _put_wiki_page(
             f" it before retrying (exit {EXIT_TRAC_OUTCOME_UNKNOWN}):"
             f" {e}\n"
         )
+        report_gate()
         return None, EXIT_TRAC_OUTCOME_UNKNOWN
     except Exception as e:
         msg = _classify_trac_error(
@@ -674,6 +767,7 @@ def _put_wiki_page(
         sys.stderr.write(f"trac-convert: {msg}\n")
         return None, EXIT_TRAC
 
+    report_gate()
     return info, EXIT_OK
 
 
@@ -734,6 +828,20 @@ _LINK_MAP_NO_EFFECT = (
     "--link-map has no effect: it rewrites the links of a"
     " TracWiki -> Markdown conversion only"
 )
+
+
+def _target_cap_arg(value: str) -> int:
+    """``--target-cap``: an integer from 1 to ``_MAX_TARGET_CAP``."""
+    try:
+        cap = int(value)
+    except ValueError:
+        cap = 0
+    if not 1 <= cap <= _MAX_TARGET_CAP:
+        raise argparse.ArgumentTypeError(
+            f"must be an integer from 1 to {_MAX_TARGET_CAP},"
+            f" not {value!r}"
+        )
+    return cap
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -940,7 +1048,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PAGE",
         help=(
             "Write output to a Trac wiki page (target format is TracWiki). "
-            "Mutually exclusive with -o/--output and --to-clipboard."
+            "Mutually exclusive with -o/--output and --to-clipboard. "
+            "A page with a broken link is refused (exit 3)."
         ),
     )
     parser.add_argument(
@@ -951,6 +1060,18 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Change comment recorded on the wiki page when using --to-wiki. "
             "Default: 'Updated via trac-convert'. Ignored without --to-wiki."
+        ),
+    )
+    parser.add_argument(
+        "--target-cap",
+        dest="target_cap",
+        type=_target_cap_arg,
+        default=DEFAULT_TARGET_CAP,
+        metavar="N",
+        help=(
+            "Cross-instance link targets the --to-wiki link check probes,"
+            f" 1 to {_MAX_TARGET_CAP}; a page with more is refused."
+            f" Default: {DEFAULT_TARGET_CAP}. Ignored without --to-wiki."
         ),
     )
     parser.add_argument(
@@ -1157,7 +1278,10 @@ def main(argv: list[str] | None = None) -> int:
       exception; a ``trac-convert: conversion failed: <reason>`` message
       is written to stderr (no traceback). Also ``--to-wiki`` refusing a
       Markdown conversion that loses code-block indentation (#295):
-      ``trac-convert: refusing to store ...``, nothing stored.
+      ``trac-convert: refusing to store ...``, nothing stored. Also
+      ``--to-wiki`` refusing a page the link check fails (#318):
+      ``trac-convert: refusing to store wiki page <PAGE>: link check
+      failed``, then the findings, nothing stored.
     - 4 (EXIT_TRAC): Trac connectivity, auth, or protocol error from
       --check-trac, --from-wiki, --to-wiki, or the rendering step of
       TracWiki -> Markdown (Trac renders the text and trac-convert
@@ -1565,9 +1689,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.to_wiki is not None:
         # Ticket #295: the page is about to be stored, so a conversion
         # that strips code-block indentation (#68) is refused, as
-        # wiki_file_push refuses it (trac-convert does not run the #64
-        # link gate: #318). An error, so
-        # printed under --quiet.
+        # wiki_file_push refuses it. An error, so printed under
+        # --quiet. The #64 link gate runs after it, in _put_wiki_page
+        # (#318).
         if result.indentation_losses:
             flavor_note = (
                 f" and drop --flavor {args.flavor}"
@@ -1604,11 +1728,16 @@ def main(argv: list[str] | None = None) -> int:
         if info is None:
             if (
                 write_rc
-                in (EXIT_TRAC_STORED, EXIT_TRAC_OUTCOME_UNKNOWN)
+                in (
+                    EXIT_CONVERSION_ERROR,
+                    EXIT_TRAC_STORED,
+                    EXIT_TRAC_OUTCOME_UNKNOWN,
+                )
                 and not args.quiet
             ):
-                # The page was stored (#140) or may be (#354): say what
-                # the converter altered, as a clean write does below.
+                # The link check refused the page (#318), or it was
+                # stored (#140) or may be (#354): say what the converter
+                # altered, as a clean write does below.
                 for warning in result.warnings:
                     sys.stderr.write(f"warning: {warning}\n")
             return write_rc

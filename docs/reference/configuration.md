@@ -209,7 +209,7 @@ The stdio default file is created for you: its directory with mode 0700, the fil
 
 ## Write gate
 
-Every write that stores TracWiki (`ticket_create`, `ticket_update`, `ticket_comment_edit`, `ticket_comment_reply`, `wiki_create`, `wiki_update`, `wiki_file_push`, `milestone_create`, `milestone_update`, and per item `ticket_batch_create` / `ticket_batch_update`) passes through a write-time link check. A write carrying a link that does not resolve is refused with `link_check_failed`.
+Every write that stores TracWiki (`ticket_create`, `ticket_update`, `ticket_comment_edit`, `ticket_comment_reply`, `wiki_create`, `wiki_update`, `wiki_file_push`, `milestone_create`, `milestone_update`, and per item `ticket_batch_create` / `ticket_batch_update`) passes through a write-time link check. A write carrying a link that does not resolve is refused with `link_check_failed`. `trac-convert --to-wiki` runs the same check on the page it stores (see [CLI Reference](cli.md#link-check-on---to-wiki)).
 
 - **Off switch**: `TRAC_WRITE_GATE=0` (or `write_gate: false` under `trac:`). It parses fail-closed: only `0`, `false`, `no` or `off` (case-insensitive) turn the gate off, so a typo or an empty value leaves it on.
 - **Routed instances**: every instance the daemon routes to inherits the switch.
