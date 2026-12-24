@@ -10,7 +10,8 @@ from typing import Any
 from urllib.parse import urljoin
 
 import requests
-from lxml import etree, html
+from lxml import html
+from lxml.etree import ParserError
 
 from ..core.scope import DestinationOutOfScope
 
@@ -96,7 +97,7 @@ def scrape_project_index(
         logger.warning("Project index scrape failed: %s", e)
         return []
 
-    except (etree.ParserError, ValueError) as e:
+    except (ParserError, ValueError) as e:
         # ParserError: a body with no element in it. ValueError: requests
         # lets it out unwrapped for a redirect to a malformed URL.
         logger.warning(
