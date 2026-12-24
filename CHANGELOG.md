@@ -18,6 +18,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - **A weekly workflow scans the pin files for published advisories (Trac /trac_mcp_server #346).** `scripts/scan_advisories.py` runs osv-scanner 2.7.1 over `constraints/deploy.txt` and the plugin's `constraints.txt`: exit 0 clean, 1 an advisory, 2 the scan could not run, including a pin the scanner skipped. Two `setuptools` advisories are accepted for the plugin's test environment only, in `plugins/tracrpc_comment/osv-scanner.toml`.
 
 ### Changed
+- **The linear-growth tests cost less, with the same verdicts (Trac /trac_mcp_server #353).** The shared CPU ratio helper stops repeating the full-size input once one run is under both the ratio limit and the ceiling. The closed-run memory test and the skipped-long-bracket test use smaller inputs, and the memory test measures its big input once. No test is dropped, skipped or marked.
 - **HTTP sessions idle for 24 hours (30 minutes in OIDC mode) are closed, and at most 10,000 are open (Trac /trac_mcp_server #345).** Sessions were never freed, and in OIDC mode any bearer token opens one (GHSA-84m7-p3x7-pcfv).
   - **Idle**: the clock runs only while no request is in flight and no `GET` stream is open. An expired session answers 404, the same as after a daemon restart, and the client initializes a new one.
   - **Cap**: at 10,000 a request that would open a session is answered 503; existing sessions keep working. A caller who fills the cap keeps new clients out until those sessions idle out; in OIDC mode that is 30 minutes after it stops.

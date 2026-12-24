@@ -923,6 +923,13 @@ def test_the_split_detector_parses_with_the_math_rules():
 # slowest full-size run measured, 1.01 s for `many backtick runs` with 12
 # busy processes, so load stays under it and a slowdown of 5x or more does
 # not. A run over the ceiling also ends the repeats of that size.
+#
+# Repeats only remove upward noise: the least time can only fall with more
+# runs. So once one full-size run is under both limits (GROWTH_LIMIT times
+# the small time, and the ceiling), `_growth` stops: further runs cannot turn
+# that pass into a failure, and the verdict is the same as with all of them.
+# A quadratic function never stops early this way. On a pass the returned
+# `big` and ratio are therefore not the least of all the repeats.
 
 GROWTH_FACTOR = 8
 GROWTH_LIMIT = 16
@@ -973,9 +980,10 @@ def _as_build(build):
     return lambda count: build * count
 
 
-def _cpu_time(fn, source, repeats, stop_over=None):
+def _cpu_time(fn, source, repeats, stop_over=None, stop_under=None):
     """Least CPU time of `repeats` runs of fn(source); with `stop_over`,
-    stop repeating as soon as one run takes longer than that."""
+    stop repeating as soon as one run takes longer than that, and with
+    `stop_under`, as soon as one takes less than that."""
     best = None
     for _ in range(repeats):
         started = time.process_time()
@@ -984,20 +992,30 @@ def _cpu_time(fn, source, repeats, stop_over=None):
         best = elapsed if best is None else min(best, elapsed)
         if stop_over is not None and elapsed > stop_over:
             break
+        if stop_under is not None and elapsed < stop_under:
+            break
     return best
 
 
 def _growth(fn, build, n, k=GROWTH_FACTOR, repeats=3):
     """Return (ratio, small, big): the least CPU time of `repeats` runs of
     fn(build(n // k)) and of fn(build(n)), and big / small. Inputs are built
-    outside the timed region; the big runs stop at one over CPU_CEILING_S."""
+    outside the timed region. The big runs stop at one over CPU_CEILING_S, or
+    at one under both GROWTH_LIMIT * small and CPU_CEILING_S, so on a pass
+    `big` and the ratio are not the least of all repeats."""
     small_input = build(n // k)
     big_input = build(n)
     small = _cpu_time(fn, small_input, repeats)
-    big = _cpu_time(fn, big_input, repeats, stop_over=CPU_CEILING_S)
     assert small > 0, (
         f"the small input (repetitions={n // k}) took no measurable CPU "
         "time, so no ratio can be taken; use a larger input"
+    )
+    big = _cpu_time(
+        fn,
+        big_input,
+        repeats,
+        stop_over=CPU_CEILING_S,
+        stop_under=min(GROWTH_LIMIT * small, CPU_CEILING_S),
     )
     return big / small, small, big
 
@@ -1066,6 +1084,47 @@ def test_growth_stops_repeating_a_run_over_the_ceiling(monkeypatch):
     _growth(fn, _ab, 80, k=8, repeats=3)
     # three small runs, one big run
     assert calls == [20] * 3 + [160]
+
+
+def _growth_on_a_fake_clock(monkeypatch, small_runs, big_runs):
+    """`_growth` over runs that take the given CPU times, in order; return
+    (calls, ratio)."""
+    clock = [0.0]
+    monkeypatch.setattr(time, "process_time", lambda: clock[0])
+    durations = iter([*small_runs, *big_runs])
+    calls = []
+
+    def fn(source):
+        calls.append(len(source))
+        clock[0] += next(durations)
+
+    ratio, _, _ = _growth(fn, _ab, 80, k=8, repeats=3)
+    return calls, ratio
+
+
+def test_growth_stops_at_a_run_under_both_limits(monkeypatch):
+    calls, ratio = _growth_on_a_fake_clock(
+        monkeypatch, [0.125] * 3, [1.0] * 3
+    )
+    # three small runs, one big run
+    assert calls == [20] * 3 + [160]
+    assert ratio == 8
+
+
+def test_growth_repeats_until_a_run_is_under_the_limit(monkeypatch):
+    calls, ratio = _growth_on_a_fake_clock(
+        monkeypatch, [0.125] * 3, [3.0, 1.0, 1.0]
+    )
+    assert calls == [20] * 3 + [160] * 2
+    assert ratio == 8
+
+
+def test_growth_runs_all_repeats_while_over_the_limit(monkeypatch):
+    calls, ratio = _growth_on_a_fake_clock(
+        monkeypatch, [0.125] * 3, [3.0] * 3
+    )
+    assert calls == [20] * 3 + [160] * 3
+    assert ratio >= GROWTH_LIMIT
 
 
 def test_a_long_closed_formula_still_converts():

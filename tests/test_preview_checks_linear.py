@@ -46,9 +46,10 @@ from trac_mcp_server.preview.live import RenderedSection
 # of #243; its constants and `_growth` are imported, see there for the
 # measured margins), at the sizes written below: the CPU time of a 64 KB
 # input (FULL_SIZE) against the same input GROWTH_FACTOR (8) times smaller,
-# minimum of REPEATS (7) runs, plus an absolute ceiling. A linear case reads
-# about 8 (5.7 to 12.9 measured), a quadratic one about 60 (47 to 88 measured
-# on the code before #289).
+# plus an absolute ceiling. The small input takes the minimum of REPEATS (7)
+# runs; the full-size runs, at most REPEATS, stop early once one is under both
+# limits (see `_growth`). A linear case reads about 8 (5.7 to 12.9 measured),
+# a quadratic one about 60 (47 to 88 measured on the code before #289).
 
 FULL_SIZE = 64 * 1024
 
@@ -197,6 +198,9 @@ CLOSED_RUNS = {
     "numeric run": lambda n: "![0/" * n + "]",
 }
 CLOSED_RUN_N = 16000
+# The memory test's own size. At 8000 the current code gives a ratio of about
+# 11 on both runs, the code before #309 gives 62.
+CLOSED_RUN_MEMORY_N = 8000
 
 
 @pytest.mark.parametrize(
@@ -238,16 +242,19 @@ def test_first_literal_link_match_memory_grows_linearly_on_a_closed_run(
     def run(source):
         return checks.first_literal_link_match("", source)
 
-    small_input = build(CLOSED_RUN_N // GROWTH_FACTOR)
-    big_input = build(CLOSED_RUN_N)
+    small_input = build(CLOSED_RUN_MEMORY_N // GROWTH_FACTOR)
+    big_input = build(CLOSED_RUN_MEMORY_N)
+    # Peak memory does not depend on host load and repeats within 0.01%,
+    # except that the first small run can include one-time allocations (22%
+    # and 35% measured): hence the minimum there, and one run of the big input.
     small = min(_peak_bytes(run, small_input) for _ in range(3))
-    big = min(_peak_bytes(run, big_input) for _ in range(3))
+    big = _peak_bytes(run, big_input)
     ratio = big / small
     assert ratio < GROWTH_LIMIT, (
         f"peak memory grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
         f"(limit {GROWTH_LIMIT}x): {small / 1e6:.2f} MB at "
-        f"{CLOSED_RUN_N // GROWTH_FACTOR} repetitions, {big / 1e6:.2f} MB "
-        f"at {CLOSED_RUN_N} repetitions"
+        f"{CLOSED_RUN_MEMORY_N // GROWTH_FACTOR} repetitions, "
+        f"{big / 1e6:.2f} MB at {CLOSED_RUN_MEMORY_N} repetitions"
     )
 
 
@@ -272,7 +279,10 @@ def _skipped_long_brackets(count):
 
 
 def test_build_warnings_grows_linearly_when_every_long_bracket_is_skipped():
-    n = 8000
+    # At 2000 the small input takes about 50 ms, far above the timer's noise;
+    # measured ratio about 9 for the current code and 52 with a lookup made
+    # quadratic on purpose.
+    n = 2000
     ratio, small, big = _growth(
         _skipped_warnings, _skipped_long_brackets, n, repeats=REPEATS
     )
