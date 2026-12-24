@@ -49,6 +49,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **Six small defects: an unset milestone date, section search, the image health check, a lost write reply, missing images in an export and the type check of `scripts/` (Trac /trac_mcp_server #354).**
+  - **`milestone_get`**: an unset `due` is now `null` in the structured result, as `completed` is. The text still says `(Not set)`.
+  - **`wiki_search`**: a heading inside a `div`, `rtl`, `td`, `th`, `tr` or `table` block starts a section, as Trac renders it. A heading with no text does not, and a piece left holding only block markers is not a section.
+  - **Docker health check**: with `TRAC_MCP_PORT` unset or empty it asks port 8080.
+  - **Lost write reply**: when a wiki write was sent and no usable answer came back, the page may be stored. The tools now answer `write_outcome_unknown` instead of `server_error`, `trac-mcp wiki-push` exits 5 and `trac-convert --to-wiki` exits 6.
+  - **`--assets`**: an image whose attachment does not exist is warned about. Trac shows a placeholder icon there.
+  - **Type check**: pyright covers all of `scripts/`, not only `check_env.py`.
+  - **Tests**: `tests/test_client_write_outcome.py` (real sockets), `test_wiki_search.py`, `test_dockerfile.py`, `test_datetime_values.py`, the `test_cli_*assets.py` files, `test_cli_client.py` and `test_cli_convert_trac.py`, seen failing first.
 - **A reply made with `ticket_update`'s `reply_to` is no longer refused because of the length of the comment it quotes (Trac /trac_mcp_server #286).** Only the author's own text counts toward the 10,000-character limit, in a dry run too, as in the CLI.
 - **A reference link whose label holds a code span (``[`cfg`][]``, ``[`cfg`]``, ``[text][`cfg`]``) is converted instead of staying as typed, 1 of 2,711 real Markdown files searched had it (Trac /trac_mcp_server #342).**
   - **Labels**: a definition and a reference are matched by the label as typed, ignoring case and runs of whitespace as for any other label. ``[``a``]`` and ``[`a`]`` are two labels.

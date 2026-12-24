@@ -143,12 +143,17 @@ class Scan:
 
     ``unmatched`` counts the URLs that have an attachment's path shape but
     are not under the instance path (``prefix``): Trac behind a proxy with
-    another base path renders such URLs. They are left alone."""
+    another base path renders such URLs. They are left alone.
+
+    ``placeholders`` counts the URLs of the icon Trac shows in place of an
+    image whose attachment does not exist (:data:`_PLACEHOLDER_PATH`).
+    They name no attachment, so they are no hit."""
 
     hits: tuple[_Hit, ...]
     refs: tuple[AttachmentRef, ...]
     unmatched: int = 0
     prefix: str = ""
+    placeholders: int = 0
 
 
 def _bad_segment(segment: str) -> bool:
@@ -220,6 +225,23 @@ def _parse_url(
             return None
         return AttachmentRef("ticket", number, decoded[1])
     return AttachmentRef("wiki", "/".join(decoded[:-1]), decoded[-1])
+
+
+# For ``[[Image(gone.png)]]`` Trac 1.6 renders this icon, under the
+# instance path, with ``alt='No image "gone.png" attached to PAGE'``
+# (Trac /trac_mcp_server #354).
+_PLACEHOLDER_PATH = "/chrome/common/attachment.png"
+
+
+def _is_placeholder(url: str, prefix: str, host: str | None) -> bool:
+    """Whether ``url`` is this instance's missing-image placeholder."""
+    parts = _scoped(url, prefix, host)
+    return (
+        parts is not None
+        and parts.path == prefix + _PLACEHOLDER_PATH
+        and "?" not in url
+        and "#" not in url
+    )
 
 
 _SHAPE = re.compile(r"/(?:raw-)?attachment/(?:wiki|ticket)/")
@@ -439,6 +461,7 @@ def scan_text(text: str, instance: str, fmt: str = "markdown") -> Scan:
     starts = [r[0] for r in regions]
     hits: list[_Hit] = []
     unmatched = 0
+    placeholders = 0
 
     def in_code(pos: int) -> bool:
         i = bisect_right(starts, pos) - 1
@@ -460,7 +483,7 @@ def scan_text(text: str, instance: str, fmt: str = "markdown") -> Scan:
         return i >= 0 and pos < escaped_tags[i][1]
 
     def add(m: re.Match, group: int, kind: str, unescape: bool = False):
-        nonlocal unmatched
+        nonlocal unmatched, placeholders
         raw = m.group(group)
         if raw is None:
             return
@@ -470,7 +493,9 @@ def scan_text(text: str, instance: str, fmt: str = "markdown") -> Scan:
         url = html.unescape(raw) if unescape else raw
         ref = _parse_url(url, prefix, host)
         if ref is None:
-            if _misses_instance(url, prefix, host):
+            if _is_placeholder(url, prefix, host):
+                placeholders += 1
+            elif _misses_instance(url, prefix, host):
                 unmatched += 1
             return
         if kind == "autolink":
@@ -504,7 +529,9 @@ def scan_text(text: str, instance: str, fmt: str = "markdown") -> Scan:
     seen: dict[AttachmentRef, None] = {}
     for h in kept:
         seen.setdefault(h.ref)
-    return Scan(tuple(kept), tuple(seen), unmatched, prefix)
+    return Scan(
+        tuple(kept), tuple(seen), unmatched, prefix, placeholders
+    )
 
 
 class AssetError(Exception):
@@ -718,6 +745,15 @@ class AssetPlanner:
                 f"'{self._scan.prefix or '/'}' (Trac behind a proxy with "
                 "another base path, or a link_rewrites rule moved "
                 f"{'them' if n != 1 else 'it'}); left as "
+                f"{'they are' if n != 1 else 'it is'}"
+            )
+        if self._scan.placeholders:
+            n = self._scan.placeholders
+            warnings.append(
+                f"{n} image{'s' if n != 1 else ''} on the page "
+                f"name{'' if n != 1 else 's'} an attachment that does not "
+                "exist: Trac shows its placeholder icon "
+                f"(…{_PLACEHOLDER_PATH}) instead; left as "
                 f"{'they are' if n != 1 else 'it is'}"
             )
         return AssetPlan(

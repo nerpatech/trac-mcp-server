@@ -43,8 +43,8 @@ def _stored_readback_failed_lines(
 ) -> list[str]:
     """The result text for a write that was stored but whose read-back
     failed (Trac /trac_mcp_server #140). Not an error result: an error
-    means nothing was stored, and a caller retrying on one would write
-    the page a second time."""
+    other than write_outcome_unknown means nothing was stored, and a
+    caller retrying on one would write the page a second time."""
     return [
         f"{verb} wiki page '{page_name}' (version unknown): the page WAS "
         "stored, but reading back its new version failed. Do not call "
@@ -95,7 +95,7 @@ def possible_overwrite_warning(
     """The warning line for an update whose read-back version is not
     ``sent_version + 1`` (Trac /trac_mcp_server #130), or ``None`` when
     ``put_wiki_page`` did not flag one. A warning, never an error: the
-    page was stored, and an error result means nothing was.
+    page was stored, and an error result would say it may not be.
 
     ``sent_version`` ``None`` is a create-only write (ticket #272), which
     should have stored version 1."""

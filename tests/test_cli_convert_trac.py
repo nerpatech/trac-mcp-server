@@ -1133,6 +1133,49 @@ def test_to_wiki_stored_but_readback_failed_still_prints_the_warnings(
     )
 
 
+def test_to_wiki_outcome_unknown_exits_6_and_prints_the_warnings(
+    monkeypatch, capsys
+):
+    """Trac /trac_mcp_server #354: the write was sent and no answer came
+    back. Exit 4 means nothing was stored, so this is 6."""
+    import types as _types
+
+    from trac_mcp_server.core import client as client_module
+
+    _mock_valid_env(monkeypatch)
+    mock_instance = _mock_tracclient(
+        put_wiki_page_side_effect=client_module.WikiPageWriteOutcomeUnknown(
+            "The write of page 'P' was sent, but no answer came back: "
+            "reset. The page may be stored.",
+            "P",
+            ConnectionError("reset"),
+        )
+    )
+    monkeypatch.setattr(
+        "trac_mcp_server.cli.convert.TracClient",
+        lambda _: mock_instance,
+    )
+    monkeypatch.setattr(
+        "trac_mcp_server.cli.convert.convert_text",
+        lambda *a, **k: _types.SimpleNamespace(
+            text="x\n",
+            warnings=["macro [[Foo]] was dropped"],
+            indentation_losses=[],
+            source_format="markdown",
+        ),
+    )
+    monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
+
+    result = main(["--to-wiki", "P"])
+
+    err = capsys.readouterr().err
+    assert result == 6, err
+    assert "wiki page P may be stored" in err
+    assert "check it before retrying" in err
+    assert "warning: macro [[Foo]] was dropped" in err
+    mock_instance.put_wiki_page.assert_called_once()
+
+
 def test_to_wiki_not_modified_value_error_reports_and_exits_4(
     monkeypatch, capsys
 ):

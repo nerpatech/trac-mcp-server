@@ -1,5 +1,5 @@
 {
-  "include": ["src", "scripts/check_env.py"],
+  "include": ["src", "scripts"],
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.12",

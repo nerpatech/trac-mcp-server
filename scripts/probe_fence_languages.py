@@ -39,7 +39,6 @@ import argparse
 import datetime
 import subprocess
 import sys
-import xmlrpc.client
 from collections.abc import Callable
 from pathlib import Path
 
@@ -69,7 +68,7 @@ def candidate_names() -> list[str]:
 
     from trac_mcp_server.converters.common import PROCESSOR_NAME_RE
 
-    names = set(EXTRA_NAMES)
+    names: set[str] = set(EXTRA_NAMES)
     for _name, aliases, _patterns, _mimes in get_all_lexers():
         names.update(alias.lower() for alias in aliases)
     return sorted(n for n in names if PROCESSOR_NAME_RE.fullmatch(n))
@@ -97,8 +96,7 @@ def _trac_render(instance: str) -> Callable[[str], str]:
     client = TracClient(InstanceRegistry(config, {}).resolve(instance))
 
     def render(text: str) -> str:
-        reply = client._rpc_call("wiki", "wikiToHtml", text)
-        return xmlrpc.client.loads(reply.content)[0][0]
+        return client.wiki_to_html(text)
 
     return render
 

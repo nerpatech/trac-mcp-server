@@ -39,12 +39,17 @@ SNIPPET_FALLBACK_CHARS = 2 * SNIPPET_RADIUS
 # Trac's own heading and code-block rules (trac/wiki/parser.py and
 # formatter.py, Trac 1.6), as auto_pm:#268 applies them to the splitter
 # the measured arm used: a heading is one to six "=" and whitespace, then
-# its text; a line inside a {{{ }}} block is never a heading.
+# its text. {{{ }}} blocks nest. A block's content is code unless its
+# processor renders it as wiki (WIKI_PROCESSORS), and then it can hold
+# real headings; a line is a heading only if every open block is one of
+# those.
+WIKI_PROCESSORS = frozenset({"div", "rtl", "td", "th", "tr", "table"})
 HEADING = re.compile(
     r"^\s*(?P<hdepth>={1,6})\s(?P<htext>.*?)"
     r"(?P<hanchor>#[\w:](?<!\d)[\w:.-]*?)?\s*$"
 )
 _STARTBLOCK = re.compile(r"^\s*\{\{\{(?:(\s*)#!([\w+-][\w+-/]*)|\s*$)")
+_PROCESSOR = re.compile(r"\s*#!([\w+-][\w+-/]*)")
 
 # A word is letters and digits of any script (``[^\W_]``): Cyrillic
 # and accented words are indexed, ``café`` is one token. Only the
@@ -161,25 +166,48 @@ def split_sections(
 ) -> list[Section]:
     """Cut a page at its heading lines (any level, Trac's pattern);
     drop empty sections. Lines inside ``{{{ }}}`` blocks, which nest,
-    are body text, never headings."""
+    are body text unless every open block renders its content as wiki
+    (``WIKI_PROCESSORS``). A heading with no text is body text too.
+
+    A section whose non-blank lines are all block markers (an opener, a
+    ``#!name`` line naming its processor, the closing ``}}}``) is dropped
+    like an empty one: cutting at a heading inside a block leaves such
+    pieces, and being very short they outrank real text. This goes beyond
+    the rule ported from auto_pm:#268."""
     raw: list[tuple[str, list[str]]] = [("", [])]
-    depth = 0
+    has_text = [False]  # per raw section: a line that is no marker
+    # The processor name of each open block (None: a plain block).
+    blocks: list[str | None] = []
+    opened_plain = False  # the line before was "{{{" alone
     for line in text.splitlines(keepends=True):
         bare = line.rstrip("\r\n")
-        m = HEADING.match(bare) if depth == 0 else None
-        if m:
-            raw.append((_heading_name(m), []))
-            continue
+        if all(p in WIKI_PROCESSORS for p in blocks):
+            m = HEADING.match(bare)
+            name = _heading_name(m) if m else ""
+            if name:
+                raw.append((name, []))
+                has_text.append(False)
+                continue
         raw[-1][1].append(line)
-        if "}}}" not in bare and _STARTBLOCK.match(bare):
-            depth += 1
-        elif bare.strip() == "}}}" and depth > 0:
-            depth -= 1
+        start = None if "}}}" in bare else _STARTBLOCK.match(bare)
+        marker = True
+        if start:
+            blocks.append(start.group(2))
+        elif bare.strip() == "}}}" and blocks:
+            blocks.pop()
+        elif opened_plain and (named := _PROCESSOR.match(bare)):
+            # "{{{" alone, then "#!div" on the next line.
+            blocks[-1] = named.group(1)
+        else:
+            marker = False
+        if not marker and bare.strip():
+            has_text[-1] = True
+        opened_plain = start is not None and start.group(2) is None
     out: list[Section] = []
-    for heading, lines in raw:
-        body = "".join(lines).strip()
-        if not body:
+    for (heading, lines), keep in zip(raw, has_text, strict=True):
+        if not keep:
             continue
+        body = "".join(lines).strip()
         head = f"{page} › {heading}" if heading else page
         for part in _parts(body, max_chars):
             counts: dict[str, int] = {}

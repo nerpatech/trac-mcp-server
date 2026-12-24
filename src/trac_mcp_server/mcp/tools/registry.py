@@ -22,7 +22,11 @@ from typing import Any
 
 import mcp.types as types
 
-from ...core.client import TracClient, WikiPageStoredReadbackFailed
+from ...core.client import (
+    TracClient,
+    WikiPageStoredReadbackFailed,
+    WikiPageWriteOutcomeUnknown,
+)
 from ...core.scope import DestinationOutOfScope
 
 logger = logging.getLogger(__name__)
@@ -268,6 +272,17 @@ class ToolRegistry:
                 f"{e} The page WAS stored.",
                 f"Do not retry the write; check the page with "
                 f"wiki_get(page_name='{e.page_name}').",
+            )
+        except WikiPageWriteOutcomeUnknown as e:
+            # Trac /trac_mcp_server #354: not server_error's "retry
+            # later" -- the page may be stored.
+            logger.warning("Write outcome unknown in %s: %s", name, e)
+            return build_error_response(
+                "write_outcome_unknown",
+                str(e),
+                f"Read the page with "
+                f"wiki_get(page_name='{e.page_name}') before writing "
+                "again.",
             )
         except ValueError as e:
             return build_error_response(

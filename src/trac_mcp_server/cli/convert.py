@@ -46,7 +46,11 @@ from ..converters.markdown_to_tracwiki import (
     find_list_item_splits,
 )
 from ..core.attachment_payload import coerce_attachment_payload
-from ..core.client import TracClient, WikiPageStoredReadbackFailed
+from ..core.client import (
+    TracClient,
+    WikiPageStoredReadbackFailed,
+    WikiPageWriteOutcomeUnknown,
+)
 from ..link_rewrites import (
     LinkRewrites,
     as_dict,
@@ -69,6 +73,9 @@ EXIT_TRAC = 4  # Trac client errors (auth, network, protocol) — used by --chec
 # (Trac /trac_mcp_server #140). Distinct from EXIT_TRAC, which means
 # nothing was stored: a caller that retries on 4 must not retry on 5.
 EXIT_TRAC_STORED = 5
+# --to-wiki sent the write and no answer came back (#354): the page may be
+# stored, so check it before retrying.
+EXIT_TRAC_OUTCOME_UNKNOWN = 6
 
 
 # ---------------------------------------------------------------------------
@@ -617,8 +624,10 @@ def _put_wiki_page(
     {name, version, author, lastModified, url}. Never prints the
     password. When the page was stored but its read-back failed
     (WikiPageStoredReadbackFailed), returns (None, EXIT_TRAC_STORED)
-    after saying so on stderr: EXIT_TRAC always means nothing was
-    stored.
+    after saying so on stderr. When the write was sent and no answer
+    came back (WikiPageWriteOutcomeUnknown), returns
+    (None, EXIT_TRAC_OUTCOME_UNKNOWN) the same way. EXIT_TRAC always
+    means nothing was stored.
 
     All wire errors (Fault, Timeout, SSL, ConnectionError, ValueError
     for write rejections) are routed through the shared error helper
@@ -651,6 +660,13 @@ def _put_wiki_page(
             f" (exit {EXIT_TRAC_STORED}): {e}\n"
         )
         return None, EXIT_TRAC_STORED
+    except WikiPageWriteOutcomeUnknown as e:
+        sys.stderr.write(
+            f"trac-convert: wiki page {page_name} may be stored -- check"
+            f" it before retrying (exit {EXIT_TRAC_OUTCOME_UNKNOWN}):"
+            f" {e}\n"
+        )
+        return None, EXIT_TRAC_OUTCOME_UNKNOWN
     except Exception as e:
         msg = _classify_trac_error(
             e, config.trac_url, page_name=page_name, action="wiki write"
@@ -1155,6 +1171,10 @@ def main(argv: list[str] | None = None) -> int:
       its new version failed; a ``trac-convert: wiki page <PAGE> WAS
       stored ...`` message is written to stderr. Do not retry the write
       (Trac /trac_mcp_server #140).
+    - 6 (EXIT_TRAC_OUTCOME_UNKNOWN): --to-wiki sent the write and no
+      answer came back, so the page may be stored; a ``trac-convert: wiki
+      page <PAGE> may be stored ...`` message is written to stderr. Check
+      the page before retrying (Trac /trac_mcp_server #354).
 
     Note on direction-scoped flags: --heading-anchors only affects the
     md→tracwiki direction and is silently ignored for tracwiki→md.  This
@@ -1582,9 +1602,13 @@ def main(argv: list[str] | None = None) -> int:
             args.to_wiki, result.text, args.wiki_comment, args
         )
         if info is None:
-            if write_rc == EXIT_TRAC_STORED and not args.quiet:
-                # The page WAS stored (#140): say what the converter
-                # altered, as a clean write does below.
+            if (
+                write_rc
+                in (EXIT_TRAC_STORED, EXIT_TRAC_OUTCOME_UNKNOWN)
+                and not args.quiet
+            ):
+                # The page was stored (#140) or may be (#354): say what
+                # the converter altered, as a clean write does below.
                 for warning in result.warnings:
                     sys.stderr.write(f"warning: {warning}\n")
             return write_rc

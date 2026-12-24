@@ -89,6 +89,61 @@ def test_split_sections_drops_empty_sections():
     assert [s.heading for s in secs] == ["B"]
 
 
+@pytest.mark.parametrize(
+    "processor", ["div", "rtl", "td", "th", "tr", "table"]
+)
+def test_split_sections_sees_a_heading_in_a_wiki_processor_block(
+    processor,
+):
+    text = f"lead\n{{{{{{#!{processor}\n= Inside =\nbody\n}}}}}}\n"
+    assert _headings(text) == ["", "Inside"]
+
+
+def test_split_sections_sees_a_heading_in_a_td_in_a_tr():
+    text = "{{{#!tr\n{{{#!td\n= Cell =\nbody\n}}}\n}}}\n"
+    assert "Cell" in _headings(text)
+
+
+@pytest.mark.parametrize("opener", ["{{{", "{{{#!sh"])
+def test_split_sections_code_nested_in_a_td_hides_headings(opener):
+    text = f"{{{{{{#!td\n{opener}\n= code =\n}}}}}}\n= After =\nbody\n}}}}}}\n"
+    assert _headings(text) == ["", "After"]
+
+
+def test_split_sections_wiki_block_nested_in_code_stays_code():
+    text = "{{{\n{{{#!div\n= code =\n}}}\n= still code =\n}}}\n"
+    assert _headings(text) == [""]
+
+
+def test_split_sections_reads_a_processor_on_the_next_line():
+    # Trac takes "{{{" alone and "#!div" on the first line after it
+    # (Formatter.handle_code_block), but on no later line.
+    div = "{{{\n#!div\n= Real =\nbody\n}}}\n"
+    assert _headings(div) == ["Real"]
+    code = "{{{\n#!sh\n= code =\n}}}\n"
+    assert _headings(code) == [""]
+    late = "{{{\ntext\n#!div\n= code =\n}}}\n"
+    assert _headings(late) == [""]
+
+
+def test_split_sections_sees_a_heading_after_a_block_closes():
+    text = "{{{#!sh\n= code =\n}}}\n= Real =\nbody\n"
+    assert _headings(text) == ["", "Real"]
+
+
+def test_split_sections_ignores_a_stray_close():
+    text = "}}}\n= Real =\nbody\n"
+    assert _headings(text) == ["", "Real"]
+
+
+def test_split_sections_empty_heading_is_body_text():
+    text = "= One =\nbody\n= =\nmore\n"
+    secs = split_sections("P", text)
+    assert [(s.heading, s.body) for s in secs] == [
+        ("One", "body\n= =\nmore")
+    ]
+
+
 def test_split_sections_body_is_a_substring_of_the_stored_text():
     # CRLF, as the Trac editor stores it. A body rebuilt with "\n" would
     # not be found in `text`.
@@ -500,3 +555,53 @@ def test_snippet_falls_back_to_a_substring_then_to_the_start():
     # no occurrence at all: the start of the body
     sec = split_sections("P", "Body start. " + "x" * 200)[0]
     assert make_snippet(sec, ["zzz"]).startswith("Body start.")
+
+
+# A section holding only block markers is dropped, as an empty one is.
+
+
+@pytest.mark.parametrize(
+    "opener",
+    ["{{{#!div class=x\n", "{{{\n#!div class=x\n"],
+    ids=["same-line", "next-line"],
+)
+def test_split_sections_drops_an_opener_only_section(opener):
+    secs = split_sections("P", f"{opener}= H =\ntext\n}}}}}}\n")
+    assert [s.heading for s in secs] == ["H"]
+
+
+def test_split_sections_drops_a_closer_only_section():
+    secs = split_sections("P", "{{{#!div\ntext\n\n= H =\n\n}}}\n")
+    assert [(s.heading, s.body) for s in secs] == [
+        ("", "{{{#!div\ntext")
+    ]
+
+
+def test_split_sections_drops_nested_openers():
+    text = (
+        "{{{#!table\n{{{#!tr\n{{{\n#!td\n= H =\ntext\n}}}\n}}}\n}}}\n"
+    )
+    assert _headings(text) == ["H"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["{{{inline}}}", "{{{#!TicketQuery status=new}}}", "}}}"],
+)
+def test_split_sections_keeps_a_line_that_is_no_block_marker(line):
+    secs = split_sections("P", f"{line}\n= H =\ntext\n")
+    assert [(s.heading, s.body) for s in secs] == [
+        ("", line),
+        ("H", "text"),
+    ]
+
+
+def test_search_never_shows_a_bare_block_opener():
+    pages = {
+        "Deploy/Guide": "{{{#!div class=x\n= Backup plan =\ntext\n}}}",
+        "Other/Notes": "Read the deploy guide before the first release "
+        "of any project, and follow each step of it in order.",
+    }
+    hits = search_pages(BM25(_sections(pages)), "deploy guide")
+    assert hits
+    assert "{{{#!div class=x" not in [h["snippet"] for h in hits]

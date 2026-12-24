@@ -2573,9 +2573,13 @@ A template's record has `name`, `available`, `reason` and `message` (no `instanc
 
 **Unchanged:** content byte-identical to the stored page is not an error. Trac answers "Page not modified" and stores nothing, and the result says so, with no `isError`: the text is `Wiki page 'Docs/MyPage' unchanged (version 4): content identical to the stored page. Trac stored nothing.`, `action` is `"unchanged"`, and every other key is as on a stored push (conversion warnings and `gate_notes` kept; `readback_failed` and `possible_overwrite` are `false`). `version` is the page's current version, re-read after the no-op, so a page someone else stored identically in the meantime reports the newer version, including when the push saw no page and would have created it; if that re-read fails it falls back to the version read before the write, and is `null` (text: "version unknown") when neither is known. Only Trac's own "page not modified" fault counts as this outcome (Trac /trac_mcp_server #174).
 
-**Stored, read-back failed:** if `wiki.putPage` succeeded but reading back the page's new version then failed, the result is **not** an error -- the page was stored, and an error result means nothing was. `readback_failed` is `true`, `version` is `null`, `readback_error` carries the read-back's error, and the text says the page WAS stored and not to push again. The push posts `putPage` exactly once: a "not found" fault from the read-back (the page was deleted just after the write) no longer triggers a second write as a create (Trac /trac_mcp_server #140).
+**Stored, read-back failed:** if `wiki.putPage` succeeded but reading back the page's new version then failed, the result is **not** an error -- the page was stored, and an error result would say it may not be. `readback_failed` is `true`, `version` is `null`, `readback_error` carries the read-back's error, and the text says the page WAS stored and not to push again. The push posts `putPage` exactly once: a "not found" fault from the read-back (the page was deleted just after the write) no longer triggers a second write as a create (Trac /trac_mcp_server #140).
+
+An error result means nothing was stored, except `write_outcome_unknown`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so the page may be stored. Read it with `wiki_get(page_name='P')` before pushing again. `wiki_create` and `wiki_update` answer the same way; see [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #354)
 
 - **validation_error:** Missing required parameter or invalid file path
   ```json
@@ -3143,6 +3147,8 @@ Structured content: `{"milestones": ["v1.1", "v2.0"], "details": [{"name": "v1.1
   "text": "Milestone: v2.0\nDue: 2025-06-30T23:59:59\nCompleted: (Not set)\n\n## Description\nMajor release with new features:\n\n- User profiles\n- Dashboard redesign\n- API v2"
 }
 ```
+
+Structured content: `{"name": "v2.0", "due": "2025-06-30T23:59:59", "completed": null, "description": "Major release with new features:..."}`. `due` and `completed` are `null` when not set; the text shows `(Not set)`.
 
 **Error Responses:**
 

@@ -2208,6 +2208,40 @@ class TestRealSubstrate:
         assert "do not retry" in captured.err
         assert "Created wiki page 'P' (version unknown)" in captured.out
 
+    def test_wiki_push_outcome_unknown_exits_5_not_1(
+        self, tmp_path, capsys
+    ):
+        """Trac /trac_mcp_server #354: the server sent the write to Trac
+        and got no answer back, so the page may be stored."""
+        from trac_mcp_server.core import client as client_module
+
+        class _ReplyLost(FakeTrac):
+            def put_wiki_page(
+                self,
+                name,
+                content,
+                comment,
+                version,
+                *,
+                create_only=False,
+            ):
+                raise client_module.WikiPageWriteOutcomeUnknown(
+                    f"The write of page '{name}' was sent, but no answer "
+                    "came back: reset. The page may be stored.",
+                    name,
+                    ConnectionError("reset"),
+                )
+
+        src = tmp_path / "page.wiki"
+        src.write_text("= Title =\n")
+        with _served(_ReplyLost()) as url:
+            rc = _cli(url, "wiki-push", "P", str(src))
+        captured = capsys.readouterr()
+        assert rc == cli.EXIT_SENT_OUTCOME_UNKNOWN, captured.err
+        assert "Error (write_outcome_unknown)" in captured.err
+        assert "may be stored" in captured.err
+        assert "wiki_get(page_name='P')" in captured.err
+
     def test_wiki_push_possible_overwrite_warns_on_stderr_exits_0(
         self, tmp_path, capsys
     ):

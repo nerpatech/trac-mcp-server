@@ -3,9 +3,11 @@ import calendar
 import logging
 import re
 import socket
+import ssl
 import threading
 import time
 import weakref
+import xml.parsers.expat
 import xmlrpc.client
 from collections import OrderedDict
 from collections.abc import Callable
@@ -17,6 +19,7 @@ from typing import Any, Literal, NamedTuple, TypeVar, cast
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection
+from urllib3.exceptions import NewConnectionError, ProxyError
 
 from ..config import Config
 from ..validators import validate_content, validate_page_name
@@ -522,6 +525,78 @@ class WikiPageStoredReadbackFailed(Exception):
         super().__init__(message)
         self.page_name = page_name
         self.url = url
+        self.cause = cause
+
+
+def _never_connected(err: requests.ConnectionError) -> bool:
+    """Whether no connection was ever made, so nothing was sent.
+    requests wraps urllib3's ``MaxRetryError``, whose ``reason`` is the
+    ``NewConnectionError`` (``NameResolutionError`` is one), itself
+    wrapped in a ``ProxyError`` when the proxy is what refused."""
+    reason = getattr(err.args[0] if err.args else None, "reason", None)
+    if isinstance(reason, ProxyError):
+        reason = reason.original_error
+    return isinstance(reason, NewConnectionError)
+
+
+def _certificate_refused(err: BaseException) -> bool:
+    """Whether a TLS certificate that did not verify is what ``err``
+    wraps (requests' ``SSLError`` also covers a connection broken after
+    the request was sent)."""
+    reason = getattr(err.args[0] if err.args else None, "reason", None)
+    cause = (
+        reason.args[0] if reason is not None and reason.args else None
+    )
+    return isinstance(cause, ssl.SSLCertVerificationError)
+
+
+def _may_have_stored(err: Exception) -> bool:
+    """Whether the server may have carried out a request that failed with
+    ``err``: it was sent, and no usable answer came back (Trac
+    /trac_mcp_server #354). Not so for a connection that was never made,
+    an HTTP 4xx or a ``Fault``."""
+    # ConnectTimeout is a ConnectionError and a Timeout: test it first.
+    if isinstance(err, requests.ConnectTimeout):
+        return False
+    if isinstance(err, requests.ConnectionError):
+        return not (_never_connected(err) or _certificate_refused(err))
+    if isinstance(err, requests.HTTPError):
+        return (
+            err.response is not None and err.response.status_code >= 500
+        )
+    return isinstance(
+        err,
+        (
+            requests.Timeout,
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+            xml.parsers.expat.ExpatError,
+            xmlrpc.client.ResponseError,
+        ),
+    )
+
+
+class WikiPageWriteOutcomeUnknown(Exception):
+    """The write request for a wiki page (``wiki.putPageIfVersion`` or
+    ``wiki.putPage``) was sent and no usable answer came back, so the
+    page may be stored (Trac /trac_mcp_server #354).
+
+    Raised by ``TracClient.put_wiki_page``. Like
+    ``WikiPageStoredReadbackFailed``, deliberately neither an
+    ``xmlrpc.client.Fault`` nor a ``ValueError``. The client neither
+    re-reads the page nor retries: a caller checks the page before
+    writing again. ``cause`` is the request's exception, also chained as
+    ``__cause__``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        page_name: str,
+        cause: BaseException,
+    ):
+        super().__init__(message)
+        self.page_name = page_name
         self.cause = cause
 
 
@@ -1943,7 +2018,11 @@ class TracClient:
                 when the page's version moved past ``version``)
             WikiPageStoredReadbackFailed: If putPage returned ``True`` (the
                 page IS stored) but reading back its new version failed.
-                Every other exception above means nothing was stored.
+            WikiPageWriteOutcomeUnknown: If the write request itself was
+                sent and no usable answer came back (timeout, dropped
+                connection, HTTP 5xx, a reply that is not XML-RPC), so
+                the page may be stored. Every other exception above
+                means nothing was stored.
         """
         if create_only and version is not None:
             raise ValueError(
@@ -2048,8 +2127,7 @@ class TracClient:
                 # conflict.
                 return None
         try:
-            return self._rpc_request(
-                "wiki",
+            return self._send_wiki_write(
                 WIKI_CONDITIONAL_PUT_METHOD,
                 page_name,
                 content,
@@ -2092,6 +2170,28 @@ class TracClient:
                     page_name, None if create_only else version
                 ) from None
             raise unwrap_tracrpc_fault(err) from None
+
+    def _send_wiki_write(
+        self, method: str, page_name: str, *params
+    ) -> Any:
+        """Post one of the two wiki write methods for ``page_name``.
+
+        A failure that leaves open whether the server saved the page
+        (``_may_have_stored``) is raised as
+        ``WikiPageWriteOutcomeUnknown``; every other propagates as it is.
+        """
+        try:
+            return self._rpc_request("wiki", method, page_name, *params)
+        except Exception as err:
+            if not _may_have_stored(err):
+                raise
+            raise WikiPageWriteOutcomeUnknown(
+                f"The write of page '{page_name}' was sent, but no "
+                f"answer came back: {_describe_error(err)}. The page "
+                "may be stored.",
+                page_name,
+                err,
+            ) from err
 
     def _refuse_create(
         self, page_name: str, content: str, current: int | None
@@ -2230,10 +2330,11 @@ class TracClient:
                 )
 
         # The write. Only a fault from putPage itself is translated here:
-        # every exception raised from this block means nothing was stored.
+        # every exception raised from this block means nothing was stored,
+        # except WikiPageWriteOutcomeUnknown.
         try:
-            result = self._rpc_request(
-                "wiki", "putPage", page_name, content, attrs
+            result = self._send_wiki_write(
+                "putPage", page_name, content, attrs
             )
         except xmlrpc.client.Fault as err:
             # Handle specific fault conditions

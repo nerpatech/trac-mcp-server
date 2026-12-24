@@ -551,3 +551,20 @@ def test_an_output_that_is_a_planned_attachment_is_a_usage_error(
     assert rc == EXIT_USAGE_ERROR
     assert "nothing was written" in capsys.readouterr().err
     assert [p.name for p in (tmp_path / "img" / "P").iterdir()] == []
+
+
+def test_a_placeholder_is_warned_on_a_page_with_no_attachment(
+    trac, tmp_path, capsys
+):
+    """Trac /trac_mcp_server #354."""
+    holder = f"{BASE}/chrome/common/attachment.png"
+    trac.get_wiki_page_html.return_value = (
+        f'<p><img src="{holder}" alt=\'No image "gone.png"\' /></p>\n'
+    )
+    img = tmp_path / "img"
+    out = tmp_path / "p.md"
+    assert _run("-o", str(out), "--assets", str(img)) == EXIT_OK
+    assert holder in out.read_text()
+    err = capsys.readouterr().err
+    assert "warning: 1 image on the page names an attachment" in err
+    assert "(0 unchanged, 0 missing)" in err
