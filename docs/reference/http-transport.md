@@ -35,6 +35,8 @@ On 2026-07-28 over http:
 - **Closing the connection does not stop a call.** A client cancels on this protocol by closing the response stream, which the server cannot tell from a lost connection, so a running call runs to its end, a batch included. (Over stdio `notifications/cancelled` stops a call on both protocols.)
 - **Shutdown is bounded.** Nothing else cuts a running call when the server is stopped, so with the setting on it waits at most 10 s for open requests (those of the older protocol too), then exits. A call still running then gets a dropped or unfinished response, never a result, and what it was writing may be partly stored. With the setting off shutdown is as before.
 
+**Turning the setting off** breaks the connections already open on 2026-07-28: every request gets `Bad Request: Missing session ID` until the client reconnects (`/mcp` in Claude Code). A new connection falls back to the older protocol by itself.
+
 The [`trac-mcp` CLI](cli.md#trac-mcp) always uses the older protocol, whatever the setting.
 
 ## Configuration
