@@ -98,8 +98,9 @@ trac-convert --version
 | `-q, --quiet` | -- | Suppress `warning:` lines to stderr (mutually exclusive with `-v`; does NOT suppress `error:` lines) |
 | `--from-wiki PAGE` | -- | Fetch input from a Trac wiki page (source format is TracWiki); to Markdown it translates the page's own rendered HTML, so relative links resolve as Trac resolves them. The page version is read first and the source and the HTML are both read at it, so a save in between cannot pair one version's source with another's HTML; if the version cannot be read, both reads are the latest and a `warning:` line says they were not pinned. Mutually exclusive with `FILE` positional and `--from-clipboard`. |
 | `--force` | -- | Convert Markdown exported from Trac (front matter carrying `trac_page`) to TracWiki anyway, stripping that front matter. Without it, that conversion (`--to tracwiki` or `--to-wiki`) exits `1` with `trac-convert: refusing to convert: this Markdown was exported from Trac page 'P' (instance I, version V) and the export is one-way; edit the page as TracWiki (trac-convert --from-wiki P --to tracwiki), or pass --force` and writes nothing, to Trac or to the output. `--from-wiki PAGE --to md` starts its output (stdout, `-o` or the clipboard) with that front matter; text, file and clipboard input never gets any. See [Format Conversion](format-conversion.md#front-matter-on-an-export) |
-| `--to-wiki PAGE` | -- | Write output to a Trac wiki page (target format is TracWiki). Refuses, exit `3` and nothing stored, a Markdown conversion that would strip code-block indentation (see [Indentation loss](#indentation-loss-in-code-blocks)). Mutually exclusive with `-o/--output` and `--to-clipboard`. Bypasses the `--to` requirement. |
+| `--to-wiki PAGE` | -- | Write output to a Trac wiki page (target format is TracWiki). Refuses, exit `3` and nothing stored, a Markdown conversion that would strip code-block indentation (see [Indentation loss](#indentation-loss-in-code-blocks)), and a page with a broken link (see [Link check on --to-wiki](#link-check-on---to-wiki)). Mutually exclusive with `-o/--output` and `--to-clipboard`. Bypasses the `--to` requirement. |
 | `--wiki-comment MSG` | `Updated via trac-convert` | Change comment recorded on the wiki page when using `--to-wiki`. Ignored without `--to-wiki`. |
+| `--target-cap N` | `50` | How many cross-instance link targets the `--to-wiki` [link check](#link-check-on---to-wiki) probes, `1` to `500`; a page with more is refused. Any other value is a usage error (exit `2`). Ignored without `--to-wiki`. |
 | `--check-trac` | -- | Print resolved Trac config source per field, ping the server, and exit (no conversion performed). |
 | `--trac-url URL` | -- | Override Trac URL (default: `TRAC_URL` env var or YAML config). |
 | `--trac-username USER` | -- | Override Trac username (default: `TRAC_USERNAME` env var or YAML config). |
@@ -114,7 +115,7 @@ trac-convert --version
 | `0` | Success |
 | `1` | Runtime error (I/O failure, clipboard unavailable, mutually-exclusive flag conflict, input that is not valid UTF-8) |
 | `2` | Usage error (argparse-emitted: missing required flag, bad choice) |
-| `3` | Conversion error (exception raised inside the converter), or `--to-wiki` refusing a Markdown -> TracWiki conversion that would strip code-block indentation (Trac /trac_mcp_server #295); see [Indentation loss](#indentation-loss-in-code-blocks) |
+| `3` | Conversion error (exception raised inside the converter), or `--to-wiki` refusing a Markdown -> TracWiki conversion that would strip code-block indentation (Trac /trac_mcp_server #295); see [Indentation loss](#indentation-loss-in-code-blocks). Also `--to-wiki` refusing a page the [link check](#link-check-on---to-wiki) fails (Trac /trac_mcp_server #318) |
 | `4` | Trac error (auth failure, network/timeout, permission denied, page not found, XML-RPC fault, SSL error) — emitted by `--check-trac`, `--from-wiki`, `--to-wiki`, and the rendering step of TracWiki -> Markdown. TracWiki -> Markdown with no Trac configured also exits `4`: the message says to set `TRAC_URL`, `TRAC_USERNAME`, `TRAC_PASSWORD` (or `.trac_mcp/config.yaml`) or pass `--trac-url`, and nothing is written to stdout. When the configuration exists but is invalid (a bad `TRAC_URL`), the message ends with a `  config error: <reason>` line, here and on `--from-wiki`'s "no Trac credentials found" message; when `--from auto` resolved the input to TracWiki, a last line says so and to pass `--from md` if it is Markdown. With `--to-wiki`, nothing was stored; a failure of the write request itself that may have stored the page exits `6` instead. |
 | `5` | `--to-wiki` stored the page, but reading back its new version failed. The message on stderr says the page WAS stored; do not retry the write. |
 | `6` | `--to-wiki` sent the write and no answer came back (a timeout, a dropped connection, an HTTP 5xx, a reply that is not XML-RPC). The page may be stored: check it before retrying. A TLS failure of the write other than certificate verification (an `https://` URL on a plain HTTP port, for example) exits `6` too (Trac /trac_mcp_server #354). |
@@ -124,6 +125,20 @@ trac-convert --version
 A TracWiki `{{{ }}}` block in input that is converted as Markdown has its body indentation eaten by paragraph handling (Trac /trac_mcp_server #68). With `--to-wiki`, `trac-convert` refuses such a conversion before anything is written: nothing is written to Trac, stderr gets `trac-convert: refusing to store: ...` naming each loss and a hint, and the exit code is `3`. The refusal is printed even under `--quiet`; other warnings from the same run (a list item split, say) are printed after it unless `--quiet`. With `--flavor`, the hint also says to drop `--flavor`, since a flavour forces a Markdown source and `--from tracwiki` is rejected beside it (exit `2`). To store the file anyway, pass `--from tracwiki` (stored verbatim, no conversion) or rewrite the block as a Markdown fence. There is no `--force` override: `--force` waives a different refusal (Markdown exported from Trac), and `wiki_file_push` has none either.
 
 To stdout, `-o FILE` and `--to-clipboard` the same conversion still exits `0` and prints a `warning:` line, since the caller still holds the input. Every Markdown -> TracWiki conversion also warns (never refuses) where a list item continues after its nested list (#125); `preview-checks: allow list_item_split` in the source opts out.
+
+### Link check on --to-wiki
+
+Before it stores a page, `--to-wiki` runs the link check the MCP write tools run (see [Write gate](configuration.md#write-gate); Trac /trac_mcp_server #318) on the TracWiki it is about to store, whatever the source (`--from tracwiki` and `--from-wiki X --to-wiki Y` included).
+
+- **Refused**: nothing is stored, the exit code is `3`, and stderr gets `trac-convert: refusing to store wiki page <PAGE>: link check failed` followed by the findings, also under `--quiet`. The conversion warnings follow unless `--quiet`. A page with more cross-instance targets than the cap is refused too: raise it with `--target-cap N`.
+- **Opt-out**: a `preview-checks: allow <code>` line in the page, as for the MCP tools.
+- **Advisory findings**: printed as `warning:` lines, hidden by `--quiet`; they never refuse the page.
+- **The check could not run** (Trac could not render the text): the page is stored, and a `NOTE:` line says it is unchecked, also under `--quiet`.
+- **Switched off** (`TRAC_WRITE_GATE=0`, or `write_gate: false` in the config file): the page is stored, and a `NOTE:` line says it was not link-checked, also under `--quiet`.
+- **Known gap**: a `prefix:PageName` link written without `wiki:` (`missing_intertrac_realm`) is not reported: that check needs the daemon's list of instances.
+- **A new page that links to itself** is refused, as by the MCP write tools: the page does not exist yet when its links are checked. Opt out with `preview-checks: allow missing_local_target`, or store the page first without that link. A link to a heading of the same page is fine.
+
+The notes and warnings are not printed when the write itself failed (exit `4`).
 
 ### Auto-detection
 

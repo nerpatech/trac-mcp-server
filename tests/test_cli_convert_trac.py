@@ -26,6 +26,7 @@ from trac_mcp_server.cli.convert import (
     EXIT_USAGE_ERROR,
     main,
 )
+from trac_mcp_server.config import Config
 from trac_mcp_server.converters.front_matter import split_front_matter
 from trac_mcp_server.core.client import TracClient
 
@@ -86,6 +87,11 @@ def _mock_tracclient(
             Trac #210); defaults to version ``_PAGE_VERSION``.
     """
     mock_client_instance = MagicMock(spec=TracClient)
+    # --to-wiki reads the config and renders the page first (#318).
+    mock_client_instance.config = Config(
+        trac_url=_TEST_URL, username=_TEST_USER, password=_TEST_PASS
+    )
+    mock_client_instance.wiki_to_html.return_value = ""
     mock_client_instance.get_wiki_page_info.return_value = (
         {"version": _PAGE_VERSION}
         if get_wiki_page_info_return is None
