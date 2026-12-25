@@ -1185,6 +1185,21 @@ def test_the_opening_initialize_is_not_held(version, modern_protocol):
         assert _freed()
 
 
+@pytest.mark.parametrize("modern_protocol", [False, True])
+def test_a_second_initialize_under_a_modern_header_is_not_held(
+    modern_protocol,
+):
+    """``handle_http`` strips the header from it, so the SDK serves it in
+    the session."""
+    with _serving(modern_protocol=modern_protocol) as (port, _, _):
+        _, session = open_session(port)
+        headers = {**session, **HEAVY, **MODERN_HEADER}
+        status, _, answer = http_request(port, INITIALIZE, headers)
+        assert status == 200, (status, answer)
+        assert _freed()
+        assert _ping(port, session) == 200
+
+
 def test_the_release_ping_copies_only_what_it_needs():
     from trac_mcp_server.mcp.body_limits import BodyLimiter
 
@@ -1199,10 +1214,10 @@ def test_the_release_ping_copies_only_what_it_needs():
     once = [
         (b"host", b"127.0.0.1:1"),
         (b"origin", b"http://127.0.0.1:1"),
-        (b"mcp-protocol-version", b"2025-11-25"),
     ]
     original = [
         *once,
+        (b"mcp-protocol-version", b"2025-11-25"),
         (b"host", b"second.invalid"),
         (b"origin", b"http://second.invalid"),
         (b"mcp-protocol-version", b"2024-11-05"),

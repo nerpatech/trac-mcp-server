@@ -37,10 +37,7 @@ from mcp.server.transport_security import (
     DEFAULT_MAX_REQUEST_BODY_SIZE,
     RequestBodyLimitMiddleware,
 )
-from mcp_types.version import (
-    HANDSHAKE_PROTOCOL_VERSIONS,
-    MODERN_PROTOCOL_VERSIONS,
-)
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from starlette.datastructures import Headers
 from starlette.responses import Response
 from starlette.types import Message, Receive, Scope, Send
@@ -222,10 +219,7 @@ class BodyLimiter:
             if opened is not None and release:
                 pending.clear()
                 await _release_last_message(
-                    self._session_manager,
-                    scope,
-                    opened,
-                    opening=True,
+                    self._session_manager, scope, opened
                 )
 
     async def _handle_in_session(
@@ -359,24 +353,16 @@ def _without_body_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
 
 
 def _release_headers(
-    scope: Scope, session_id: str, *, opening: bool
+    scope: Scope, session_id: str
 ) -> list[tuple[bytes, bytes]]:
     """The ping's own headers. The session holds them until its next
     message, so of the request's only the first of each that the ping is
-    checked by is kept."""
+    checked by is kept. No ``mcp-protocol-version``: a session accepts
+    none, and one that names no handshake version would be refused."""
     kept: dict[bytes, bytes] = {}
     for name, value in scope["headers"]:
-        if name in (b"host", b"origin", b"mcp-protocol-version"):
+        if name in (b"host", b"origin"):
             kept.setdefault(name, value)
-    version = kept.get(b"mcp-protocol-version")
-    if (
-        opening
-        and version is not None
-        and version.decode("latin-1") not in HANDSHAKE_PROTOCOL_VERSIONS
-    ):
-        # ``handle_http`` strips it for ``initialize``, and would
-        # refuse the ping.
-        del kept[b"mcp-protocol-version"]
     return [
         *kept.items(),
         (b"mcp-session-id", session_id.encode("latin-1")),
@@ -389,8 +375,6 @@ async def _release_last_message(
     session_manager: StreamableHTTPSessionManager,
     scope: Scope,
     session_id: str,
-    *,
-    opening: bool = False,
 ) -> None:
     """Ping the session, so that its read and answer loops drop what they
     hold. The response is discarded."""
@@ -403,7 +387,7 @@ async def _release_last_message(
             "method": "ping",
         }
     ).encode()
-    headers = _release_headers(scope, session_id, opening=opening)
+    headers = _release_headers(scope, session_id)
     headers.append((b"content-length", str(len(ping)).encode()))
     pending: list[Message] = [
         {"type": "http.request", "body": ping, "more_body": False}
