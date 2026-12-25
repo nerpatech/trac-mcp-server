@@ -21,7 +21,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **Tests**: `tests/test_mcp/test_modern_protocol.py`, and the identity, OIDC, read-only and permission tests of `test_http_request_context.py` on both protocols, seen failing first.
 
 ### Security
-- **An idle HTTP session holds less (Trac /trac_mcp_server #357).** A session keeps its `initialize` parameters for life, and its last message with that request's headers until the next one. Parsed JSON can take over 20 times its wire size, and many tiny headers cost much more than their bytes.
+- **An idle HTTP session holds less (Trac /trac_mcp_server #357).** A session keeps its `initialize` parameters for life, and its last message with that request's headers until the next one. Parsed JSON can take over 20 times its wire size, and many tiny headers cost much more than their bytes. The largest session measured held 1.4 MiB before and holds 185 KiB now.
   - **Refusal**: an `initialize` with more than 256 JSON items is answered 413, without a session (none is opened) and inside one (it goes on). Requests on 2026-07-28 with `Mcp-Method` are not affected.
   - **Release**: the server now sends its own small message after a request over 4 KiB (was 16 KiB), with more than 64 JSON items or with more than 64 headers, also after the `initialize` that opens a session. An answer over 16 KiB still gets one.
   - **Headers**: that message no longer copies the request's headers, only `Host`, `Origin` and the session id.
