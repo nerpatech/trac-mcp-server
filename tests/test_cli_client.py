@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 import warnings
@@ -52,6 +53,15 @@ def _isolated_trust_file(tmp_path_factory, monkeypatch):
     monkeypatch.setenv(
         "XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg"))
     )
+
+
+@pytest.fixture(autouse=True)
+def _home_is_tmp_path(tmp_path, monkeypatch):
+    """HOME is the test's ``tmp_path``, where the upward search for an
+    ``.mcp.json`` stops. Without it a test whose ``cwd`` is ``tmp_path``
+    walks to ``/`` and reads any file on the way, such as another
+    process's ``/tmp/.mcp.json`` (Trac /trac_mcp_server #341)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
 
 
 def _trust_file() -> Path:
@@ -1691,6 +1701,43 @@ class TestHeadersHelperTrustReview:
         with pytest.raises(cli.CliError, match="not trusted"):
             cli.resolve_endpoint(_ns(), tmp_path, dict(os.environ))
         assert not marker.exists()
+
+
+class TestSealedFromTheHost:
+    """The tests above do not depend on what lies above pytest's basetemp
+    (Trac /trac_mcp_server #341)."""
+
+    def test_a_stray_mcp_json_above_basetemp_is_not_read(
+        self, tmp_path
+    ):
+        """Runs two endpoint classes in a pytest of their own whose
+        basetemp has an unreadable ``.mcp.json`` above it, as ``/tmp``
+        once had: a test that walks past its ``tmp_path`` fails on it."""
+        (tmp_path / ".mcp.json").write_text("")
+        environ = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("PYTEST_")
+        }
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                f"--basetemp={tmp_path / 'basetemp'}",
+                f"{__file__}::TestResolveEndpoint",
+                f"{__file__}::TestUsingLine",
+            ],
+            cwd=Path(__file__).parent.parent,
+            env=environ,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 class TestExitSentOutcomeUnknown:
