@@ -1300,8 +1300,11 @@ def test_to_wiki_password_never_printed(monkeypatch, capsys):
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
+    # The write ran, so its output is what is checked below.
+    assert result == EXIT_OK
+    mock_instance.put_wiki_page.assert_called_once()
     captured = capsys.readouterr()
     assert secret not in captured.out
     assert secret not in captured.err
