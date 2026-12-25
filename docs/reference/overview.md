@@ -12,7 +12,7 @@ For quick start and installation, see the [README](../../README.md).
 |---------|------|-------------|
 | Tool Index | [tool-index.md](tool-index.md) | Every registered tool by area, one line each |
 | MCP Tools | [mcp-tools.md](mcp-tools.md) | Per-tool reference: parameters, results and examples |
-| MCP Resources | [mcp-resources.md](mcp-resources.md) | Wiki page resources via URI templates |
+| MCP Resources | [mcp-resources.md](mcp-resources.md) | Wiki page resources via URI templates, and the `trac-tickets` skill |
 | CLI Reference | [cli.md](cli.md) | Command-line interface documentation |
 | Configuration | [configuration.md](configuration.md) | Config sources, file format, environment variables |
 | HTTP Transport | [http-transport.md](http-transport.md) | Streamable HTTP transport: endpoints, auth, bind safety, reverse proxies |

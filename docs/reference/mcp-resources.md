@@ -8,15 +8,37 @@ The Trac MCP Server exposes wiki pages as resources via URI templates, enabling 
 
 The wiki resources are served exactly when the `wiki_get` tool is, because they read the same pages and go through the same filters (Trac /trac_mcp_server #273):
 
-| Setting | `wiki_get` | Wiki resources |
-|---------|-----------|----------------|
-| No filter | served | listed and readable |
-| `--permissions-file` with `WIKI_VIEW` | served | listed and readable |
-| `--permissions-file` without `WIKI_VIEW` (e.g. the `ticket_manager` profile) | dropped | withdrawn |
-| `--read-only` | served (a read stays) | listed and readable |
-| `wiki_get` in `disabled_tools` | disabled | withdrawn |
+The [skill](#skills) goes through the same filters, but follows `ticket_update`.
+
+| Setting | `wiki_get` | Wiki resources | Skill |
+|---------|-----------|----------------|-------|
+| No filter | served | listed and readable | served |
+| `--permissions-file` with `WIKI_VIEW` | served | listed and readable | depends on `TICKET_MODIFY` |
+| `--permissions-file` without `WIKI_VIEW` (e.g. the `ticket_manager` profile) | dropped | withdrawn | depends on `TICKET_MODIFY` |
+| `--permissions-file` with `TICKET_MODIFY` (e.g. the `ticket_manager` and `full_access` profiles) | depends on `WIKI_VIEW` | depends on `WIKI_VIEW` | served |
+| `--permissions-file` without `TICKET_MODIFY` (e.g. the `readonly` and `wiki_editor` profiles) | depends on `WIKI_VIEW` | depends on `WIKI_VIEW` | withdrawn |
+| `--read-only` | served (a read stays) | listed and readable | withdrawn (`ticket_update` writes) |
+| `wiki_get` in `disabled_tools` | disabled | withdrawn | served |
+| `ticket_update` in `disabled_tools` | served | listed and readable | withdrawn |
 
 When withdrawn, `resources/list` and `resources/templates/list` return nothing, and a read of `trac://wiki/...` is refused as an unknown resource type, the way a filtered-out tool is refused as an unknown tool, so a hidden resource looks no different from a missing one.
+
+## Skills
+
+A skill is a folder of instructions for an assistant: a `SKILL.md` file and the files it links to. A client reads it when a task needs it. The server serves skills with the MCP Skills extension (`io.modelcontextprotocol/skills`).
+
+This server ships one skill, `trac-tickets`. It tells how to update, close and create tickets and how to write wiki pages. It has two files:
+
+| URI | Content |
+|-----|---------|
+| `skill://trac-tickets/SKILL.md` | The instructions |
+| `skill://trac-tickets/references/tracwiki-syntax.md` | TracWiki markup |
+
+A client lists skills with `skills/list` and reads the files with `resources/read`. `resources/list` shows the two files as well.
+
+The skill is served exactly when the `ticket_update` tool is, because it tells the client how to write (Trac /trac_mcp_server #340). When it is withdrawn, the server still advertises the extension, but `skills/list` is empty, `resources/list` does not show the files, and `skills/get` and a read of a `skill://` URI are refused.
+
+**Claude Code** lists MCP skills only in interactive sessions, not with `claude -p`, and only on protocol 2026-07-28. So the server needs [`modern_protocol`](http-transport.md#protocol-2026-07-28-modern_protocol) on. This was measured with Claude Code 2.1.358.
 
 ## Resource URIs
 
