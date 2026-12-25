@@ -1,6 +1,7 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "opencode/nemotron-3-ultra-free",
+  "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
+  "small_model": "openrouter/nvidia/nemotron-3.5-lightning:free",
   "permission": {
     "edit": "allow",
     "bash": {
@@ -15,7 +16,7 @@
   "agent": {
     "executor": {
       "description": "Ticket pilot executor: implements a pre-written plan against this repo's source/tests only. No network access, bash limited to read-only git inspection. Claude Code runs lint/tests/build and verifies the diff before anything is committed.",
-      "model": "opencode/nemotron-3-ultra-free",
+      "model": "openrouter/nvidia/nemotron-3.5-super-vl:free",
       "tools": {
         "webfetch": false,
         "websearch": false
