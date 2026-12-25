@@ -97,13 +97,39 @@ class WikiPageRender:
 @dataclass(frozen=True, slots=True)
 class TicketPage:
     """What :func:`read_ticket_page` read. ``changelog`` is None when
-    comments were not asked for."""
+    comments were not asked for. ``title`` is the ticket's own title as
+    :func:`_ticket_title` builds it."""
 
     ticket_id: int
     base_url: str
     html: str
     description_source: str
     changelog: list | None
+    title: str | None
+
+
+def _ticket_title(attributes: dict) -> str | None:
+    """A ticket's title in the shape of Trac's link title, without the
+    ``#N: `` prefix: ``<type>: <summary> (<status>)``, the status being
+    ``closed: <resolution>`` for a closed ticket with a resolution. An
+    empty type or status is left out, and the summary is not shortened.
+
+    Args:
+        attributes: The attributes ``ticket.get`` returns.
+
+    Returns:
+        None when there is no summary.
+    """
+    summary = " ".join((attributes.get("summary") or "").split())
+    if not summary:
+        return None
+    ticket_type = attributes.get("type")
+    status = attributes.get("status")
+    resolution = attributes.get("resolution")
+    if status == "closed" and resolution:
+        status = f"{status}: {resolution}"
+    title = f"{ticket_type}: {summary}" if ticket_type else summary
+    return f"{title} ({status})" if status else title
 
 
 def read_wiki_page(
@@ -176,6 +202,7 @@ def read_ticket_page(
             if include_comments
             else None
         ),
+        title=_ticket_title(ticket_data[3]),
     )
 
 

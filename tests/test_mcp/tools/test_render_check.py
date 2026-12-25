@@ -13,6 +13,7 @@ scenario against the real daemon (`--run-live`, see conftest.py).
 import asyncio
 import json
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -897,15 +898,17 @@ def _tkt_anchor(n, title, *, cls="ticket", text=None, frag=""):
     )
 
 
-def _page_with(description, comments):
+def _page_with(description, comments, **attributes):
     """A ticket page whose description / comment N bodies are the given
-    inline HTML, plus a client serving it."""
+    inline HTML, plus a client serving it. ``attributes`` are added to
+    what ``get_ticket`` returns for the ticket itself."""
     changes = "".join(
         f'<div class="change" id="trac-change-{i + 1}-100000000{i}">'
         f'<div class="comment"><p>{body}</p></div></div>'
         for i, body in enumerate(comments)
     )
     client = _mock_ticket_client("row01_clean")
+    client.get_ticket.return_value[3].update(attributes)
     client.session.get.return_value.text = (
         '<html><body><div class="description"><div class="searchable">'
         f"<p>{description}</p></div></div>{changes}</body></html>"
@@ -930,6 +933,15 @@ def _run_ticket(client):
             client, {"ticket_id": 1, "check_targets": False}
         )
     )
+
+
+_OWN = {"type": "defect", "summary": "Own one", "status": "new"}
+
+
+def _own_anchor(title="Comment 7", frag="#comment:7"):
+    """A comment link to ticket 1, the one ``_run_ticket`` renders, as
+    Trac renders it on that ticket's own page: a bare title."""
+    return _tkt_anchor(1, title, text=frag[1:], frag=frag)
 
 
 def _refs_line(result):
@@ -1028,6 +1040,91 @@ class TestTicketRefsStructured(unittest.TestCase):
                 frag="#comment:2",
             ),
             [],
+        )
+        refs = _run_ticket(client).structured_content["ticket_refs"]
+        self.assertEqual(refs[0]["summary"], "defect: X (new)")
+
+    def _assert_own_summary(self, client, summary):
+        result = _run_ticket(client)
+        self.assertEqual(
+            result.structured_content["ticket_refs"],
+            [
+                {
+                    "ticket": 1,
+                    "ref": "#1",
+                    "summary": summary,
+                    "first_section": "description",
+                }
+            ],
+        )
+        self.assertEqual(
+            _refs_line(result),
+            f"Ticket refs (1): #1 {summary}"
+            if summary
+            else "Ticket refs (1): #1",
+        )
+
+    def test_own_comment_link_gets_the_tickets_own_title(self):
+        """Ticket #333. On the rendered ticket's own page Trac titles a
+        comment link just ``Comment M``, which is not a summary."""
+        self._assert_own_summary(
+            _page_with(_own_anchor(), [], **_OWN),
+            "defect: Own one (new)",
+        )
+
+    def test_own_description_link_gets_the_tickets_own_title(self):
+        anchor = _own_anchor("Description", "#comment:description")
+        self._assert_own_summary(
+            _page_with(anchor, [], **_OWN), "defect: Own one (new)"
+        )
+
+    def test_own_title_names_the_resolution_of_a_closed_ticket(self):
+        attributes = {**_OWN, "status": "closed", "resolution": "fixed"}
+        self._assert_own_summary(
+            _page_with(_own_anchor(), [], **attributes),
+            "defect: Own one (closed: fixed)",
+        )
+
+    def test_own_title_leaves_out_empty_parts(self):
+        attributes = {"type": "", "summary": "Own one", "status": ""}
+        self._assert_own_summary(
+            _page_with(_own_anchor(), [], **attributes), "Own one"
+        )
+
+    def test_shaped_title_wins_over_the_own_title(self):
+        client = _page_with(
+            _own_anchor(),
+            [_tkt_anchor(1, "#1: defect: From Trac (new)")],
+            **_OWN,
+        )
+        self._assert_own_summary(client, "defect: From Trac (new)")
+
+    def test_own_ticket_without_a_summary_gives_none(self):
+        self._assert_own_summary(_page_with(_own_anchor(), []), None)
+
+    def test_description_link_title_is_stripped(self):
+        client = _page_with(
+            _tkt_anchor(
+                12,
+                "Description for #12: defect: X (new)",
+                text="comment:description:ticket:12",
+                frag="#comment:description",
+            ),
+            [],
+        )
+        refs = _run_ticket(client).structured_content["ticket_refs"]
+        self.assertEqual(refs[0]["summary"], "defect: X (new)")
+
+    def test_other_tickets_comment_link_keeps_its_own_summary(self):
+        client = _page_with(
+            _tkt_anchor(
+                12,
+                "Comment 2 for #12: defect: X (new)",
+                text="comment:2:ticket:12",
+                frag="#comment:2",
+            ),
+            [],
+            **_OWN,
         )
         refs = _run_ticket(client).structured_content["ticket_refs"]
         self.assertEqual(refs[0]["summary"], "defect: X (new)")
@@ -1391,6 +1488,42 @@ class TestRenderCheckLive:
         assert "code_span_with_quote_run" in {
             w["evidence"]["pattern"] for w in found
         }, found
+
+    def test_own_comment_links_report_the_tickets_summary(self):
+        """Ticket #333. The bare titles Trac gives a ticket's links to
+        its own comments are its behaviour, so they are observed here on
+        a throwaway /trac_test ticket."""
+        from tests.live_helpers import cleanup, trac_test_client
+
+        client = trac_test_client()
+        summary = f"t333 own summary {uuid.uuid4().hex[:8]}"
+        tid = client.create_ticket(
+            summary, "See [comment:description].", "defect"
+        )
+        try:
+            client.update_ticket(tid, "Also [comment:description].")
+            result = asyncio.run(
+                _handle_ticket_render_check(
+                    client, {"ticket_id": tid, "check_targets": False}
+                )
+            )
+            assert not result.is_error
+            titles = [
+                link["title"]
+                for section in result.structured_content["sections"]
+                for link in section["links"]["ticket"]
+            ]
+            assert titles == ["Description", "Description"], titles
+            assert result.structured_content["ticket_refs"] == [
+                {
+                    "ticket": tid,
+                    "ref": f"#{tid}",
+                    "summary": f"defect: {summary} (new)",
+                    "first_section": "description",
+                }
+            ]
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
 
 
 if __name__ == "__main__":

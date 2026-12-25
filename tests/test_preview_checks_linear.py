@@ -1373,7 +1373,9 @@ async def test_ticket_render_check_runs_section_results_off_the_loop(
         for kind, ref in (("description", None), ("comment", "1"))
     ]
     monkeypatch.setattr(
-        render_check, "read_ticket_page", lambda *a, **k: None
+        render_check,
+        "read_ticket_page",
+        lambda *a, **k: SimpleNamespace(title=None),
     )
     monkeypatch.setattr(
         render_check, "ticket_sections", lambda *a, **k: sections
