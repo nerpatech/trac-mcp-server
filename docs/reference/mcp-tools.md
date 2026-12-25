@@ -428,6 +428,8 @@ fails, `comments_included` is `false` and `comments_error` carries the reason.
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Search with `ticket_search` for the summary before creating it again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **validation_error:** Missing required fields
   ```json
   {
@@ -503,6 +505,8 @@ With an `action` and a non-empty `resolution`, the tool looks up the action's in
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the ticket with `ticket_get` before writing again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **not_found:** Ticket does not exist
   ```json
   {
@@ -556,6 +560,8 @@ With an `action` and a non-empty `resolution`, the tool looks up the action's in
 ```
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the ticket with `ticket_get` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **not_found:** Ticket does not exist
   ```json
@@ -794,6 +800,8 @@ Each ticket object:
 
 **Error Responses:**
 
+- **write_outcome_unknown:** an item whose write got no usable answer may be stored; its `error` in `failed` starts with `write_outcome_unknown:` and says what to read first. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **validation_error:** Empty tickets or batch size exceeded
   ```json
   {
@@ -876,6 +884,8 @@ Each ticket object (no other keys allowed):
 ```
 
 **Error Responses:**
+
+- **write_outcome_unknown:** an item whose write got no usable answer may be stored; its `error` in `failed` starts with `write_outcome_unknown:` and says what to read first. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** Empty tickets or batch size exceeded
   ```json
@@ -965,6 +975,8 @@ Each update object:
 `gate_notes` (list, always present) holds the write-gate OFF line when the gate is off on this daemon, and is empty otherwise; see [Write Gate Status](#write-gate-status). `item_notes` (list, always present) holds one `{"id", "notes"}` entry per item that was written and whose link check had something to say, in result order: the `UNCHECKED` note when the check could not run, and the advisory (non-blocking) findings. Each note is also printed in the text, indented under its item. It is empty when the gate is off or there is nothing to report. A refused item is in `failed` instead, with the gate's refusal as its `error`, and an item whose write then failed reports no notes. `warnings` (list, always present) holds `{"id", "warning"}` for each item that succeeded with an action-resolution remap warning.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** an item whose write got no usable answer may be stored; its `error` in `failed` starts with `write_outcome_unknown:` and says what to read first. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** Empty updates or batch size exceeded
   ```json
@@ -1056,6 +1068,8 @@ Pass exactly one of `content_base64` and `file_path`. The path form is refused u
 `file_path` is the path the caller passed (`null` for an inline upload) and `source` is that path or `"inline content"`. When `replace` is false and the name is taken, Trac stores the file under another name: `attached_filename` then differs from `requested_filename` and `renamed_on_collision` is `true`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_attachment_list` before uploading again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** Missing `ticket_id`, neither or both of `content_base64` and `file_path`, invalid base64, no `filename` with `content_base64`, or an inline payload over `max_inline_bytes`
   ```json
@@ -1287,6 +1301,8 @@ An existing ticket with none answers `Ticket #42 has no attachments.` with `coun
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_attachment_list` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **permission_denied:** Insufficient permissions
   ```json
   {
@@ -1354,6 +1370,8 @@ An existing ticket with none answers `Ticket #42 has no attachments.` with `coun
 The text only; the tool returns no `structuredContent`. With the write gate off the [gate-off line](#write-gate-status) follows it.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the ticket with `ticket_get` before replying again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **method_not_available:** The `tracrpc_comment` plugin is not installed or enabled on the Trac server
   ```json
@@ -1424,6 +1442,8 @@ The text only; the tool returns no `structuredContent`. With the write gate off 
 The `Replaced (previous text)` line is the first 80 characters of the prior revision, read best-effort: it is left out when that read fails. With the write gate off the [gate-off line](#write-gate-status) follows. The tool returns no `structuredContent`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the ticket with `ticket_get` before editing again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **version_conflict:** `base_ts` does not match the ticket's current `_ts`: the ticket changed, or the `instance`/`ticket_id` pair resolved to a different ticket than intended. Nothing was edited.
   ```json
@@ -1498,6 +1518,8 @@ The `Replaced (previous text)` line is the first 80 characters of the prior revi
 With `force=true` the text ends `Bundled field changes were reverted.` The tool returns no `structuredContent`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the ticket with `ticket_get` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **bundled_change_refused:** The comment was posted together with field changes, which Trac would also revert. The text is the server's own refusal, which names the fields.
   ```json
@@ -1633,6 +1655,8 @@ The text only; the tool returns no `structuredContent`.
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_component_list` before creating it again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **validation_error:** Missing or empty `name`
   ```json
   {
@@ -1731,6 +1755,8 @@ The text only; the tool returns no `structuredContent`.
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_component_list` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **validation_error:** Missing or empty `name`
   ```json
   {
@@ -1791,6 +1817,8 @@ The text only; the tool returns no `structuredContent`.
 The text only; the tool returns no `structuredContent`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_enum_list` before creating it again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** `enum_type` missing or not one of `priority`, `resolution`, `severity`, `type`, `version`; or `name` missing or empty
   ```json
@@ -1897,6 +1925,8 @@ The text block is the JSON array of value names (`json.dumps`), in Trac's config
 The text only; the tool returns no `structuredContent`.
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `ticket_enum_list` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** `enum_type` missing or not one of `priority`, `resolution`, `severity`, `type`, `version`; or `name` missing or empty
   ```json
@@ -2176,6 +2206,8 @@ The version named is the page's current version, re-read after the no-op, so whe
 ```
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read the page with `wiki_get` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **not_found:** Page does not exist
   ```json
@@ -2817,6 +2849,8 @@ Pass exactly one of `content_base64` and `file_path`. The path form is refused u
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `wiki_attachment_list` before uploading again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **validation_error:** Missing `page_name`, neither or both of `content_base64` and `file_path`, invalid base64, no `filename` with `content_base64`, or an inline payload over `max_inline_bytes`
   ```json
   {
@@ -3041,6 +3075,8 @@ An inline result over the server's `max_inline_bytes` is refused with a `validat
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `wiki_attachment_list` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **permission_denied:** Insufficient permissions
   ```json
   {
@@ -3197,6 +3233,8 @@ Structured content: `{"name": "v2.0", "due": "2025-06-30T23:59:59", "completed":
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read it with `milestone_get` before creating it again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **already_exists:** Milestone already exists
   ```json
   {
@@ -3254,6 +3292,8 @@ Structured content: `{"name": "v2.0", "due": "2025-06-30T23:59:59", "completed":
 
 **Error Responses:**
 
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read it with `milestone_get` before writing again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+
 - **not_found:** Milestone does not exist
   ```json
   {
@@ -3297,6 +3337,8 @@ Structured content: `{"name": "v2.0", "due": "2025-06-30T23:59:59", "completed":
 ```
 
 **Error Responses:**
+
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Read it with `milestone_get` before deleting again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **not_found:** Milestone does not exist
   ```json

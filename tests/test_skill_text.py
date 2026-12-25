@@ -45,6 +45,7 @@ SCHEMAS = {
 CODES = {
     "link_check_failed",
     "server_error",
+    "timeout_not_created",
     "timeout_ticket_created",
     "version_conflict",
     "write_outcome_unknown",
@@ -225,7 +226,7 @@ def test_the_exit_code_table():
     # An error answer is not proof that nothing was stored.
     assert (
         "| 1 | the server answered with an error | "
-        "**read the message, see below** |" in SKILL.read_text()
+        "after fixing the cause |" in SKILL.read_text()
     )
 
 
@@ -292,12 +293,17 @@ def _exit_code_on(monkeypatch, tmp_path, error_type, *command) -> int:
 
 def test_the_exit_1_paragraph():
     assert (
-        "Exit 1 usually means that nothing was stored: fix the cause "
-        "and send again. With `server_error` on a write, the text may "
-        "be stored: read the ticket first. The same is true when a "
-        "tool gives this answer. If `ticket-create` exits 4 with "
-        "`timeout_ticket_created`, the ticket exists and the message "
-        "names it." in SKILL.read_text()
+        "Exit 1 means that nothing was stored: fix the cause and send "
+        "again. If a tool answers `write_outcome_unknown`, the write "
+        "may be stored: read the ticket or page before you send it "
+        "again. `trac-mcp` exits 5 then. If `ticket-create` exits 4 "
+        "with `timeout_ticket_created`, the ticket exists and the "
+        "message names it." in SKILL.read_text()
+    )
+    assert (
+        "On `timeout_not_created` or `write_outcome_unknown`, search "
+        "for the ticket before you create it again."
+        in SKILL.read_text()
     )
 
 
@@ -331,7 +337,7 @@ def _call(client, name: str, arguments: dict) -> CallToolResult:
     return asyncio.run(registry.call_tool(name, arguments, client))
 
 
-def test_a_timed_out_ticket_write_is_a_server_error(monkeypatch):
+def test_a_timed_out_ticket_write_is_write_outcome_unknown(monkeypatch):
     client = TracClient(
         Config(
             trac_url="http://trac.invalid/env",
@@ -355,7 +361,9 @@ def test_a_timed_out_ticket_write_is_a_server_error(monkeypatch):
     # The request that timed out is the write itself.
     assert sent == [("ticket", "update", 5)]
     assert result.is_error
-    assert result.content[0].text.startswith("Error (server_error)")
+    assert result.content[0].text.startswith(
+        "Error (write_outcome_unknown)"
+    )
 
 
 def test_only_ticket_update_returns_the_new_token():

@@ -20,6 +20,7 @@ from trac_mcp_server.core.client import (
     WikiPageExists,
     WikiPageNotModified,
     WikiPageStoredReadbackFailed,
+    WriteOutcomeUnknown,
     _keepalive_socket_options,
 )
 from trac_mcp_server.validators import (
@@ -675,7 +676,7 @@ def _timeout_run(
     mock_post.side_effect = responses
     client = TracClient(config)
     with pytest.raises(
-        (TicketCreateTimeout, requests.exceptions.Timeout)
+        (TicketCreateTimeout, WriteOutcomeUnknown)
     ) as exc_info:
         client.create_ticket(summary, description, attributes=attrs)
     if mock_post.call_count == 1:
@@ -932,19 +933,20 @@ def test_create_ticket_timeout_eol_normalising_keeps_other_differences(
 @pytest.mark.parametrize("summary", ["a\\b", "cost $USER", "$USER"])
 @patch("trac_mcp_server.core.client.time.time")
 @patch("trac_mcp_server.core.client.requests.Session.post")
-def test_create_ticket_timeout_unqueryable_summary_reraises_timeout(
+def test_create_ticket_timeout_unqueryable_summary_is_outcome_unknown(
     mock_post, mock_time, mock_config, summary
 ):
     """Trac has no escape for a backslash and substitutes a literal
     ``$USER``, so such a summary cannot be queried exactly: the outcome
-    is unknown, the original timeout is surfaced, and no query is sent."""
+    is unknown, with the timeout as its cause, and no query is sent."""
     params, error = _timeout_run(
         mock_post, mock_time, mock_config, summary=summary
     )
     assert params is None
     assert mock_post.call_count == 1
-    assert isinstance(error, requests.exceptions.ReadTimeout)
-    assert not isinstance(error, TicketCreateTimeout)
+    assert isinstance(error, WriteOutcomeUnknown)
+    assert isinstance(error.cause, requests.exceptions.ReadTimeout)
+    assert error.__cause__ is error.cause
 
 
 @pytest.mark.parametrize("reporter", ["a\\b", "$USER", "me$USER"])
@@ -1117,11 +1119,11 @@ class TestFindRecentlyCreatedTicketLive:
 
 
 @patch("trac_mcp_server.core.client.requests.Session.post")
-def test_create_ticket_timeout_reraises_when_verification_fails(
+def test_create_ticket_timeout_unknown_when_verification_fails(
     mock_post, mock_config
 ):
     """If the post-timeout verification search itself fails, don't guess:
-    surface the original timeout rather than risk a duplicate create."""
+    say the outcome is unknown rather than risk a duplicate create."""
     mock_post.side_effect = [
         requests.exceptions.ReadTimeout("Read timed out."),
         requests.exceptions.ConnectionError("connection reset"),
@@ -1129,8 +1131,12 @@ def test_create_ticket_timeout_reraises_when_verification_fails(
 
     client = TracClient(mock_config)
 
-    with pytest.raises(requests.exceptions.ReadTimeout):
+    with pytest.raises(WriteOutcomeUnknown) as exc_info:
         client.create_ticket("Test ticket", "Test description")
+
+    cause = exc_info.value.cause
+    assert isinstance(cause, requests.exceptions.ReadTimeout)
+    assert exc_info.value.__cause__ is cause
 
     # No retry create call was made after the failed verification.
     assert mock_post.call_count == 2

@@ -576,17 +576,30 @@ def _may_have_stored(err: Exception) -> bool:
     )
 
 
-class WikiPageWriteOutcomeUnknown(Exception):
+class WriteOutcomeUnknown(Exception):
+    """A write request was sent and no usable answer came back, so the
+    server may have carried it out (Trac /trac_mcp_server #354, #360).
+
+    Like ``WikiPageStoredReadbackFailed``, deliberately neither an
+    ``xmlrpc.client.Fault`` nor a ``ValueError``. The client does not
+    retry. ``check`` is a full sentence that says what to read before
+    writing again; ``cause`` is the request's exception, also chained as
+    ``__cause__``.
+    """
+
+    def __init__(self, message: str, check: str, cause: BaseException):
+        super().__init__(message)
+        self.check = check
+        self.cause = cause
+
+
+class WikiPageWriteOutcomeUnknown(WriteOutcomeUnknown):
     """The write request for a wiki page (``wiki.putPageIfVersion`` or
     ``wiki.putPage``) was sent and no usable answer came back, so the
     page may be stored (Trac /trac_mcp_server #354).
 
-    Raised by ``TracClient.put_wiki_page``. Like
-    ``WikiPageStoredReadbackFailed``, deliberately neither an
-    ``xmlrpc.client.Fault`` nor a ``ValueError``. The client neither
-    re-reads the page nor retries: a caller checks the page before
-    writing again. ``cause`` is the request's exception, also chained as
-    ``__cause__``.
+    Raised by ``TracClient.put_wiki_page``. The client neither re-reads
+    the page nor retries: a caller checks the page before writing again.
     """
 
     def __init__(
@@ -595,9 +608,69 @@ class WikiPageWriteOutcomeUnknown(Exception):
         page_name: str,
         cause: BaseException,
     ):
-        super().__init__(message)
+        super().__init__(
+            message,
+            f"Read the page with wiki_get(page_name='{page_name}') "
+            "before writing again.",
+            cause,
+        )
         self.page_name = page_name
-        self.cause = cause
+
+
+def _outcome_unknown(
+    what: str, check: str, err: Exception, outcome: str = "stored"
+) -> WriteOutcomeUnknown:
+    """The exception for the write ``what`` that got no answer, to be
+    raised from ``err``."""
+    return WriteOutcomeUnknown(
+        f"The {what} was sent, but no answer came back: "
+        f"{_describe_error(err)}. It may be {outcome}.",
+        check,
+        err,
+    )
+
+
+def _ticket_check(ticket_id: int) -> str:
+    return (
+        f"Read ticket #{ticket_id} with "
+        f"ticket_get(ticket_id={ticket_id}) before writing again."
+    )
+
+
+def _ticket_attachments_check(ticket_id: int) -> str:
+    return (
+        f"List the attachments of ticket #{ticket_id} with "
+        f"ticket_attachment_list(ticket_id={ticket_id}) before writing "
+        "again."
+    )
+
+
+def _page_attachments_check(page_name: str) -> str:
+    return (
+        f"List the attachments of page '{page_name}' with "
+        f"wiki_attachment_list(page_name='{page_name}') before writing "
+        "again."
+    )
+
+
+def _milestone_check(name: str) -> str:
+    return (
+        f"Read milestone '{name}' with milestone_get(name='{name}') "
+        "before writing again."
+    )
+
+
+_COMPONENTS_CHECK = (
+    "List the components with ticket_component_list() before writing "
+    "again."
+)
+
+
+def _enum_check(enum_type: str) -> str:
+    return (
+        f"List the values with ticket_enum_list(enum_type='{enum_type}') "
+        "before writing again."
+    )
 
 
 class TracClient:
@@ -804,6 +877,28 @@ class TracClient:
         # converts instead, per value.
         params, _method = xmlrpc.client.loads(response.content)
         return _builtin_values(params[0])
+
+    def _send_write(
+        self,
+        what: str,
+        check: str,
+        service: str,
+        method: str,
+        *params,
+        outcome: str = "stored",
+    ) -> Any:
+        """``_rpc_request`` for a method that writes.
+
+        A failure that leaves open whether the server carried it out
+        (``_may_have_stored``) is raised as ``WriteOutcomeUnknown``;
+        every other propagates as it is.
+        """
+        try:
+            return self._rpc_request(service, method, *params)
+        except Exception as err:
+            if not _may_have_stored(err):
+                raise
+            raise _outcome_unknown(what, check, err, outcome) from err
 
     def search_tickets(self, query: str) -> Any:
         """
@@ -1040,8 +1135,14 @@ class TracClient:
         method. The previous text is kept as a revision, readable through
         ``get_ticket_comment_history``.
         """
-        return self._rpc_request(
-            "ticket", "editComment", ticket_id, cnum, comment
+        return self._send_write(
+            f"edit of comment {cnum} on ticket #{ticket_id}",
+            _ticket_check(ticket_id),
+            "ticket",
+            "editComment",
+            ticket_id,
+            cnum,
+            comment,
         )
 
     def delete_ticket_comment(
@@ -1057,8 +1158,15 @@ class TracClient:
 
         Requires the ``tracrpc_comment`` plugin on the Trac server.
         """
-        return self._rpc_request(
-            "ticket", "deleteComment", ticket_id, cnum, force
+        return self._send_write(
+            f"deletion of comment {cnum} on ticket #{ticket_id}",
+            _ticket_check(ticket_id),
+            "ticket",
+            "deleteComment",
+            ticket_id,
+            cnum,
+            force,
+            outcome="done",
         )
 
     def get_ticket_comment_history(
@@ -1089,8 +1197,15 @@ class TracClient:
 
         Requires the ``tracrpc_comment`` plugin on the Trac server.
         """
-        return self._rpc_request(
-            "ticket", "replyToComment", ticket_id, cnum, comment, quote
+        return self._send_write(
+            f"reply to comment {cnum} on ticket #{ticket_id}",
+            _ticket_check(ticket_id),
+            "ticket",
+            "replyToComment",
+            ticket_id,
+            cnum,
+            comment,
+            quote,
         )
 
     def get_timeline_filters(self) -> Any:
@@ -1210,8 +1325,12 @@ class TracClient:
             TicketCreateTimeout: If the create timed out and we could
                 establish whether the ticket landed. ``ticket_id`` says
                 which: set if it was created anyway, None if it was not.
-            requests.exceptions.Timeout: If the create timed out and that
-                check could not be completed, so nothing is known.
+            WriteOutcomeUnknown: If the create was sent and nothing is
+                known: a read timeout whose check could not be completed,
+                or a dropped connection, an HTTP 5xx or an unreadable
+                reply, after which no check is made.
+            requests.exceptions.ConnectTimeout: If no connection was made
+                in time, so nothing was sent.
 
         On a read timeout (config.rpc_timeout, default 60s) the create may
         still have succeeded server-side. This checks whether it did and
@@ -1239,6 +1358,9 @@ class TracClient:
                 "ticket", "create", summary, description, attrs, notify
             )
             return int(result)
+        except requests.exceptions.ConnectTimeout:
+            # Nothing was sent: nothing to look for.
+            raise
         except requests.exceptions.Timeout as timeout_err:
             # The request may have reached Trac and created the ticket
             # despite the client-side read timeout. Find out which, and
@@ -1249,9 +1371,11 @@ class TracClient:
                     summary, description, reporter, sent_at
                 )
             except Exception:
-                # Nothing is known about the outcome. Surface the original
-                # timeout rather than implying either answer.
-                raise timeout_err from None
+                # Nothing is known about the outcome: say so rather than
+                # implying either answer.
+                raise self._create_outcome_unknown(
+                    summary, timeout_err
+                ) from timeout_err
 
             if existing_id is not None:
                 raise TicketCreateTimeout(
@@ -1270,6 +1394,30 @@ class TracClient:
                 "created concurrently, confirm with a search first.",
                 ticket_id=None,
             ) from timeout_err
+        except Exception as err:
+            if not _may_have_stored(err):
+                raise
+            raise self._create_outcome_unknown(summary, err) from err
+
+    def _create_outcome_unknown(
+        self, summary: str, err: Exception
+    ) -> WriteOutcomeUnknown:
+        """The exception for a ticket.create that got no answer and was
+        not looked up, to be raised from ``err``."""
+        stored_summary = summary.strip()
+        escaped = self._query_value(stored_summary)
+        if escaped is None:
+            check = (
+                f"Search for the summary {stored_summary!r} with "
+                "ticket_search before creating it again."
+            )
+        else:
+            query = f"summary~={escaped}"
+            check = (
+                f"Search for it with ticket_search(query={query!r}) "
+                "before creating it again."
+            )
+        return _outcome_unknown("new ticket", check, err)
 
     # How far back a post-timeout match is considered plausible. Generous
     # enough to absorb the timeout itself plus client/server clock skew.
@@ -1552,7 +1700,9 @@ class TracClient:
             update_attrs["action"] = "leave"
 
         try:
-            result = self._rpc_request(
+            result = self._send_write(
+                f"update of ticket #{ticket_id}",
+                _ticket_check(ticket_id),
                 "ticket",
                 "update",
                 ticket_id,
@@ -2503,7 +2653,15 @@ class TracClient:
         Raises:
             xmlrpc.client.Fault: If page not found or permissions denied
         """
-        result = self._rpc_request("wiki", "deletePage", page_name)
+        result = self._send_write(
+            f"deletion of page '{page_name}'",
+            f"Read the page with wiki_get(page_name='{page_name}') before "
+            "writing again.",
+            "wiki",
+            "deletePage",
+            page_name,
+            outcome="done",
+        )
         return result
 
     # Wiki attachment operations
@@ -2547,7 +2705,9 @@ class TracClient:
                 (ResourceNotFound), or permissions denied
                 (requires WIKI_MODIFY).
         """
-        return self._rpc_request(
+        return self._send_write(
+            f"upload of '{filename}' to page '{page_name}'",
+            _page_attachments_check(page_name),
             "wiki",
             "putAttachmentEx",
             page_name,
@@ -2611,7 +2771,14 @@ class TracClient:
             xmlrpc.client.Fault: If page or attachment not found, or
                 permissions denied (requires WIKI_DELETE).
         """
-        return self._rpc_request("wiki", "deleteAttachment", page_path)
+        return self._send_write(
+            f"deletion of attachment '{page_path}'",
+            _page_attachments_check(page_path.rpartition("/")[0]),
+            "wiki",
+            "deleteAttachment",
+            page_path,
+            outcome="done",
+        )
 
     def get_recent_wiki_changes(
         self, since_timestamp: int = 0
@@ -2754,8 +2921,13 @@ class TracClient:
         Raises:
             xmlrpc.client.Fault: If milestone exists, validation fails, or permissions denied (requires TICKET_ADMIN)
         """
-        self._rpc_request(
-            "ticket.milestone", "create", name, attributes
+        self._send_write(
+            f"creation of milestone '{name}'",
+            _milestone_check(name),
+            "ticket.milestone",
+            "create",
+            name,
+            attributes,
         )
 
     def update_milestone(
@@ -2771,8 +2943,13 @@ class TracClient:
         Raises:
             xmlrpc.client.Fault: If milestone not found, validation fails, or permissions denied (requires TICKET_ADMIN)
         """
-        self._rpc_request(
-            "ticket.milestone", "update", name, attributes
+        self._send_write(
+            f"update of milestone '{name}'",
+            _milestone_check(name),
+            "ticket.milestone",
+            "update",
+            name,
+            attributes,
         )
 
     def delete_milestone(self, name: str) -> None:
@@ -2785,7 +2962,14 @@ class TracClient:
         Raises:
             xmlrpc.client.Fault: If milestone not found or permissions denied (requires TICKET_ADMIN)
         """
-        self._rpc_request("ticket.milestone", "delete", name)
+        self._send_write(
+            f"deletion of milestone '{name}'",
+            _milestone_check(name),
+            "ticket.milestone",
+            "delete",
+            name,
+            outcome="done",
+        )
 
     # Ticket admin (components and enums)
 
@@ -2842,8 +3026,13 @@ class TracClient:
             "description": description,
             "owner": owner,
         }
-        self._rpc_request(
-            "ticket.component", "create", name, attributes
+        self._send_write(
+            f"creation of component '{name}'",
+            _COMPONENTS_CHECK,
+            "ticket.component",
+            "create",
+            name,
+            attributes,
         )
 
     def delete_component(self, name: str) -> None:
@@ -2857,7 +3046,14 @@ class TracClient:
             xmlrpc.client.Fault: If component doesn't exist, or
                 permissions denied (requires TICKET_ADMIN).
         """
-        self._rpc_request("ticket.component", "delete", name)
+        self._send_write(
+            f"deletion of component '{name}'",
+            _COMPONENTS_CHECK,
+            "ticket.component",
+            "delete",
+            name,
+            outcome="done",
+        )
 
     def list_enum(self, enum_type: str) -> list[str]:
         """
@@ -2928,10 +3124,24 @@ class TracClient:
                 )
             # TracXMLRPC models Version with ticketModelFactory: create takes
             # (name, attributes dict). An empty dict leaves Trac's defaults.
-            self._rpc_request("ticket.version", "create", name, {})
+            self._send_write(
+                f"creation of version '{name}'",
+                _enum_check(enum_type),
+                "ticket.version",
+                "create",
+                name,
+                {},
+            )
             return
         # The four real enums' create takes (name, value), value = sort order.
-        self._rpc_request(f"ticket.{enum_type}", "create", name, value)
+        self._send_write(
+            f"creation of {enum_type} '{name}'",
+            _enum_check(enum_type),
+            f"ticket.{enum_type}",
+            "create",
+            name,
+            value,
+        )
 
     def delete_enum(self, enum_type: str, name: str) -> None:
         """
@@ -2958,7 +3168,14 @@ class TracClient:
                 f"Unsupported enum_type '{enum_type}'. "
                 "Expected one of: priority, resolution, severity, type, version."
             )
-        self._rpc_request(f"ticket.{enum_type}", "delete", name)
+        self._send_write(
+            f"deletion of {enum_type} '{name}'",
+            _enum_check(enum_type),
+            f"ticket.{enum_type}",
+            "delete",
+            name,
+            outcome="done",
+        )
 
     # Ticket field metadata
 
@@ -2975,7 +3192,14 @@ class TracClient:
         Raises:
             xmlrpc.client.Fault: If ticket not found or permissions denied (requires TICKET_ADMIN)
         """
-        self._rpc_request("ticket", "delete", ticket_id)
+        self._send_write(
+            f"deletion of ticket #{ticket_id}",
+            _ticket_check(ticket_id),
+            "ticket",
+            "delete",
+            ticket_id,
+            outcome="done",
+        )
         # Server returns 0 (int) on success; errors raise xmlrpc.client.Fault.
         # Return True explicitly to match documented bool return type.
         return True
@@ -3021,7 +3245,9 @@ class TracClient:
             xmlrpc.client.Fault: If ticket not found, permissions denied
                 (requires TICKET_APPEND), or attachment exists and replace=False
         """
-        return self._rpc_request(
+        return self._send_write(
+            f"upload of '{filename}' to ticket #{ticket_id}",
+            _ticket_attachments_check(ticket_id),
             "ticket",
             "putAttachment",
             ticket_id,
@@ -3088,6 +3314,13 @@ class TracClient:
             xmlrpc.client.Fault: If ticket or attachment not found, or
                 permissions denied (requires TICKET_ADMIN)
         """
-        return self._rpc_request(
-            "ticket", "deleteAttachment", ticket_id, filename
+        return self._send_write(
+            f"deletion of attachment '{filename}' from ticket "
+            f"#{ticket_id}",
+            _ticket_attachments_check(ticket_id),
+            "ticket",
+            "deleteAttachment",
+            ticket_id,
+            filename,
+            outcome="done",
         )

@@ -25,7 +25,7 @@ import mcp.types as types
 from ...core.client import (
     TracClient,
     WikiPageStoredReadbackFailed,
-    WikiPageWriteOutcomeUnknown,
+    WriteOutcomeUnknown,
 )
 from ...core.scope import DestinationOutOfScope
 
@@ -273,16 +273,12 @@ class ToolRegistry:
                 f"Do not retry the write; check the page with "
                 f"wiki_get(page_name='{e.page_name}').",
             )
-        except WikiPageWriteOutcomeUnknown as e:
-            # Trac /trac_mcp_server #354: not server_error's "retry
-            # later" -- the page may be stored.
+        except WriteOutcomeUnknown as e:
+            # Trac /trac_mcp_server #354, #360: not server_error's "retry
+            # later" -- the write may be stored.
             logger.warning("Write outcome unknown in %s: %s", name, e)
             return build_error_response(
-                "write_outcome_unknown",
-                str(e),
-                f"Read the page with "
-                f"wiki_get(page_name='{e.page_name}') before writing "
-                "again.",
+                "write_outcome_unknown", str(e), e.check
             )
         except ValueError as e:
             return build_error_response(

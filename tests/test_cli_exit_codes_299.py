@@ -225,12 +225,12 @@ def test_timed_out_create_without_a_number_is_exit_4(
     )
 
 
-def test_timed_out_create_that_did_not_land_is_exit_1(
+def test_timed_out_create_that_did_not_land_is_exit_5(
     isolated_config, sent, tmp_path, monkeypatch, capsys
 ):
     result = _timed_out_create(monkeypatch, None)
     rc = _create(tmp_path, result, sent)
-    assert rc == cli.EXIT_TOOL_ERROR
+    assert rc == cli.EXIT_SENT_OUTCOME_UNKNOWN
     err = capsys.readouterr().err
     assert "Error (timeout_not_created)" in err
     assert "WAS created" not in err

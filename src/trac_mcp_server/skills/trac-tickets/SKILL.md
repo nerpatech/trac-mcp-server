@@ -35,7 +35,7 @@ Always pass `resolution` when closing. `action="resolve"` alone succeeds and lea
 2. `ticket_fields()` lists the types, components, priorities and custom fields of this instance.
 3. `ticket_create(summary="...", description="...", ticket_type="defect", component="...", owner="...")`
 
-If it answers `timeout_ticket_created`, the ticket exists. Do not create it again.
+If it answers `timeout_ticket_created`, the ticket exists. Do not create it again. On `timeout_not_created` or `write_outcome_unknown`, search for the ticket before you create it again.
 
 ## Send long text from a file
 
@@ -68,14 +68,14 @@ The exit code says whether to send again:
 | Code | Meaning | Send again? |
 |------|---------|-------------|
 | 0 | done | no |
-| 1 | the server answered with an error | **read the message, see below** |
+| 1 | the server answered with an error | after fixing the cause |
 | 2 | wrong usage or a problem with the local file | after fixing the cause |
 | 3 | no connection or no access, nothing stored | after fixing the cause, or with the tool |
 | 4 | stored, but reading it back failed or the create timed out | **no** |
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
 | 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
 
-Exit 1 usually means that nothing was stored: fix the cause and send again. With `server_error` on a write, the text may be stored: read the ticket first. The same is true when a tool gives this answer. If `ticket-create` exits 4 with `timeout_ticket_created`, the ticket exists and the message names it.
+Exit 1 means that nothing was stored: fix the cause and send again. If a tool answers `write_outcome_unknown`, the write may be stored: read the ticket or page before you send it again. `trac-mcp` exits 5 then. If `ticket-create` exits 4 with `timeout_ticket_created`, the ticket exists and the message names it.
 
 If `trac-mcp` is not installed or cannot connect (it cannot reach a server that runs over stdio), pass the text to the tool with real line breaks, then read it back once.
 

@@ -13,7 +13,7 @@ from typing import Any
 import mcp.types as types
 
 from ...core.async_utils import gather_limited, run_sync_limited
-from ...core.client import TracClient
+from ...core.client import TracClient, WriteOutcomeUnknown
 from .constants import DEFAULT_TICKET_TYPE
 from .errors import build_error_response
 from .preconditions import check_base_ts
@@ -261,6 +261,12 @@ async def _handle_batch_create(
                 "summary": summary,
                 "notes": gated.lines,
             }
+        except WriteOutcomeUnknown as e:
+            return {
+                "index": index,
+                "summary": ticket_data.get("summary", ""),
+                "error": _outcome_unknown_text(e),
+            }
         except Exception as e:
             return {
                 "index": index,
@@ -329,6 +335,12 @@ async def _handle_batch_create(
     )
 
 
+def _outcome_unknown_text(err: WriteOutcomeUnknown) -> str:
+    """An item's error for a write that got no answer (Trac
+    /trac_mcp_server #360)."""
+    return f"write_outcome_unknown: {err} {err.check}"
+
+
 def _refusal_text(result: types.CallToolResult) -> str:
     """One-line message from a refusal built by build_error_response."""
     text = "".join(
@@ -392,6 +404,8 @@ async def _handle_batch_delete(
                 return {"id": tid, "error": _refusal_text(conflict)}
             await run_sync_limited(client.delete_ticket, tid)
             return {"id": tid}
+        except WriteOutcomeUnknown as e:
+            return {"id": tid, "error": _outcome_unknown_text(e)}
         except Exception as e:
             return {"id": tid, "error": str(e)}
 
@@ -526,6 +540,8 @@ async def _handle_batch_update(
                     "notes": gated.lines,
                 }
             return {"id": ticket_id, "notes": gated.lines}
+        except WriteOutcomeUnknown as e:
+            return {"id": ticket_id, "error": _outcome_unknown_text(e)}
         except Exception as e:
             return {
                 "id": update_data.get("ticket_id", 0),
