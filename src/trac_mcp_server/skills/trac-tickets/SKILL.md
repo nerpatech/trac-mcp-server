@@ -5,7 +5,7 @@ description: "Create, update, comment on and close Trac tickets, and write wiki 
 
 # Working with Trac tickets
 
-Every tool takes an optional `instance`, such as `/project`. Without it the call goes to the server's default instance, and the result names the instance that answered. If the ticket or page belongs to another project, pass `instance` on every call, reads included: the same ticket number usually exists on both. `list_instances` shows what is reachable.
+Most servers reach several Trac instances. If the tools list an `instance` argument, such as `/project`, a call without it goes to the server's default instance, and the result names the instance that answered. If the ticket or page belongs to another project, pass `instance` on every call, reads included: the same ticket number usually exists on both. `list_instances` shows what is reachable.
 
 All text is TracWiki, stored exactly as sent. Markdown is not converted. For syntax, read [references/tracwiki-syntax.md](references/tracwiki-syntax.md) before writing links, tables or code blocks.
 
@@ -13,7 +13,7 @@ All text is TracWiki, stored exactly as sent. Markdown is not converted. For syn
 
 1. Read the whole ticket with `ticket_get(ticket_id=N)`. It returns the fields, the comments and a change token, `_ts`. A later comment often overrides the description.
 2. Write with `ticket_update(ticket_id=N, comment="...", base_ts="<_ts>")`. Fields you do not pass stay as they are.
-3. Each write returns a new `_ts`. Use that one for the next write to the same ticket.
+3. The result of `ticket_update` carries a new `_ts` for your next update. After any other write to the ticket, such as `ticket_comment_edit`, call `ticket_get` again: those change the token without returning it.
 
 On `version_conflict`, someone changed the ticket after you read it. Read it again, take their change into account, then write. Do not just retry with a new token. Without `base_ts` there is no check, and the write can silently overwrite the other change.
 
@@ -39,7 +39,7 @@ If it answers `timeout_ticket_created`, the ticket exists. Do not create it agai
 
 ## Send long text from a file
 
-Write anything longer than a few lines to a file and send it with the `trac-mcp` command, if it is installed. The file goes to Trac unchanged. Text retyped into a tool argument picks up errors, such as `\n` stored as two characters.
+Write anything longer than a few lines to a file and send it with the `trac-mcp` command, if it is installed. Ticket text goes to Trac unchanged. Text retyped into a tool argument picks up errors, such as `\n` stored as two characters.
 
 ```sh
 trac-mcp --instance /project ticket-comment 42 body.txt
@@ -58,7 +58,7 @@ trac-mcp --instance /project attach-get --ticket 42 trace.log trace.log
 - `--instance` comes before the command name. `-` as the file means stdin or stdout.
 - The server address comes from the nearest `.mcp.json`, so run it inside the project, or pass `--url`.
 - `ticket-comment` and `ticket-describe` read `_ts` themselves. To protect against a change made since you read the ticket, pass `--base-ts`.
-- `wiki-pull` writes Markdown unless you pass `--format tracwiki`. It prints the page version: pass it to `wiki-push` as `--base-version`, or an edit made in between is overwritten.
+- `wiki-pull` writes Markdown unless you pass `--format tracwiki`, and `wiki-push` converts a file that looks like Markdown unless you pass it. It prints the page version: pass it to `wiki-push` as `--base-version`, or an edit made in between is overwritten.
 - `--dry-run` runs the link check and stores nothing. The commands that write a ticket or a wiki page have it, `attach-put` does not.
 - `ticket-describe` replaces the whole description. Pull the current one first and edit that.
 - A comment is limited to 10,000 characters. Split a longer one, or put the text in the description.
@@ -68,14 +68,14 @@ The exit code says whether to send again:
 | Code | Meaning | Send again? |
 |------|---------|-------------|
 | 0 | done | no |
-| 1 | the server refused it, nothing stored | after fixing the cause |
+| 1 | the server answered with an error | **read the message, see below** |
 | 2 | wrong usage or a problem with the local file | after fixing the cause |
 | 3 | no connection or no access, nothing stored | after fixing the cause |
 | 4 | stored, but reading it back failed | **no** |
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
 | 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
 
-One exception: `ticket-create` exits 1 with `timeout_ticket_created` although the ticket exists. Do not send it again.
+Exit 1 usually means that nothing was stored: fix the cause and send again. Two messages mean something else. With `timeout_ticket_created` the ticket exists: do not send it again. With `server_error` on a write, the text may be stored: read the ticket first. The same is true when a tool gives these answers.
 
 If `trac-mcp` is not installed, pass the text to the tool with real line breaks, then read it back once.
 

@@ -6,18 +6,26 @@ each can be shown to report a planted mistake.
 """
 
 import ast
+import asyncio
 import re
 import shlex
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+import requests
 from mcp.extensions.skills._frontmatter import parse_frontmatter
+from mcp.types import CallToolResult
 
 from trac_mcp_server.cli import client as cli
+from trac_mcp_server.config import Config
 from trac_mcp_server.config_schema import ServerConfig
-from trac_mcp_server.core.client import MAX_COMMENT_CHARS
+from trac_mcp_server.core.client import MAX_COMMENT_CHARS, TracClient
 from trac_mcp_server.mcp.server import advertised_specs
-from trac_mcp_server.mcp.tools import build_error_response
+from trac_mcp_server.mcp.tools import (
+    ToolRegistry,
+    build_error_response,
+)
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "trac_mcp_server"
 SKILL_DIR = SRC / "skills" / "trac-tickets"
@@ -36,6 +44,7 @@ SCHEMAS = {
 #: Error and warning codes the text may name.
 CODES = {
     "link_check_failed",
+    "server_error",
     "timeout_ticket_created",
     "version_conflict",
     "write_outcome_unknown",
@@ -213,6 +222,11 @@ def test_the_exit_code_table():
         cli.EXIT_SENT_OUTCOME_UNKNOWN,
         cli.EXIT_UNCHECKED,
     ] == [0, 1, 2, 3, 4, 5, 6]
+    # An error answer is not proof that nothing was stored.
+    assert (
+        "| 1 | the server answered with an error | "
+        "**read the message, see below** |" in SKILL.read_text()
+    )
 
 
 def test_the_ticket_refs_line_exists():
@@ -253,40 +267,157 @@ def test_which_commands_have_dry_run():
     )
 
 
-# Trac /trac_mcp_server #334 will change this exit code. The sentence in
-# SKILL.md then goes, and this test with it.
-def test_ticket_create_exits_1_on_a_created_ticket_timeout(
-    monkeypatch, tmp_path
-):
-    async def timed_out(url, token, name, arguments):
-        assert name == "ticket_create"
-        return build_error_response(
-            "timeout_ticket_created", "timed out", "Do NOT retry"
-        )
+def _exit_code_on(monkeypatch, tmp_path, error_type, *command) -> int:
+    """``trac-mcp``'s exit code when its write is answered with
+    ``error_type``. ``command`` ends where the file name goes."""
 
-    monkeypatch.setattr(cli, "call_tool", timed_out)
+    async def answer(url, token, name, arguments):
+        if name == "ticket_get":
+            return CallToolResult(
+                content=[], structured_content={"_ts": "1"}
+            )
+        assert name in ("ticket_create", "ticket_update")
+        return build_error_response(error_type, "timed out", "Retry")
+
+    monkeypatch.setattr(cli, "call_tool", answer)
     body = tmp_path / "body.txt"
     body.write_text("text\n")
-    code = cli.main(
-        [
-            "--url",
-            "http://trac.invalid/mcp",
-            "ticket-create",
-            "--summary",
-            "Title",
-            "--description-file",
-            str(body),
-        ],
+    return cli.main(
+        ["--url", "http://trac.invalid/mcp", *command, str(body)],
         cwd=tmp_path,
         environ={},
         home=tmp_path,
     )
-    assert code == 1
+
+
+def test_the_exit_1_paragraph():
     assert (
-        "One exception: `ticket-create` exits 1 with "
-        "`timeout_ticket_created` although the ticket exists. Do not "
-        "send it again." in SKILL.read_text()
+        "Exit 1 usually means that nothing was stored: fix the cause "
+        "and send again. Two messages mean something else. With "
+        "`timeout_ticket_created` the ticket exists: do not send it "
+        "again. With `server_error` on a write, the text may be "
+        "stored: read the ticket first. The same is true when a tool "
+        "gives these answers." in SKILL.read_text()
     )
+
+
+# Trac /trac_mcp_server #334 will change this exit code. What SKILL.md
+# says about timeout_ticket_created then changes, and this test with it.
+def test_ticket_create_exits_1_on_a_created_ticket_timeout(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch,
+        tmp_path,
+        "timeout_ticket_created",
+        "ticket-create",
+        "--summary",
+        "Title",
+        "--description-file",
+    )
+    assert code == 1
+
+
+def test_ticket_comment_exits_1_on_a_server_error(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch, tmp_path, "server_error", "ticket-comment", "42"
+    )
+    assert code == 1
+
+
+def _call(client, name: str, arguments: dict) -> CallToolResult:
+    """One tool call through the real registry and handler."""
+    registry = ToolRegistry(advertised_specs(ServerConfig(), []))
+    return asyncio.run(registry.call_tool(name, arguments, client))
+
+
+def test_a_timed_out_ticket_write_is_a_server_error(monkeypatch):
+    client = TracClient(
+        Config(
+            trac_url="http://trac.invalid/env",
+            username="u",
+            password="p",
+            write_gate=False,
+        )
+    )
+    sent = []
+
+    def timed_out(*call):
+        sent.append(call[:3])
+        raise requests.exceptions.ReadTimeout("Read timed out.")
+
+    monkeypatch.setattr(client, "_rpc_request", timed_out)
+    result = _call(
+        client,
+        "ticket_update",
+        {"ticket_id": 5, "comment": "text", "base_ts": "1"},
+    )
+    # The request that timed out is the write itself.
+    assert sent == [("ticket", "update", 5)]
+    assert result.is_error
+    assert result.content[0].text.startswith("Error (server_error)")
+
+
+def test_only_ticket_update_returns_the_new_token():
+    client = MagicMock()
+    client.config.write_gate = False
+    client.get_ticket.return_value = [5, None, None, {"_ts": "1"}]
+    client.update_ticket.return_value = [5, None, None, {"_ts": "2"}]
+    client.get_ticket_comment_history.return_value = []
+    updated = _call(
+        client,
+        "ticket_update",
+        {"ticket_id": 5, "keywords": "x", "base_ts": "1"},
+    )
+    assert updated.structured_content["_ts"] == "2"
+    edited = _call(
+        client,
+        "ticket_comment_edit",
+        {"ticket_id": 5, "cnum": 1, "comment": "c", "base_ts": "1"},
+    )
+    assert not edited.is_error, edited.content
+    client.edit_ticket_comment.assert_called_once_with(5, 1, "c")
+    assert edited.structured_content is None
+    assert "_ts" not in edited.content[0].text
+    assert (
+        "The result of `ticket_update` carries a new `_ts` for your "
+        "next update. After any other write to the ticket, such as "
+        "`ticket_comment_edit`, call `ticket_get` again: those change "
+        "the token without returning it." in SKILL.read_text()
+    )
+
+
+def test_instance_is_not_advertised_under_oidc():
+    def takes_instance(config):
+        return {
+            "instance" in spec.tool.input_schema["properties"]
+            for spec in advertised_specs(config, [])
+        }
+
+    oidc = ServerConfig(
+        transport="http",
+        oidc_rpc_url="http://trac.invalid/env-api/login/xmlrpc",
+    )
+    assert takes_instance(ServerConfig()) == {True}
+    assert takes_instance(oidc) == {False}
+    assert (
+        "If the tools list an `instance` argument, such as `/project`, "
+        "a call without it goes to the server's default instance"
+        in SKILL.read_text()
+    )
+
+
+def test_wiki_push_detects_the_format_by_default():
+    args = cli.build_parser().parse_args(["wiki-push", "P", "p.txt"])
+    assert args.format == "auto"
+    text = SKILL.read_text()
+    assert (
+        "`wiki-push` converts a file that looks like Markdown unless "
+        "you pass it." in text
+    )
+    assert "Ticket text goes to Trac unchanged." in text
 
 
 def test_the_comment_limit():
