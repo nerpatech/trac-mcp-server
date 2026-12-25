@@ -523,6 +523,11 @@ def test_a_connect_timeout_on_create_is_raised_without_a_search():
             "Search for the summary 'cost $USER' with ticket_search, "
             "newest first, on the same instance before creating it again.",
         ),
+        (
+            "^C ignored",
+            "Search for the summary '^C ignored' with ticket_search, "
+            "newest first, on the same instance before creating it again.",
+        ),
     ],
 )
 def test_the_create_check_escapes_the_summary(summary, check):

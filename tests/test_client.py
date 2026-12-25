@@ -930,14 +930,18 @@ def test_create_ticket_timeout_eol_normalising_keeps_other_differences(
     assert error.ticket_id is None
 
 
-@pytest.mark.parametrize("summary", ["a\\b", "cost $USER", "$USER"])
+@pytest.mark.parametrize(
+    "summary",
+    ["a\\b", "cost $USER", "$USER", "^C ignored", "!~x", "!x"],
+)
 @patch("trac_mcp_server.core.client.time.time")
 @patch("trac_mcp_server.core.client.requests.Session.post")
 def test_create_ticket_timeout_unqueryable_summary_is_outcome_unknown(
     mock_post, mock_time, mock_config, summary
 ):
     """Trac has no escape for a backslash and substitutes a literal
-    ``$USER``, so such a summary cannot be queried exactly: the outcome
+    ``$USER``, and reads a leading ``^`` or ``!`` as an operator, so
+    such a summary cannot be queried exactly: the outcome
     is unknown, with the timeout as its cause, and no query is sent."""
     params, error = _timeout_run(
         mock_post, mock_time, mock_config, summary=summary

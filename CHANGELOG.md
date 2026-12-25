@@ -57,7 +57,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **A lost answer to any write to Trac is reported as `write_outcome_unknown`, not as `server_error` "retry later" (Trac /trac_mcp_server #360).** A retry could post a comment twice. #354 did this for wiki page writes only.
   - **Tools**: ticket, comment, attachment, milestone, component, enum, version and page-delete writes, on a read timeout, a dropped connection, an HTTP 5xx or an unreadable reply. The action names what to read first; in the batch tools it is the item's error.
-  - **ticket_create**: after a read timeout it still looks for the ticket; if that search fails, or the answer was lost another way, it answers `write_outcome_unknown`. A connect timeout is raised without a search.
+  - **ticket_create**: after a read timeout it still looks for the ticket; if that search fails, or the answer was lost another way, it answers `write_outcome_unknown`. A connect timeout is raised without a search. A summary starting with `^` or `!` is no longer looked up, since Trac reads those as operators and missed the ticket.
   - **CLI**: every command exits 5 on `write_outcome_unknown`, and `ticket-create` on `timeout_not_created`. Scripts that treated these cases as exit 1 now get 5.
   - **Tests**: `tests/test_client_write_outcome.py` and `tests/test_cli_exit_codes_360.py`, seen failing first.
 - **`trac-convert --to-wiki` refuses input in which `--from auto` finds no Markdown or TracWiki markup (Trac /trac_mcp_server #338).** It stored such input unconverted and warned only afterwards, and not at all under `-q`.

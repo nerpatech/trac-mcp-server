@@ -1462,9 +1462,15 @@ class TracClient:
         ``|`` and removes only the ``\\&`` and ``\\|`` escapes, which is
         what this writes. It has no escape for a backslash and replaces a
         literal ``$USER`` with the logged-in user's name, so a value
-        holding either is not representable.
+        holding either is not representable. Nor is one starting with
+        ``^`` or ``!``, which it reads as "starts with" and "not"
+        (#360). A leading ``~`` or ``$`` still matches the value itself.
         """
-        if "\\" in value or "$USER" in value:
+        if (
+            "\\" in value
+            or "$USER" in value
+            or value.startswith(("^", "!"))
+        ):
             return None
         return value.replace("|", r"\|").replace("&", r"\&")
 
@@ -1519,8 +1525,8 @@ class TracClient:
         escaped_summary = self._query_value(stored_summary)
         if escaped_summary is None:
             raise ValueError(
-                "the summary holds a backslash or $USER, which a Trac "
-                "query cannot match exactly"
+                "the summary holds a backslash or $USER, or starts "
+                "with ^ or !, which a Trac query cannot match exactly"
             )
         query = f"summary={escaped_summary}"
         escaped_reporter = (
