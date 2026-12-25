@@ -136,6 +136,7 @@ Before it stores a page, `--to-wiki` runs the link check the MCP write tools run
 - **The check could not run** (Trac could not render the text): the page is stored, and a `NOTE:` line says it is unchecked, also under `--quiet`.
 - **Switched off** (`TRAC_WRITE_GATE=0`, or `write_gate: false` in the config file): the page is stored, and a `NOTE:` line says it was not link-checked, also under `--quiet`.
 - **Known gap**: a `prefix:PageName` link written without `wiki:` (`missing_intertrac_realm`) is not reported: that check needs the daemon's list of instances.
+- **A new page that links to itself** is refused, as by the MCP write tools: the page does not exist yet when its links are checked. Opt out with `preview-checks: allow missing_local_target`, or store the page first without that link. A link to a heading of the same page is fine.
 
 The notes and warnings are not printed when the write itself failed (exit `4`).
 
