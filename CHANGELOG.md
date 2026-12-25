@@ -55,6 +55,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **`trac-convert --to-wiki` refuses input in which `--from auto` finds no Markdown or TracWiki markup (Trac /trac_mcp_server #338).** It stored such input unconverted and warned only afterwards, and not at all under `-q`.
+  - **Scripts**: a script storing plain prose must now pass `--from tracwiki`; without it, it gets exit 3 and nothing is stored.
 - **`trac-convert --to-wiki` refuses a page with a broken link, as `wiki_file_push` does (Trac /trac_mcp_server #318).** It stored the page without the write-time link check.
   - **Scripts**: a script storing a page with a broken link now gets exit 3, and nothing is stored.
   - **Unchecked**: when the check cannot run, or is switched off, the page is stored and a `NOTE:` line says it was not checked, also under `--quiet`.

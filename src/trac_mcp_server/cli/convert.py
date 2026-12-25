@@ -69,7 +69,7 @@ from . import assets as export_assets
 EXIT_OK = 0
 EXIT_RUNTIME_ERROR = 1  # I/O, clipboard, mutual-exclusion
 EXIT_USAGE_ERROR = 2  # argparse default (not raised by us directly)
-EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text(), or --to-wiki refused a conversion that loses code-block indentation (#295) or a page the link check refuses (#318)
+EXIT_CONVERSION_ERROR = 3  # exception raised inside convert_text(), or --to-wiki refused a conversion that loses code-block indentation (#295), a --from auto detection with nothing to go by (#338) or a page the link check refuses (#318)
 EXIT_TRAC = 4  # Trac client errors (auth, network, protocol) — used by --check-trac and Phases 21-23
 # --to-wiki stored the page, but reading back its new version failed
 # (Trac /trac_mcp_server #140). Distinct from EXIT_TRAC, which means
@@ -1049,7 +1049,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Write output to a Trac wiki page (target format is TracWiki). "
             "Mutually exclusive with -o/--output and --to-clipboard. "
-            "A page with a broken link is refused (exit 3)."
+            "A page with a broken link is refused (exit 3), and so is "
+            "input in which --from auto finds no markup to go by."
         ),
     )
     parser.add_argument(
@@ -1279,6 +1280,8 @@ def main(argv: list[str] | None = None) -> int:
       is written to stderr (no traceback). Also ``--to-wiki`` refusing a
       Markdown conversion that loses code-block indentation (#295):
       ``trac-convert: refusing to store ...``, nothing stored. Also
+      ``--to-wiki`` refusing non-empty input in which ``--from auto``
+      found no markup to go by (#338), with the same prefix. Also
       ``--to-wiki`` refusing a page the link check fails (#318):
       ``trac-convert: refusing to store wiki page <PAGE>: link check
       failed``, then the findings, nothing stored.
@@ -1720,6 +1723,20 @@ def main(argv: list[str] | None = None) -> int:
                 }
                 for warning in result.warnings:
                     if warning not in described:
+                        sys.stderr.write(f"warning: {warning}\n")
+            return EXIT_CONVERSION_ERROR
+        # Ticket #338: detection had nothing to go by, so the input
+        # would be stored unconverted. Empty input is left to the
+        # client, which refuses it and says why.
+        if _ZERO_EVIDENCE_WARNING in result.warnings and result.text:
+            sys.stderr.write(
+                "trac-convert: refusing to store: --from auto found no"
+                " Markdown or TracWiki markup to go by; pass --from md"
+                " or --from tracwiki\n"
+            )
+            if not args.quiet:
+                for warning in result.warnings:
+                    if warning != _ZERO_EVIDENCE_WARNING:
                         sys.stderr.write(f"warning: {warning}\n")
             return EXIT_CONVERSION_ERROR
         info, write_rc = _put_wiki_page(
