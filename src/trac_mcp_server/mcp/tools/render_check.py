@@ -450,8 +450,9 @@ def _ticket_ref_key(link: dict) -> tuple[str, int | None]:
 
 def _ticket_ref_summary(key: str, title: str | None) -> str | None:
     """Trac's title for the link without its leading ``#N: `` (or, for a
-    ``comment:`` link, ``Comment M for #N: ``), which would only repeat
-    the key. ``None`` when there is no title."""
+    ``comment:`` link, ``Comment M for #N: `` or ``Description for #N:
+    ``), which would only repeat the key. ``None`` when there is no
+    title."""
     if not title:
         return None
     summary = " ".join(title.split())
@@ -460,12 +461,18 @@ def _ticket_ref_summary(key: str, title: str | None) -> str | None:
         summary = summary[len(prefix) :]
     else:
         summary = re.sub(
-            rf"^Comment \d+ for {re.escape(key)}: ", "", summary
+            rf"^(?:Comment \d+|Description) for {re.escape(key)}: ",
+            "",
+            summary,
         )
     return summary or None
 
 
-def _ticket_refs(section_results: list[dict]) -> list[dict]:
+def _ticket_refs(
+    section_results: list[dict],
+    own_ticket: int | None = None,
+    own_title: str | None = None,
+) -> list[dict]:
     """Every local ticket the document links to, listed once, in the
     order first seen across all sections, with Trac's own summary for it
     (tickets #151, #152).
@@ -486,13 +493,21 @@ def _ticket_refs(section_results: list[dict]) -> list[dict]:
     from one. ``first_section`` stays the section where the ticket was
     first seen either way.
 
+    ``own_ticket`` is the number of the ticket being rendered and
+    ``own_title`` its title (``TicketPage.title``). On its own page Trac
+    titles a comment link just ``Comment M`` or ``Description``, so for a
+    link to ``own_ticket`` whose title is not ``#N: ...`` shaped the
+    summary is ``own_title``, never the link's title.
+
     Each entry is ``{"ticket", "ref", "summary", "first_section"}``:
     ``ref`` is the key the text line prints (``#105``, or the
     whitespace-collapsed link text when the href has no ``/ticket/N``),
     ``ticket`` the number as an int (``None`` only if no link to it had
     a ``/ticket/N`` href), ``summary`` Trac's title without its leading
     ``#N: `` / ``Comment M for #N: `` (``None`` only if no link to it
-    had a title), ``first_section`` a section name as in
+    had a title; for ``own_ticket`` it is ``None`` when no link has a
+    shaped title and ``own_title`` is ``None``), ``first_section`` a
+    section name as in
     ``_section_name``. Nothing is capped here.
     """
     refs: dict[str, dict] = {}
@@ -505,6 +520,12 @@ def _ticket_refs(section_results: list[dict]) -> list[dict]:
             key, number = _ticket_ref_key(link)
             summary = _ticket_ref_summary(key, link["title"])
             is_shaped = (link["title"] or "").startswith(f"{key}: ")
+            if (
+                own_ticket is not None
+                and number == own_ticket
+                and not is_shaped
+            ):
+                summary = own_title
             entry = refs.get(key)
             if entry is None:
                 refs[key] = {
@@ -605,7 +626,12 @@ def _document_response(
     target: str,
     section_results: list[dict],
     probes: dict[str, dict],
+    own_ticket: int | None = None,
+    own_title: str | None = None,
 ) -> types.CallToolResult:
+    """The tool result for a rendered document. ``own_ticket`` and
+    ``own_title`` are those of a rendered ticket, for ``_ticket_refs``;
+    a wiki page has neither."""
     total_warnings = sum(len(s["warnings"]) for s in section_results)
     total_errors = sum(
         1
@@ -626,7 +652,7 @@ def _document_response(
         del entry["_facts"]
         sections_out.append(entry)
 
-    ticket_refs = _ticket_refs(section_results)
+    ticket_refs = _ticket_refs(section_results, own_ticket, own_title)
 
     response_lines = [
         f"{target}: {total_errors} error(s), {total_warnings} warning(s) "
@@ -741,7 +767,11 @@ async def _handle_ticket_render_check(
         for s in sections
     ]
     return _document_response(
-        f"ticket/{ticket_id}", section_results, probes
+        f"ticket/{ticket_id}",
+        section_results,
+        probes,
+        own_ticket=ticket_id,
+        own_title=page.title,
     )
 
 
