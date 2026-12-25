@@ -226,7 +226,7 @@ def test_the_exit_code_table():
     # An error answer is not proof that nothing was stored.
     assert (
         "| 1 | the server answered with an error | "
-        "after fixing the cause |" in SKILL.read_text()
+        "**read the message, see below** |" in SKILL.read_text()
     )
 
 
@@ -293,12 +293,15 @@ def _exit_code_on(monkeypatch, tmp_path, error_type, *command) -> int:
 
 def test_the_exit_1_paragraph():
     assert (
-        "Exit 1 means that nothing was stored: fix the cause and send "
-        "again. If a tool answers `write_outcome_unknown`, the write "
-        "may be stored: read the ticket or page before you send it "
-        "again. `trac-mcp` exits 5 then. If `ticket-create` exits 4 "
-        "with `timeout_ticket_created`, the ticket exists and the "
-        "message names it." in SKILL.read_text()
+        "Read the message before you send again. With "
+        "`timeout_ticket_created` the ticket exists and the message "
+        "names it: do not send it again. With `write_outcome_unknown` "
+        "or `timeout_not_created` the write may be stored: read the "
+        "ticket or page, or search for the new ticket, first. "
+        "`trac-mcp` exits 4 and 5 for these, but a version older than "
+        "the server exits 1. Any other exit 1 means that nothing was "
+        "stored: fix the cause and send again. The same is true when a "
+        "tool gives these answers." in SKILL.read_text()
     )
     assert (
         "On `timeout_not_created` or `write_outcome_unknown`, search "
@@ -320,6 +323,34 @@ def test_ticket_create_exits_4_on_a_created_ticket_timeout(
         "--description-file",
     )
     assert code == 4
+
+
+def test_ticket_comment_exits_5_on_write_outcome_unknown(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch,
+        tmp_path,
+        "write_outcome_unknown",
+        "ticket-comment",
+        "42",
+    )
+    assert code == 5
+
+
+def test_ticket_create_exits_5_on_a_not_created_timeout(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch,
+        tmp_path,
+        "timeout_not_created",
+        "ticket-create",
+        "--summary",
+        "Title",
+        "--description-file",
+    )
+    assert code == 5
 
 
 def test_ticket_comment_exits_1_on_a_server_error(

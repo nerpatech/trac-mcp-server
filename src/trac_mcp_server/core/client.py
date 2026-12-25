@@ -610,8 +610,7 @@ class WikiPageWriteOutcomeUnknown(WriteOutcomeUnknown):
     ):
         super().__init__(
             message,
-            f"Read the page with wiki_get(page_name='{page_name}') "
-            "before writing again.",
+            _page_check(page_name),
             cause,
         )
         self.page_name = page_name
@@ -633,43 +632,70 @@ def _outcome_unknown(
 def _ticket_check(ticket_id: int) -> str:
     return (
         f"Read ticket #{ticket_id} with "
-        f"ticket_get(ticket_id={ticket_id}) before writing again."
+        f"ticket_get(ticket_id={ticket_id}) on the same instance before "
+        "writing again."
     )
 
 
 def _ticket_attachments_check(ticket_id: int) -> str:
     return (
         f"List the attachments of ticket #{ticket_id} with "
-        f"ticket_attachment_list(ticket_id={ticket_id}) before writing "
-        "again."
+        f"ticket_attachment_list(ticket_id={ticket_id}) on the same "
+        "instance before writing again."
+    )
+
+
+def _page_check(page_name: str) -> str:
+    return (
+        f"Read the page with wiki_get(page_name='{page_name}') on the "
+        "same instance before writing again."
     )
 
 
 def _page_attachments_check(page_name: str) -> str:
     return (
         f"List the attachments of page '{page_name}' with "
-        f"wiki_attachment_list(page_name='{page_name}') before writing "
+        f"wiki_attachment_list(page_name='{page_name}') on the same "
+        "instance before writing again."
+    )
+
+
+def _page_upload_check(
+    page_name: str, filename: str, replace: bool
+) -> str:
+    # The page's attachment list holds names only, so it cannot show
+    # whether an upload replaced the file of that name.
+    check = (
+        "Compare the stored file with "
+        f"wiki_attachment_get(page_name='{page_name}', "
+        f"filename='{filename}') on the same instance before writing "
         "again."
     )
+    if not replace:
+        check += (
+            " If that name was taken, it is stored under another one: "
+            f"see wiki_attachment_list(page_name='{page_name}')."
+        )
+    return check
 
 
 def _milestone_check(name: str) -> str:
     return (
-        f"Read milestone '{name}' with milestone_get(name='{name}') "
-        "before writing again."
+        f"Read milestone '{name}' with milestone_get(name='{name}') on "
+        "the same instance before writing again."
     )
 
 
 _COMPONENTS_CHECK = (
-    "List the components with ticket_component_list() before writing "
-    "again."
+    "List the components with ticket_component_list() on the same "
+    "instance before writing again."
 )
 
 
 def _enum_check(enum_type: str) -> str:
     return (
         f"List the values with ticket_enum_list(enum_type='{enum_type}') "
-        "before writing again."
+        "on the same instance before writing again."
     )
 
 
@@ -1409,13 +1435,16 @@ class TracClient:
         if escaped is None:
             check = (
                 f"Search for the summary {stored_summary!r} with "
-                "ticket_search before creating it again."
+                "ticket_search, newest first, on the same instance "
+                "before creating it again."
             )
         else:
-            query = f"summary~={escaped}"
+            # As _find_recently_created_ticket queries: exact, and
+            # newest first, so the new ticket is among those listed.
+            query = f"summary={escaped}&order=id&desc=1"
             check = (
-                f"Search for it with ticket_search(query={query!r}) "
-                "before creating it again."
+                f"Search for it with ticket_search(query={query!r}) on "
+                "the same instance before creating it again."
             )
         return _outcome_unknown("new ticket", check, err)
 
@@ -2655,8 +2684,7 @@ class TracClient:
         """
         result = self._send_write(
             f"deletion of page '{page_name}'",
-            f"Read the page with wiki_get(page_name='{page_name}') before "
-            "writing again.",
+            _page_check(page_name),
             "wiki",
             "deletePage",
             page_name,
@@ -2707,7 +2735,7 @@ class TracClient:
         """
         return self._send_write(
             f"upload of '{filename}' to page '{page_name}'",
-            _page_attachments_check(page_name),
+            _page_upload_check(page_name, filename, replace),
             "wiki",
             "putAttachmentEx",
             page_name,

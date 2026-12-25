@@ -295,7 +295,7 @@ def test_the_wiki_write_tools_report_write_outcome_unknown(
     assert result.is_error
     assert text.startswith("Error (write_outcome_unknown): "), text
     assert "may be stored" in text
-    assert "wiki_get(page_name='P') before writing again" in text
+    assert text.endswith(f"\n\nAction: {_PAGE_CHECK}"), text
     assert "retry later" not in text
 
 
@@ -306,33 +306,55 @@ _DATA = xmlrpc.client.Binary(b"x")
 
 def _ticket_check(n=5):
     return (
-        f"Read ticket #{n} with ticket_get(ticket_id={n}) before writing "
-        "again."
+        f"Read ticket #{n} with ticket_get(ticket_id={n}) on the same "
+        "instance before writing again."
     )
 
 
 _TICKET_ATTACHMENTS = (
     "List the attachments of ticket #5 with "
-    "ticket_attachment_list(ticket_id=5) before writing again."
+    "ticket_attachment_list(ticket_id=5) on the same instance before "
+    "writing again."
+)
+_PAGE_CHECK = (
+    "Read the page with wiki_get(page_name='P') on the same instance "
+    "before writing again."
 )
 _PAGE_ATTACHMENTS = (
     "List the attachments of page 'P' with "
-    "wiki_attachment_list(page_name='P') before writing again."
+    "wiki_attachment_list(page_name='P') on the same instance before "
+    "writing again."
 )
-_MILESTONE = "Read milestone 'm' with milestone_get(name='m') before writing again."
-_COMPONENTS = "List the components with ticket_component_list() before writing again."
+_REPLACING_UPLOAD = (
+    "Compare the stored file with "
+    "wiki_attachment_get(page_name='P', filename='f') on the same "
+    "instance before writing again."
+)
+_UPLOAD = (
+    f"{_REPLACING_UPLOAD} If that name was taken, it is stored under "
+    "another one: see wiki_attachment_list(page_name='P')."
+)
+_MILESTONE = (
+    "Read milestone 'm' with milestone_get(name='m') on the same "
+    "instance before writing again."
+)
+_COMPONENTS = (
+    "List the components with ticket_component_list() on the same "
+    "instance before writing again."
+)
 
 
 def _enum_check(kind):
     return (
-        f"List the values with ticket_enum_list(enum_type='{kind}') "
-        "before writing again."
+        f"List the values with ticket_enum_list(enum_type='{kind}') on "
+        "the same instance before writing again."
     )
 
 
 _CREATE_CHECK = (
-    "Search for it with ticket_search(query='summary~=S') before creating "
-    "it again."
+    "Search for it with "
+    "ticket_search(query='summary=S&order=id&desc=1') on the same "
+    "instance before creating it again."
 )
 
 # (method on the wire, the client call, the check, "stored" or "done")
@@ -363,11 +385,10 @@ _WRITES = [
      _TICKET_ATTACHMENTS, "done"),
     ("deletePage",
      lambda c: c.delete_wiki_page("P"),
-     "Read the page with wiki_get(page_name='P') before writing again.",
-     "done"),
+     _PAGE_CHECK, "done"),
     ("putAttachmentEx",
      lambda c: c.put_wiki_attachment("P", "f", "d", _DATA),
-     _PAGE_ATTACHMENTS, "stored"),
+     _UPLOAD, "stored"),
     ("deleteAttachment",
      lambda c: c.delete_wiki_attachment("P/f"),
      _PAGE_ATTACHMENTS, "done"),
@@ -493,13 +514,14 @@ def test_a_connect_timeout_on_create_is_raised_without_a_search():
     [
         (
             " a&b ",
-            "Search for it with ticket_search(query='summary~=a\\\\&b') "
-            "before creating it again.",
+            "Search for it with "
+            "ticket_search(query='summary=a\\\\&b&order=id&desc=1') on "
+            "the same instance before creating it again.",
         ),
         (
             "cost $USER",
-            "Search for the summary 'cost $USER' with ticket_search "
-            "before creating it again.",
+            "Search for the summary 'cost $USER' with ticket_search, "
+            "newest first, on the same instance before creating it again.",
         ),
     ],
 )
@@ -537,6 +559,15 @@ def test_a_refused_port_on_a_ticket_write_is_the_plain_error(call):
         call(_client(f"http://127.0.0.1:{port}"))
 
 
+def test_a_replacing_wiki_upload_has_no_other_name_to_look_for():
+    with _trac(putAttachmentEx="close") as (url, _):
+        with pytest.raises(Exception) as info:
+            _client(url).put_wiki_attachment(
+                "P", "f", "d", _DATA, replace=True
+            )
+    assert info.value.check == _REPLACING_UPLOAD
+
+
 def test_a_failing_read_before_an_update_is_the_plain_error():
     with _trac(**{"ticket.get": "close"}) as (url, seen):
         with pytest.raises(requests.ConnectionError):
@@ -565,11 +596,14 @@ _TOOLS = [
      "ticket.putAttachment", _TICKET_ATTACHMENTS),
     ("ticket_attachment_delete", {"ticket_id": 5, "filename": "f"},
      "ticket.deleteAttachment", _TICKET_ATTACHMENTS),
-    ("wiki_delete", {"page_name": "P"}, "deletePage",
-     "Read the page with wiki_get(page_name='P') before writing again."),
+    ("wiki_delete", {"page_name": "P"}, "deletePage", _PAGE_CHECK),
     ("wiki_attachment_put",
      {"page_name": "P", "filename": "f", "content_base64": _B64},
-     "putAttachmentEx", _PAGE_ATTACHMENTS),
+     "putAttachmentEx", _UPLOAD),
+    ("wiki_attachment_put",
+     {"page_name": "P", "filename": "f", "content_base64": _B64,
+      "replace": True},
+     "putAttachmentEx", _REPLACING_UPLOAD),
     ("wiki_attachment_delete", {"page_name": "P", "filename": "f"},
      "deleteAttachment", _PAGE_ATTACHMENTS),
     ("milestone_create", {"name": "m"},

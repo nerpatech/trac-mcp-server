@@ -2849,7 +2849,7 @@ Pass exactly one of `content_base64` and `file_path`. The path form is refused u
 
 **Error Responses:**
 
-- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Check `wiki_attachment_list` before uploading again. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
+- **write_outcome_unknown:** the write was sent and no usable answer came back, so it may be stored. Compare the stored file with `wiki_attachment_get` on the same instance before uploading again; without `replace`, a taken name means it is stored under another one, see `wiki_attachment_list`. See [Error Handling](error-handling.md#write_outcome_unknown) (Trac /trac_mcp_server #360)
 
 - **validation_error:** Missing `page_name`, neither or both of `content_base64` and `file_path`, invalid base64, no `filename` with `content_base64`, or an inline payload over `max_inline_bytes`
   ```json

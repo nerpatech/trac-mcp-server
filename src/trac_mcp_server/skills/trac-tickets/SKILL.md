@@ -68,14 +68,14 @@ The exit code says whether to send again:
 | Code | Meaning | Send again? |
 |------|---------|-------------|
 | 0 | done | no |
-| 1 | the server answered with an error | after fixing the cause |
+| 1 | the server answered with an error | **read the message, see below** |
 | 2 | wrong usage or a problem with the local file | after fixing the cause |
 | 3 | no connection or no access, nothing stored | after fixing the cause, or with the tool |
 | 4 | stored, but reading it back failed or the create timed out | **no** |
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
 | 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
 
-Exit 1 means that nothing was stored: fix the cause and send again. If a tool answers `write_outcome_unknown`, the write may be stored: read the ticket or page before you send it again. `trac-mcp` exits 5 then. If `ticket-create` exits 4 with `timeout_ticket_created`, the ticket exists and the message names it.
+Read the message before you send again. With `timeout_ticket_created` the ticket exists and the message names it: do not send it again. With `write_outcome_unknown` or `timeout_not_created` the write may be stored: read the ticket or page, or search for the new ticket, first. `trac-mcp` exits 4 and 5 for these, but a version older than the server exits 1. Any other exit 1 means that nothing was stored: fix the cause and send again. The same is true when a tool gives these answers.
 
 If `trac-mcp` is not installed or cannot connect (it cannot reach a server that runs over stdio), pass the text to the tool with real line breaks, then read it back once.
 
