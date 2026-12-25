@@ -60,6 +60,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **ticket_create**: after a read timeout it still looks for the ticket; if that search fails, or the answer was lost another way, it answers `write_outcome_unknown`. A connect timeout is raised without a search. A summary starting with `^` or `!` is no longer looked up, since Trac reads those as operators and missed the ticket.
   - **CLI**: every command exits 5 on `write_outcome_unknown`, and `ticket-create` on `timeout_not_created`. Scripts that treated these cases as exit 1 now get 5.
   - **Tests**: `tests/test_client_write_outcome.py` and `tests/test_cli_exit_codes_360.py`, seen failing first.
+- **The `trac-mcp` CLI tests no longer read an `.mcp.json` above pytest's temporary directory (Trac /trac_mcp_server #341).** Three of them failed when `/tmp` held one. Tests only; the CLI's search is unchanged.
+  - **Tests**: `TestSealedFromTheHost` in `tests/test_cli_client.py`, seen failing first.
 - **`trac-convert --to-wiki` refuses input in which `--from auto` finds no Markdown or TracWiki markup (Trac /trac_mcp_server #338).** It stored such input unconverted and warned only afterwards, and not at all under `-q`.
   - **Scripts**: a script storing plain prose must now pass `--from tracwiki`; without it, it gets exit 3 and nothing is stored.
 - **`trac-mcp ticket-create` exits 4, not 1, when the create timed out but the ticket was created (Trac /trac_mcp_server #334).** Exit 1 means nothing was stored, so a script that retried on it filed a duplicate. The server's message still goes to stderr, followed by a line naming the ticket.
