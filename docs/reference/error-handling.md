@@ -21,7 +21,7 @@ Action: {corrective_action}
 | `already_exists` | Resource already exists | Creating wiki page or milestone that exists |
 | `timeout_ticket_created` | `ticket_create` timed out, but the ticket was created anyway | Slow Trac response; the write landed after the client gave up |
 | `timeout_not_created` | `ticket_create` timed out and no matching ticket was found | Slow Trac response; the write most likely did not land |
-| `write_outcome_unknown` | A wiki write was sent and no usable answer came back; the page may be stored | Read timeout, dropped connection, HTTP 5xx, a reply that is not XML-RPC |
+| `write_outcome_unknown` | A write was sent and no usable answer came back; it may be stored | Read timeout, dropped connection, HTTP 5xx, a reply that is not XML-RPC |
 | `server_error` | Server-side error | XML-RPC failure, network issues, Trac bugs |
 
 ## Corrective Actions by Error Type
@@ -103,17 +103,24 @@ ticket_search to check whether a ticket with this summary already exists.
 **Resolution:** Retry the create. The check is a heuristic (recent tickets by
 the same reporter, matched on summary), so confirm with `ticket_search` first
 if many tickets share this summary or were created concurrently. Raising
-`TRAC_RPC_TIMEOUT` reduces how often this occurs.
+`TRAC_RPC_TIMEOUT` reduces how often this occurs. `trac-mcp ticket-create` exits 5
+on it, since the ticket only most likely was not created.
 
 ### write_outcome_unknown
 
 ```
 Error (write_outcome_unknown): The write of page 'Page' was sent, but no answer came back: 502 Server Error: Bad Gateway for url: ... The page may be stored.
 
-Action: Read the page with wiki_get(page_name='Page') before writing again.
+Action: Read the page with wiki_get(page_name='Page') on the same instance before writing again.
 ```
 
-**Resolution:** Read the page and compare it with what was sent; write again only if it was not stored. From `wiki_create`, `wiki_update` and `wiki_file_push`, when the write request itself (`wiki.putPage` or `wiki.putPageIfVersion`) got a read timeout, a dropped connection, a broken reply, an HTTP 5xx, or a reply that is not XML-RPC. A connection that was never made, a certificate that does not verify, an HTTP 4xx and an XML-RPC fault mean nothing was stored and keep their own error type, as does a failing read before the write (Trac /trac_mcp_server #354). Two failures where nothing was sent are still reported as `write_outcome_unknown`: a TLS failure other than certificate verification (an `https://` URL on a plain HTTP port, for example), because the same error also covers failures after the request was sent; and an HTTP proxy that refuses the tunnel to Trac.
+```
+Error (write_outcome_unknown): The update of ticket #5 was sent, but no answer came back: 502 Server Error: Bad Gateway for url: ... It may be stored.
+
+Action: Read ticket #5 with ticket_get(ticket_id=5) on the same instance before writing again.
+```
+
+**Resolution:** Do what the Action line says, compare with what was sent, and write again only if it was not stored. Every tool that writes to Trac answers this way when the write request itself got a read timeout, a dropped connection, a broken reply, an HTTP 5xx, or a reply that is not XML-RPC (Trac /trac_mcp_server #354, #360). In the batch tools it is the failed item's error, `write_outcome_unknown: ...`. A connection that was never made, a certificate that does not verify, an HTTP 4xx and an XML-RPC fault mean nothing was stored and keep their own error type, as does a failing read before the write. `ticket_create` first looks for the ticket after a read timeout and answers `timeout_ticket_created` or `timeout_not_created`; it answers `write_outcome_unknown` if that search fails, and after any other lost answer. Two failures where nothing was sent are still reported as `write_outcome_unknown`: a TLS failure other than certificate verification (an `https://` URL on a plain HTTP port, for example), because the same error also covers failures after the request was sent; and an HTTP proxy that refuses the tunnel to Trac. `trac-mcp` exits 5 on it.
 
 ### server_error
 
@@ -124,9 +131,6 @@ Action: Contact Trac administrator or retry later.
 ```
 
 **Resolution:** Check server status, network connectivity, or contact administrator.
-A bare `Timeout` reaching this handler for `ticket_create` means the
-created/not-created check could not be completed, so the outcome is unknown --
-verify with `ticket_search` before retrying.
 
 ---
 

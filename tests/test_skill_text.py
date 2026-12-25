@@ -45,6 +45,7 @@ SCHEMAS = {
 CODES = {
     "link_check_failed",
     "server_error",
+    "timeout_not_created",
     "timeout_ticket_created",
     "version_conflict",
     "write_outcome_unknown",
@@ -292,12 +293,20 @@ def _exit_code_on(monkeypatch, tmp_path, error_type, *command) -> int:
 
 def test_the_exit_1_paragraph():
     assert (
-        "Exit 1 usually means that nothing was stored: fix the cause "
-        "and send again. With `server_error` on a write, the text may "
-        "be stored: read the ticket first. The same is true when a "
-        "tool gives this answer. If `ticket-create` exits 4 with "
-        "`timeout_ticket_created`, the ticket exists and the message "
-        "names it." in SKILL.read_text()
+        "Read the message before you send again. With "
+        "`timeout_ticket_created` the ticket exists and the message "
+        "names it: do not send it again. With `write_outcome_unknown` "
+        "or `timeout_not_created` the write may be stored: read the "
+        "ticket or page, or search for the new ticket, first. "
+        "`trac-mcp` exits 4 and 5 for these, but a version older than "
+        "the server exits 1. Any other exit 1 means that nothing was "
+        "stored: fix the cause and send again. The same is true when a "
+        "tool gives these answers." in SKILL.read_text()
+    )
+    assert (
+        "On `timeout_not_created` or `write_outcome_unknown`, search "
+        "for the ticket before you create it again."
+        in SKILL.read_text()
     )
 
 
@@ -316,6 +325,34 @@ def test_ticket_create_exits_4_on_a_created_ticket_timeout(
     assert code == 4
 
 
+def test_ticket_comment_exits_5_on_write_outcome_unknown(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch,
+        tmp_path,
+        "write_outcome_unknown",
+        "ticket-comment",
+        "42",
+    )
+    assert code == 5
+
+
+def test_ticket_create_exits_5_on_a_not_created_timeout(
+    monkeypatch, tmp_path
+):
+    code = _exit_code_on(
+        monkeypatch,
+        tmp_path,
+        "timeout_not_created",
+        "ticket-create",
+        "--summary",
+        "Title",
+        "--description-file",
+    )
+    assert code == 5
+
+
 def test_ticket_comment_exits_1_on_a_server_error(
     monkeypatch, tmp_path
 ):
@@ -331,7 +368,7 @@ def _call(client, name: str, arguments: dict) -> CallToolResult:
     return asyncio.run(registry.call_tool(name, arguments, client))
 
 
-def test_a_timed_out_ticket_write_is_a_server_error(monkeypatch):
+def test_a_timed_out_ticket_write_is_write_outcome_unknown(monkeypatch):
     client = TracClient(
         Config(
             trac_url="http://trac.invalid/env",
@@ -355,7 +392,9 @@ def test_a_timed_out_ticket_write_is_a_server_error(monkeypatch):
     # The request that timed out is the write itself.
     assert sent == [("ticket", "update", 5)]
     assert result.is_error
-    assert result.content[0].text.startswith("Error (server_error)")
+    assert result.content[0].text.startswith(
+        "Error (write_outcome_unknown)"
+    )
 
 
 def test_only_ticket_update_returns_the_new_token():

@@ -35,7 +35,7 @@ Always pass `resolution` when closing. `action="resolve"` alone succeeds and lea
 2. `ticket_fields()` lists the types, components, priorities and custom fields of this instance.
 3. `ticket_create(summary="...", description="...", ticket_type="defect", component="...", owner="...")`
 
-If it answers `timeout_ticket_created`, the ticket exists. Do not create it again.
+If it answers `timeout_ticket_created`, the ticket exists. Do not create it again. On `timeout_not_created` or `write_outcome_unknown`, search for the ticket before you create it again.
 
 ## Send long text from a file
 
@@ -75,7 +75,7 @@ The exit code says whether to send again:
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
 | 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
 
-Exit 1 usually means that nothing was stored: fix the cause and send again. With `server_error` on a write, the text may be stored: read the ticket first. The same is true when a tool gives this answer. If `ticket-create` exits 4 with `timeout_ticket_created`, the ticket exists and the message names it.
+Read the message before you send again. With `timeout_ticket_created` the ticket exists and the message names it: do not send it again. With `write_outcome_unknown` or `timeout_not_created` the write may be stored: read the ticket or page, or search for the new ticket, first. `trac-mcp` exits 4 and 5 for these, but a version older than the server exits 1. Any other exit 1 means that nothing was stored: fix the cause and send again. The same is true when a tool gives these answers.
 
 If `trac-mcp` is not installed or cannot connect (it cannot reach a server that runs over stdio), pass the text to the tool with real line breaks, then read it back once.
 

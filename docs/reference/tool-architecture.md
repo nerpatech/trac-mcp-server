@@ -316,7 +316,7 @@ All tool errors are handled centrally by `ToolRegistry.call_tool()`:
 | `xmlrpc.client.Fault` | Domain-specific (not_found, permission_denied, etc.) | Ticket #999 not found |
 | `ValueError` | `validation_error` | ticket_id is required |
 | `WikiPageStoredReadbackFailed` | `stored_readback_failed` | Page stored, new version unreadable |
-| `WikiPageWriteOutcomeUnknown` | `write_outcome_unknown` | Write sent, no answer; page may be stored |
+| `WriteOutcomeUnknown` | `write_outcome_unknown` | Write sent, no answer; it may be stored |
 | `Exception` | `server_error` | Connection refused |
 
 Error responses follow a consistent structure:

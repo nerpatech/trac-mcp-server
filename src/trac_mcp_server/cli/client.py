@@ -93,9 +93,10 @@ EXIT_STORED_INCOMPLETE = 4
 # Distinct from EXIT_CONNECT_ERROR, which a caller may retry blindly
 # because nothing was sent, and from EXIT_TOOL_ERROR, which means the
 # server answered that nothing was stored: a caller must check the
-# target before retrying on 5. One tool error is a 5 too:
+# target before retrying on 5. Two tool errors are a 5 too:
 # ``write_outcome_unknown``, the server's own write getting no answer
-# (#354).
+# (#354, #360), and ``timeout_not_created``, where the server can only
+# say the ticket most likely was not created.
 EXIT_SENT_OUTCOME_UNKNOWN = 5
 # ``--dry-run`` (Trac /trac_mcp_server #256) only: the link check did not
 # say "passed". Either the daemon's gate is off or could not run on the
@@ -104,6 +105,12 @@ EXIT_SENT_OUTCOME_UNKNOWN = 5
 # case nothing was checked at all. Never 0: a script that gates a write
 # on a dry run must not read "not checked" as "clean".
 EXIT_UNCHECKED = 6
+
+# How the error results that are exit 5 begin.
+_OUTCOME_UNKNOWN_ERRORS = (
+    "Error (write_outcome_unknown)",
+    "Error (timeout_not_created)",
+)
 
 # The tools whose request can store something. Every one the CLI calls
 # through call_tool() that is not a read; a new subcommand that writes
@@ -1811,12 +1818,6 @@ async def _run(
             # Nothing was stored: no version to read back.
             return _report_dry_run(result)
         rc = _report(result)
-        if result.is_error and _result_text(result).lstrip().startswith(
-            "Error (write_outcome_unknown)"
-        ):
-            # The server's write got no answer (Trac /trac_mcp_server
-            # #354): not 1, which means nothing was stored.
-            return EXIT_SENT_OUTCOME_UNKNOWN
         if rc == EXIT_OK and _sc(result).get("readback_failed"):
             # Stored, but the new version could not be read back (Trac
             # /trac_mcp_server #140): not 1, which means nothing was
@@ -2008,6 +2009,9 @@ def _report(result) -> int:
     text = _result_text(result)
     if result.is_error:
         print(text, file=sys.stderr)
+        if text.lstrip().startswith(_OUTCOME_UNKNOWN_ERRORS):
+            # Not 1, which means nothing was stored.
+            return EXIT_SENT_OUTCOME_UNKNOWN
         return EXIT_TOOL_ERROR
     print(text)
     return EXIT_OK
