@@ -402,7 +402,7 @@ async def _release_last_message(
 ) -> None:
     """Ping the session, so that its read and answer loops drop what they
     hold. The response is discarded."""
-    # A DELETE may have ended it, and the SDK would log an error.
+    # The client may have deleted it by now.
     if session_id not in session_manager._server_instances:
         return
     # The id keys the response stream, so it must differ from every id
