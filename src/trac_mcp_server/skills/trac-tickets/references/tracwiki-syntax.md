@@ -17,7 +17,7 @@ Before writing a wiki page, call `wiki_conventions()`. It returns the style this
 | link with a label | `[https://example.org label]` |
 | wiki page link | `[[Some/Page]]`, `[[Some/Page\|label]]` |
 
-A code block has its braces on lines of their own. A language goes on the first line inside:
+A code block starts with `{{{` and ends with `}}}`, each on a new line. A language goes right after the opening braces:
 
 ```
 {{{#!python
