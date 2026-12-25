@@ -880,7 +880,7 @@ def test_to_wiki_alone_does_not_require_to_flag(monkeypatch):
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_OK
     assert mock_instance.put_wiki_page.called is True
@@ -982,7 +982,7 @@ def test_to_wiki_default_comment_is_updated_via_trac_convert(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_OK
     assert (
@@ -1003,7 +1003,16 @@ def test_to_wiki_wiki_comment_flag_overrides_default_comment(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P", "--wiki-comment", "my custom msg"])
+    result = main(
+        [
+            "--to-wiki",
+            "P",
+            "--wiki-comment",
+            "my custom msg",
+            "--from",
+            "tracwiki",
+        ]
+    )
 
     assert result == EXIT_OK
     assert (
@@ -1029,7 +1038,7 @@ def test_to_wiki_auth_missing_prints_friendly_error_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1056,7 +1065,7 @@ def test_to_wiki_permission_denied_fault_reports_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1088,7 +1097,7 @@ def test_to_wiki_stored_but_readback_failed_exits_5_not_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC_STORED == 5
     assert result != EXIT_TRAC
@@ -1200,7 +1209,7 @@ def test_to_wiki_not_modified_value_error_reports_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1226,7 +1235,7 @@ def test_to_wiki_invalid_page_name_value_error_reports_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1250,7 +1259,7 @@ def test_to_wiki_connection_error_reports_reach_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1272,7 +1281,7 @@ def test_to_wiki_ssl_error_reports_ssl_and_exits_4(monkeypatch, capsys):
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1291,8 +1300,11 @@ def test_to_wiki_password_never_printed(monkeypatch, capsys):
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    main(["--to-wiki", "P"])
+    result = main(["--to-wiki", "P", "--from", "tracwiki"])
 
+    # The write ran, so its output is what is checked below.
+    assert result == EXIT_OK
+    mock_instance.put_wiki_page.assert_called_once()
     captured = capsys.readouterr()
     assert secret not in captured.out
     assert secret not in captured.err
@@ -1310,7 +1322,7 @@ def test_to_wiki_verbose_prints_wrote_info_line_with_name_and_version(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage", "-v"])
+    result = main(["--to-wiki", "MyPage", "-v", "--from", "tracwiki"])
 
     assert result == EXIT_OK
     err = capsys.readouterr().err
@@ -1329,7 +1341,7 @@ def test_to_wiki_stdout_is_empty_on_success(monkeypatch, capsys):
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_OK
     assert capsys.readouterr().out == ""
@@ -1461,7 +1473,7 @@ def test_to_wiki_fault_not_found_reports_page_not_found(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "TargetPage"])
+    result = main(["--to-wiki", "TargetPage", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1489,7 +1501,9 @@ def test_to_wiki_code_1_fault_naming_a_notfound_page_is_not_missing(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "NotFoundHandling"])
+    result = main(
+        ["--to-wiki", "NotFoundHandling", "--from", "tracwiki"]
+    )
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1513,7 +1527,7 @@ def test_to_wiki_permission_denied_fault_classified(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1537,7 +1551,7 @@ def test_to_wiki_timeout_reports_timed_out_and_exits_4(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
@@ -1566,7 +1580,7 @@ def test_to_wiki_value_error_still_reports_write_rejected(
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("hello"))
 
-    result = main(["--to-wiki", "MyPage"])
+    result = main(["--to-wiki", "MyPage", "--from", "tracwiki"])
 
     assert result == EXIT_TRAC
     err = capsys.readouterr().err
