@@ -71,6 +71,13 @@ else
     echo "No release stamp (not a git checkout with a commit): the binaries will report \"commit unknown\"."
 fi
 
+# --- Skill files --------------------------------------------------------------
+# trac-mcp-server reads its skills from trac_mcp_server/skills/ at import
+# (Trac /trac_mcp_server #340), so a binary without them fails the
+# --version smoke below. trac-convert serves nothing.
+
+SKILL_FLAGS=(--add-data "$PWD/src/trac_mcp_server/skills:trac_mcp_server/skills")
+
 # --- Build: trac-mcp-server ---------------------------------------------------
 
 echo "Running PyInstaller for trac-mcp-server..."
@@ -80,6 +87,7 @@ pyinstaller \
     --name trac-mcp-server \
     --paths src \
     "${STAMP_FLAGS[@]}" \
+    "${SKILL_FLAGS[@]}" \
     $SERVER_IMPORT_FLAGS \
     --exclude-module logfire \
     --clean \

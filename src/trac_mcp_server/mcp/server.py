@@ -22,7 +22,12 @@ from urllib.parse import parse_qs, urlsplit
 import jsonschema
 import mcp.server.stdio
 import mcp.types as types
-from mcp.server import NotificationOptions, Server, ServerRequestContext
+from mcp.server import (
+    NotificationOptions,
+    Server,
+    ServerRequestContext,
+    apply_extensions,
+)
 from mcp.server.models import InitializationOptions
 from mcp.shared.exceptions import MCPError
 from pydantic import AnyUrl, TypeAdapter, UrlConstraints
@@ -62,6 +67,7 @@ from .resources.wiki import (
     handle_list_wiki_resources,
     handle_read_wiki_resource,
 )
+from .skills import skills_extension
 from .tools import (
     ALL_SPECS,
     ToolRegistry,
@@ -305,6 +311,16 @@ def _wiki_resources_served() -> bool:
     disabling ``wiki_get`` withdraws both (Trac /trac_mcp_server #273).
     """
     return get_registry().has_tool("wiki_get")
+
+
+def _ticket_skill_served() -> bool:
+    """Whether the ``trac-tickets`` skill is served: exactly when
+    ``ticket_update`` is, because it tells the client how to write. So
+    ``--read-only``, a permissions file without TICKET_MODIFY and
+    ``disabled_tools`` naming it all withdraw it (Trac /trac_mcp_server
+    #340).
+    """
+    return get_registry().has_tool("ticket_update")
 
 
 async def handle_list_resources() -> list[types.Resource]:
@@ -688,6 +704,9 @@ server = Server(
     ),
     on_read_resource=_in_request_context(_on_read_resource),
 )
+# Its handlers reach no Trac client, so they are not registered through
+# ``_in_request_context``.
+apply_extensions(server, [skills_extension(_ticket_skill_served)])
 
 
 # ---------------------------------------------------------------------------

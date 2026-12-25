@@ -58,6 +58,9 @@ async def serve_stdio(
     """
     loop = serve_dual_era_loop if modern else serve_loop
     async with server.lifespan(server) as state:
+        # ``apply_extensions`` wants ``state`` passed on unchanged. It is
+        # the application's own dict while no extension has a lifespan;
+        # with one, the merge below raises.
         try:
             await loop(
                 server,

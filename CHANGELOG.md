@@ -7,6 +7,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **The server serves one MCP skill, `trac-tickets`, which tells an assistant how to write to Trac (Trac /trac_mcp_server #340).** It covers updating, closing and creating tickets, sending long text from a file with `trac-mcp`, wiki pages and TracWiki syntax.
+  - **When**: it is served exactly when `ticket_update` is, so `--read-only`, a permissions file without `TICKET_MODIFY` and `disabled_tools` withdraw it. The extension stays advertised, with an empty list.
+  - **Clients**: `skills/list`, `skills/get` and `resources/read` of `skill://` URIs; `resources/list` shows the two files too. Claude Code lists MCP skills only in interactive sessions and only with `modern_protocol` on (measured with 2.1.358).
+  - **Packaging**: the wheel and the `trac-mcp-server` binary carry the files, and a build without them fails on `--version`. The dependency is now `mcp[skills]`, and the `PyYAML` floor 6.0.2.
+  - **Tests**: `tests/test_mcp/test_skills.py`, `tests/test_skill_text.py`, which holds the text to the code, and `tests/test_skill_packaging.py`, the server and packaging ones seen failing first.
 - **A setting, off by default, allows MCP protocol 2026-07-28: `server.modern_protocol` or `TRAC_MCP_MODERN_PROTOCOL` (Trac /trac_mcp_server #344).** With it off every client keeps the protocol it uses today. Going back is a restart, not a redeploy, after which clients connected on 2026-07-28 have to reconnect.
   - **Both protocols**: with it on, 2026-07-28 (no handshake, no session) is served over HTTP and stdio beside 2025-11-25 and older. The startup log states the setting. The `trac-mcp` CLI stays on the older protocol.
   - **Body limit**: a `POST` naming 2026-07-28, with the `Mcp-Method` header that protocol requires, has the large limit a session's `POST` has; other requests without a session keep 16 KiB.
