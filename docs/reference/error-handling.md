@@ -88,7 +88,7 @@ it if needed.
 ```
 
 **Resolution:** Treat the ticket as created. `ticket_create` is not idempotent,
-so retrying produces a duplicate.
+so retrying produces a duplicate. `trac-mcp ticket-create` exits 4 on it.
 
 ### timeout_not_created
 
