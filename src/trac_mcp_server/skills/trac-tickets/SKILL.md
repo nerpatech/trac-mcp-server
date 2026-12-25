@@ -58,7 +58,7 @@ trac-mcp --instance /project attach-get --ticket 42 trace.log trace.log
 - `--instance` comes before the command name. `-` as the file means stdin or stdout.
 - The server address comes from the nearest `.mcp.json`, so run it inside the project, or pass `--url`.
 - `ticket-comment` and `ticket-describe` read `_ts` themselves. To protect against a change made since you read the ticket, pass `--base-ts`.
-- `wiki-pull` writes Markdown unless you pass `--format tracwiki`, and `wiki-push` converts a file that looks like Markdown unless you pass it. It prints the page version: pass it to `wiki-push` as `--base-version`, or an edit made in between is overwritten.
+- `wiki-pull` writes Markdown unless you pass `--format tracwiki`, and `wiki-push` converts a file that looks like Markdown unless you pass it. `wiki-pull` prints the page version: give it to `wiki-push` as `--base-version`, or an edit made in between is overwritten.
 - `--dry-run` runs the link check and stores nothing. The commands that write a ticket or a wiki page have it, `attach-put` does not.
 - `ticket-describe` replaces the whole description. Pull the current one first and edit that.
 - A comment is limited to 10,000 characters. Split a longer one, or put the text in the description.
