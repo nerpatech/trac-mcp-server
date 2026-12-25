@@ -140,6 +140,29 @@ Separately from the allowlist (ticket #267), the link probe follows a redirect o
 
 Startup errors: an empty `instances:` list or an empty `TRAC_ALLOWED_INSTANCES` (never read as "deny all"), an entry that is neither a `/path` nor an http(s) URL, and a `TRAC_URL` that is not on its own `TRAC_ALLOWED_INSTANCES`.
 
+### Isolating an identity from the wiki or from tickets (Trac /trac_mcp_server #320)
+
+To keep a caller out of the wiki, or out of tickets, give it an identity whose Trac account lacks `WIKI_VIEW`, or `TICKET_VIEW`. Trac then checks reads and renders as that account. A [permissions file](tool-architecture.md#permission-filtering) is not a substitute: it only shortens the tool list, for the whole process.
+
+**On Trac 1.6 this works for the wiki, but not fully for tickets.** Measured with XML-RPC API 1.2.0 and two restricted accounts:
+
+- **Without `WIKI_VIEW`**, no wiki page name or text came back: `[[TitleIndex]]` and `[[RecentChanges]]` rendered empty, and search, recent changes, the timeline and `user_activity` held ticket entries only.
+- **Without `TICKET_VIEW`**, `[[TicketQuery]]` still gives ticket data away. `format=table` with `group=summary` or `group=description` prints those fields of tickets the account may not view, and `format=count` counts them (Trac /trac_mcp_server #362). Until that is fixed, disable `trac.ticket.query.TicketQueryMacro` in the `[components]` section of that instance's `trac.ini`; the macro is then gone for everyone there. Search, the timeline and `user_activity` held wiki entries only.
+- **Either way**, `[[Image]]` shows the description of an attachment whose file name the caller knows (Trac /trac_mcp_server #363). A macro from a Trac plugin, such as `[[Include]]`, was not measured and has to check permissions itself.
+
+Conditions, all of them on the Trac side or in the server's config:
+
+- **No group grants the permission.** Trac permissions only add up, so an account also has whatever `anonymous` and `authenticated` hold on that instance, and by default `anonymous` holds both VIEW permissions.
+- **Every instance the account can log in to is covered.** Trac instances that share one account file accept the same login, and `instances:` above limits only what goes through this server.
+- **The instance does not set its own credentials.** A declared instance with an explicit `username`/`password` is reached with those, not with the caller's (see the precedence rule above).
+
+What such an account runs into (the first three are Trac /trac_mcp_server #361):
+
+- **Without `WIKI_VIEW`, the link check before a write never runs.** Trac's `wikiToHtml` needs that permission, so a write that carries text is stored with a note that it is UNCHECKED, and `convert_preview` fails.
+- **Without `WIKI_VIEW`, `ticket_render_check` does not verify wiki links.** Trac marks each one `forbidden`, whether the page exists or not, and the tool reports no warning for it.
+- **Without `TICKET_VIEW`, a wiki write with a `#N` link to an existing ticket is refused** as `missing_local_target`: Trac renders a ticket the account may not view like one that does not exist. The `preview-checks: allow missing_local_target` comment lets the write through.
+- **Existence is not hidden everywhere.** XML-RPC answers 404 for a ticket or attachment that does not exist and 403 for one the account may not view, and `ticket_actions` answers for a ticket the account may not view.
+
 **Loaded once at startup; changing identities needs a restart.** Unlike `TRAC_INSTANCES` (which reloads on an mtime change), there is no live-reload here.
 
 **A deployment using only `TRAC_MCP_AUTH_TOKEN` -- no `TRAC_IDENTITIES` at all -- behaves exactly as it did before this ticket.** Nothing about the single-identity path changes.
