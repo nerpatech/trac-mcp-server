@@ -59,7 +59,7 @@ trac-mcp --instance /project attach-get --ticket 42 trace.log trace.log
 - The server address comes from the nearest `.mcp.json`, so run it inside the project, or pass `--url`.
 - `ticket-comment` and `ticket-describe` read `_ts` themselves. To protect against a change made since you read the ticket, pass `--base-ts`.
 - `wiki-pull` writes Markdown unless you pass `--format tracwiki`. It prints the page version: pass it to `wiki-push` as `--base-version`, or an edit made in between is overwritten.
-- `--dry-run` on a write runs the link check and stores nothing.
+- `--dry-run` runs the link check and stores nothing. The commands that write a ticket or a wiki page have it, `attach-put` does not.
 - `ticket-describe` replaces the whole description. Pull the current one first and edit that.
 - A comment is limited to 10,000 characters. Split a longer one, or put the text in the description.
 
@@ -73,6 +73,9 @@ The exit code says whether to send again:
 | 3 | no connection or no access, nothing stored | after fixing the cause |
 | 4 | stored, but reading it back failed | **no** |
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
+| 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
+
+One exception: `ticket-create` exits 1 with `timeout_ticket_created` although the ticket exists. Do not send it again.
 
 If `trac-mcp` is not installed, pass the text to the tool with real line breaks, then read it back once.
 
@@ -88,5 +91,5 @@ On `write_outcome_unknown` the page may be stored. Read it before you write agai
 
 - Read the result. It names the ticket, comment or version that was stored. For a comment, `comment_stored_matches` says whether Trac kept the text exactly, so no second read is needed.
 - `link_check_failed` means nothing was stored. The message names each broken link. Fix the text and send it again.
-- Warnings in the result are about text that was stored. A `bare_ticket_ref` warning shows the title of the ticket that a `#N` really links to: check that it is the one you meant.
-- For tables, nested lists or code blocks, look at the page once with `ticket_render_check(ticket_id=N)` or `wiki_render_check(page_name="Some/Page")`.
+- Warnings in the result are about text that was stored. Read them, and correct the text where they are right.
+- For tables, nested lists or code blocks, look at the page once with `ticket_render_check(ticket_id=N)` or `wiki_render_check(page_name="Some/Page")`. The `Ticket refs` line of its answer shows the title of each ticket the text links to: check that a `#N` is the ticket you meant.

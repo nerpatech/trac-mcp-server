@@ -17,6 +17,7 @@ from trac_mcp_server.cli import client as cli
 from trac_mcp_server.config_schema import ServerConfig
 from trac_mcp_server.core.client import MAX_COMMENT_CHARS
 from trac_mcp_server.mcp.server import advertised_specs
+from trac_mcp_server.mcp.tools import build_error_response
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "trac_mcp_server"
 SKILL_DIR = SRC / "skills" / "trac-tickets"
@@ -34,7 +35,6 @@ SCHEMAS = {
 
 #: Error and warning codes the text may name.
 CODES = {
-    "bare_ticket_ref",
     "link_check_failed",
     "timeout_ticket_created",
     "version_conflict",
@@ -180,11 +180,6 @@ def check_commands(text: str) -> list[str]:
     return problems
 
 
-# The one sentence known to be wrong: the warning was removed (Trac
-# /trac_mcp_server #151). See test_the_bare_ticket_ref_warning_exists.
-_KNOWN_WRONG = {SKILL: ["bare_ticket_ref: the code never says it"]}
-
-
 @pytest.mark.parametrize("path", BOTH)
 def test_the_tool_calls(path):
     assert check_calls(path.read_text()) == []
@@ -192,16 +187,7 @@ def test_the_tool_calls(path):
 
 @pytest.mark.parametrize("path", BOTH)
 def test_the_names(path):
-    assert check_names(path.read_text()) == _KNOWN_WRONG.get(path, [])
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="SKILL.md names a warning that #151 removed; its sentence "
-    "has to change (Trac /trac_mcp_server #340)",
-)
-def test_the_bare_ticket_ref_warning_exists():
-    assert "bare_ticket_ref" in SOURCE_STRINGS
+    assert check_names(path.read_text()) == []
 
 
 @pytest.mark.parametrize("path", BOTH)
@@ -217,7 +203,7 @@ def test_there_is_something_to_check():
 
 def test_the_exit_code_table():
     rows = re.findall(r"(?m)^\| (\d+) \|", SKILL.read_text())
-    assert [int(code) for code in rows] == [0, 1, 2, 3, 4, 5]
+    assert [int(code) for code in rows] == [0, 1, 2, 3, 4, 5, 6]
     assert [
         cli.EXIT_OK,
         cli.EXIT_TOOL_ERROR,
@@ -225,7 +211,82 @@ def test_the_exit_code_table():
         cli.EXIT_CONNECT_ERROR,
         cli.EXIT_STORED_INCOMPLETE,
         cli.EXIT_SENT_OUTCOME_UNKNOWN,
-    ] == [0, 1, 2, 3, 4, 5]
+        cli.EXIT_UNCHECKED,
+    ] == [0, 1, 2, 3, 4, 5, 6]
+
+
+def test_the_ticket_refs_line_exists():
+    assert "`Ticket refs` line" in SKILL.read_text()
+    source = _strings(SRC / "mcp/tools/render_check.py")
+    assert any(s.startswith("Ticket refs") for s in source)
+
+
+def test_which_commands_have_dry_run():
+    (commands,) = [
+        action.choices
+        for action in cli.build_parser()._actions
+        if isinstance(action.choices, dict)
+    ]
+    with_it = {
+        name
+        for name, parser in commands.items()
+        if "--dry-run" in parser._option_string_actions
+    }
+    # The commands that write a ticket or a wiki page.
+    assert with_it == {
+        "ticket-comment",
+        "ticket-comment-edit",
+        "ticket-create",
+        "ticket-describe",
+        "wiki-push",
+    }
+    assert set(commands) - with_it == {
+        "attach-get",
+        "attach-put",
+        "detect-format",
+        "ticket-pull",
+        "wiki-pull",
+    }
+    assert (
+        "The commands that write a ticket or a wiki page have it, "
+        "`attach-put` does not." in SKILL.read_text()
+    )
+
+
+# Trac /trac_mcp_server #334 will change this exit code. The sentence in
+# SKILL.md then goes, and this test with it.
+def test_ticket_create_exits_1_on_a_created_ticket_timeout(
+    monkeypatch, tmp_path
+):
+    async def timed_out(url, token, name, arguments):
+        assert name == "ticket_create"
+        return build_error_response(
+            "timeout_ticket_created", "timed out", "Do NOT retry"
+        )
+
+    monkeypatch.setattr(cli, "call_tool", timed_out)
+    body = tmp_path / "body.txt"
+    body.write_text("text\n")
+    code = cli.main(
+        [
+            "--url",
+            "http://trac.invalid/mcp",
+            "ticket-create",
+            "--summary",
+            "Title",
+            "--description-file",
+            str(body),
+        ],
+        cwd=tmp_path,
+        environ={},
+        home=tmp_path,
+    )
+    assert code == 1
+    assert (
+        "One exception: `ticket-create` exits 1 with "
+        "`timeout_ticket_created` although the ticket exists. Do not "
+        "send it again." in SKILL.read_text()
+    )
 
 
 def test_the_comment_limit():
