@@ -468,12 +468,22 @@ def test_the_context_is_reset_when_a_handler_raises():
 
 
 def test_every_request_handler_is_wrapped():
-    """Only the SDK's own ``ping`` and ``server/discover``, which reach no
-    Trac client, may be registered without the wrapper."""
+    """Only the SDK's own ``ping`` and ``server/discover`` and the Skills
+    extension's methods may be registered without the wrapper. None of
+    them reaches a Trac client or reads who is calling: the skill
+    methods answer from files the package ships."""
     registered = server_module.server._request_handlers
     sdk_own = Server("probe")._request_handlers
     assert set(sdk_own) == {"ping", "server/discover"}
+    skills = {
+        "skills/list",
+        "skills/get",
+        "resources/directory/read",
+    }
+    assert skills <= set(registered)
     for method, entry in registered.items():
+        if method in skills:
+            continue
         if method in sdk_own:
             own = sdk_own[method].handler
             assert getattr(

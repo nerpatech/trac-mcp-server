@@ -39,7 +39,9 @@ dependencies = [
     # Tight on purpose: 2.x still changes provisional APIs in minor releases,
     # and the request-context and protocol-gate code depends on SDK
     # internals that a minor may move (Trac #343).
-    "mcp>=2.4,<2.5",
+    # The `skills` extra is PyYAML, for the frontmatter of the skill files
+    # this server ships (Trac #340).
+    "mcp[skills]>=2.4,<2.5",
     # Imported directly, though `mcp`, `requests` and `pydantic` pull them in
     # too. `mcp` and `pydantic` pin mcp-types and pydantic-core exactly, so
     # those two follow them.
@@ -49,7 +51,7 @@ dependencies = [
     "anyio>=4.12.1,<5",
     "urllib3>=2.6.3,<3",
     "pydantic-core",
-    "PyYAML>=6.0.1",
+    "PyYAML>=6.0.2",
     "lxml>=5.0.0",
     "pydantic>=2.0.0",
     "charset-normalizer>=3.0.0",
@@ -100,6 +102,12 @@ Changelog = "https://github.com/nerpatech/trac-mcp-server/blob/master/CHANGELOG.
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+trac_mcp_server = [
+    "skills/*/SKILL.md",
+    "skills/*/references/*.md",
+]
 
 # __version__ in src/trac_mcp_server/__init__.py is the only place the
 # version is written (Trac /trac_mcp_server #255).

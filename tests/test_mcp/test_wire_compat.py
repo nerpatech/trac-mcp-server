@@ -84,6 +84,12 @@ def test_initialize(wire):
                     "listChanged": False,
                 },
                 "tools": {"listChanged": False},
+                # 1.26 had no extensions (Trac #340).
+                "extensions": {
+                    "io.modelcontextprotocol/skills": {
+                        "directoryRead": True
+                    }
+                },
             },
             "serverInfo": {
                 "name": "trac-mcp-server",
@@ -135,7 +141,31 @@ def test_resources_list(wire):
                         "pages before reading them."
                     ),
                     "mimeType": "text/plain",
-                }
+                },
+                # The skill's files (Trac #340).
+                {
+                    "name": "trac-tickets",
+                    "uri": "skill://trac-tickets/SKILL.md",
+                    "description": (
+                        "Create, update, comment on and close Trac "
+                        "tickets, and write wiki pages, with the "
+                        "trac-mcp-server tools: the close action, "
+                        "conflict tokens, sending long text from a "
+                        "file, trac-mcp commands, TracWiki syntax. Use "
+                        "before the first Trac write in a session."
+                    ),
+                    "mimeType": "text/markdown",
+                },
+                {
+                    "name": (
+                        "trac-tickets/references/tracwiki-syntax.md"
+                    ),
+                    "uri": (
+                        "skill://trac-tickets/references/"
+                        "tracwiki-syntax.md"
+                    ),
+                    "mimeType": "text/markdown",
+                },
             ]
         }
     )
