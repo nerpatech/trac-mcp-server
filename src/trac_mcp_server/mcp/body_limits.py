@@ -11,8 +11,9 @@ JSON items is refused. Two loops of the SDK hold a session's last item
 until the next one arrives: the read loop its last message, with that
 message's HTTP request and all its headers, the answer router its last
 answer. So this server sends a ping itself, which passes through both,
-after a large or dense request, one with many headers (the ``initialize``
-that opens a session included), or a large answer.
+after a large or dense request, one with many or long headers or a long
+query string (the ``initialize`` that opens a session included), or a
+large answer.
 
 For the ping to follow the answer, the SDK is not told that a client
 left, and it then finishes each request: on the answer, on
@@ -59,10 +60,12 @@ _RELEASE_TIMEOUT = 5.0
 # ``initialize`` params are held for life, and no client needs many.
 _MAX_INITIALIZE_ITEMS = 256
 # Over any of these, what an idle session would hold is worth a ping:
-# the body, its JSON items once parsed, or its headers.
+# the body, its JSON items once parsed, or its headers and query string.
 _RELEASE_BODY_SIZE = 4 * 1024
 _RELEASE_ITEMS = 64
 _RELEASE_HEADERS = 64
+# h11 limits only a header block it has to wait for.
+_RELEASE_HEADER_SIZE = 8 * 1024
 
 
 def request_body_limit(max_inline_bytes: int) -> int:
@@ -85,10 +88,34 @@ def _items(body: bytes) -> int:
     return body.count(b"{") + body.count(b"[") + body.count(b",")
 
 
+def _count_items(message: dict[str, Any]) -> int:
+    """The containers of ``message`` and the commas between their
+    entries, whatever is in its strings."""
+    count = 0
+    pending: list[Any] = [message]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            value = value.values()
+        elif not isinstance(value, list):
+            continue
+        count += max(len(value), 1)
+        pending.extend(value)
+    return count
+
+
+def _header_size(scope: Scope) -> int:
+    """The bytes of the headers and the query string."""
+    return len(scope.get("query_string", b"")) + sum(
+        len(name) + len(value) for name, value in scope["headers"]
+    )
+
+
 def _needs_release(scope: Scope, body: bytes) -> bool:
     return (
         len(body) > _RELEASE_BODY_SIZE
         or len(scope["headers"]) > _RELEASE_HEADERS
+        or _header_size(scope) > _RELEASE_HEADER_SIZE
         or _items(body) > _RELEASE_ITEMS
     )
 
@@ -96,9 +123,13 @@ def _needs_release(scope: Scope, body: bytes) -> bool:
 def _too_dense(body: bytes, message: dict[str, Any]) -> bool:
     """Whether ``message``, parsed from ``body``, is an ``initialize``
     to refuse; logs the refusal."""
-    if not _is_initialize(message):
+    # The byte count is cheap and never under the real one.
+    if (
+        not _is_initialize(message)
+        or _items(body) <= _MAX_INITIALIZE_ITEMS
+    ):
         return False
-    count = _items(body)
+    count = _count_items(message)
     if count <= _MAX_INITIALIZE_ITEMS:
         return False
     logger.warning(
@@ -352,19 +383,12 @@ def _without_body_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
     ]
 
 
-def _release_headers(
-    scope: Scope, session_id: str
-) -> list[tuple[bytes, bytes]]:
-    """The ping's own headers. The session holds them until its next
-    message, so of the request's only the first of each that the ping is
-    checked by is kept. No ``mcp-protocol-version``: a session accepts
-    none, and one that names no handshake version would be refused."""
-    kept: dict[bytes, bytes] = {}
-    for name, value in scope["headers"]:
-        if name in (b"host", b"origin"):
-            kept.setdefault(name, value)
+def _release_headers(session_id: str) -> list[tuple[bytes, bytes]]:
+    """The ping's own headers, which the session holds until its next
+    message: nothing the client sent. ``build_http_app`` always allows
+    ``127.0.0.1:*``, and the request itself has passed that check."""
     return [
-        *kept.items(),
+        (b"host", b"127.0.0.1:0"),
         (b"mcp-session-id", session_id.encode("latin-1")),
         (b"content-type", b"application/json"),
         (b"accept", b"application/json, text/event-stream"),
@@ -378,6 +402,9 @@ async def _release_last_message(
 ) -> None:
     """Ping the session, so that its read and answer loops drop what they
     hold. The response is discarded."""
+    # A DELETE may have ended it, and the SDK would log an error.
+    if session_id not in session_manager._server_instances:
+        return
     # The id keys the response stream, so it must differ from every id
     # in flight.
     ping = json.dumps(
@@ -387,7 +414,7 @@ async def _release_last_message(
             "method": "ping",
         }
     ).encode()
-    headers = _release_headers(scope, session_id)
+    headers = _release_headers(session_id)
     headers.append((b"content-length", str(len(ping)).encode()))
     pending: list[Message] = [
         {"type": "http.request", "body": ping, "more_body": False}

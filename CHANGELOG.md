@@ -22,9 +22,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Security
 - **An idle HTTP session holds less (Trac /trac_mcp_server #357).** A session keeps its `initialize` parameters for life, and its last message with that request's headers until the next one. Parsed JSON can take over 20 times its wire size, and many tiny headers cost much more than their bytes. The largest session measured held 1.4 MiB before and holds 185 KiB now.
-  - **Refusal**: an `initialize` with more than 256 JSON items is answered 413, without a session (none is opened) and inside one (it goes on). Requests on 2026-07-28 with `Mcp-Method` are not affected.
-  - **Release**: the server now sends its own small message after a request over 4 KiB (was 16 KiB), with more than 64 JSON items or with more than 64 headers, also after the `initialize` that opens a session. An answer over 16 KiB still gets one.
-  - **Headers**: that message no longer copies the request's headers, only `Host`, `Origin` and the session id.
+  - **Refusal**: an `initialize` with more than 256 JSON items (objects, arrays, and the commas between entries; text does not count) is answered 413, without a session (none is opened) and inside one (it goes on). Requests on 2026-07-28 with `Mcp-Method` are not affected.
+  - **Release**: the server now sends its own small message after a request over 4 KiB (was 16 KiB), with more than 64 JSON items, with more than 64 headers or with more than 8 KiB of headers and query string, also after the `initialize` that opens a session. An answer over 16 KiB still gets one.
+  - **Headers**: that message copies nothing from the request but the session id.
   - **Tests**: `tests/test_mcp/test_http_body_limits.py`, seen failing first.
 - **HTTP request bodies are limited, and a session no longer keeps a large message (Trac /trac_mcp_server #355).** Any body was read whole, and a session held its `initialize` request and its last message; in OIDC mode no verified token is needed to open one.
   - **Limits**: a `POST` in an open session is answered 413 over three times `max_inline_bytes` plus 1 MiB (at least 4 MiB; 16 MiB by default). Everything else, `initialize` included, is limited to 16 KiB, and a refused request opens no session. An unknown session is still answered 404.

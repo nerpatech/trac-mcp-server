@@ -62,10 +62,9 @@ def _serving(max_inline_bytes: int = TINY_INLINE, **settings):
     """Yields ``(port, instances, session managers)``."""
     config = ServerConfig(
         transport="http",
-        host="127.0.0.1",
         port=free_port(),
         max_inline_bytes=max_inline_bytes,
-        **settings,
+        **{"host": "127.0.0.1", **settings},
     )
     made = []
 
@@ -242,13 +241,16 @@ def test_escaped_text_of_max_inline_bytes_passes_the_limit():
 
 def _held() -> bool:
     """True while a message or an answer carrying ``MARKER``, or an HTTP
-    request with it in a header, is alive."""
+    request with it in a header or its query string, is alive."""
     gc.collect()
     if any(
         MARKER.encode() in value
         for o in gc.get_objects()
         if type(o) is Request
-        for _, value in o.scope["headers"]
+        for value in (
+            o.scope.get("query_string", b""),
+            *(value for _, value in o.scope["headers"]),
+        )
     ):
         return True
     fields = {
@@ -1211,12 +1213,9 @@ def test_the_release_ping_copies_only_what_it_needs():
         async def handle_request(self, scope, receive, send):
             seen.append(scope)
 
-    once = [
+    original = [
         (b"host", b"127.0.0.1:1"),
         (b"origin", b"http://127.0.0.1:1"),
-    ]
-    original = [
-        *once,
         (b"mcp-protocol-version", b"2025-11-25"),
         (b"host", b"second.invalid"),
         (b"origin", b"http://second.invalid"),
@@ -1254,10 +1253,127 @@ def test_the_release_ping_copies_only_what_it_needs():
     length = dict(ping["headers"])[b"content-length"]
     assert sorted(ping["headers"]) == sorted(
         [
-            *once,
+            (b"host", b"127.0.0.1:0"),
             (b"mcp-session-id", b"abc"),
             (b"content-type", b"application/json"),
             (b"accept", b"application/json, text/event-stream"),
             (b"content-length", length),
         ]
     )
+
+
+LONG_HEADER = {"x-mark": MARKER + "y" * 20_000}
+
+
+def test_a_session_keeps_no_long_header():
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        headers = {**session, **LONG_HEADER}
+        assert http_request(port, rpc("ping"), headers)[0] == 200
+        assert _freed()
+        assert _ping(port, session) == 200
+
+
+def test_the_opening_initialize_keeps_no_long_header():
+    with _serving() as (port, _, _):
+        assert http_request(port, INITIALIZE, LONG_HEADER)[0] == 200
+        assert _freed()
+
+
+def test_a_session_keeps_no_long_query_string():
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request(
+            "POST",
+            "/mcp?q=" + MARKER + "y" * 20_000,
+            body=json.dumps(rpc("ping")),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                **session,
+            },
+        )
+        assert '"result"' in _answer_of(conn)
+        assert _freed()
+        assert _ping(port, session) == 200
+
+
+def _header_held(value: bytes) -> bool:
+    """True while an HTTP request with a header of this value is
+    alive."""
+    gc.collect()
+    return any(
+        value == held
+        for o in gc.get_objects()
+        if type(o) is Request
+        for _, held in o.scope["headers"]
+    )
+
+
+def test_the_release_ping_copies_no_host():
+    """The SDK's allowlist takes any port, however long."""
+    host = "127.0.0.1:" + "0" * 20_000
+    with _serving() as (port, _, _):
+        _, session = open_session(port)
+        headers = {**session, "Host": host}
+        assert http_request(port, DENSE, headers)[0] == 200
+        assert _until(lambda: not _header_held(host.encode()))
+        assert _ping(port, session) == 200
+
+
+def test_the_release_pings_host_passes_a_configured_allowlist():
+    named = {"Host": "trac.example:1"}
+    with _serving(
+        host="localhost", allowed_hosts=["trac.example:*"]
+    ) as (port, _, _):
+        _, session = open_session(port, headers=named)
+        assert http_request(port, DENSE, session)[0] == 200
+        assert _freed()
+        assert _ping(port, session) == 200
+
+
+def test_an_initialize_with_punctuation_in_text_is_served():
+    """Only containers and entries count, not commas inside a string."""
+    icon = {"src": "data:image/svg+xml," + "1," * 300}
+    client = {**INITIALIZE["params"]["clientInfo"], "icons": [icon]}
+    params = {**INITIALIZE["params"], "clientInfo": client}
+    with _serving() as (port, _, _):
+        _, session = open_session(
+            port, {**INITIALIZE, "params": params}
+        )
+        assert _ping(port, session) == 200
+
+
+def test_a_session_that_has_ended_gets_no_release_ping():
+    from trac_mcp_server.mcp.body_limits import BodyLimiter
+
+    seen: list[dict] = []
+
+    class Manager:
+        _server_instances: dict = {"abc": None}
+
+        async def handle_request(self, scope, receive, send):
+            seen.append(scope)
+            # As a DELETE that arrives meanwhile does.
+            self._server_instances.clear()
+
+    async def drive():
+        body = json.dumps(DENSE).encode()
+        pending = [{"type": "http.request", "body": body}]
+
+        async def receive():
+            return pending.pop()
+
+        async def send(message):
+            pass
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "headers": [(b"mcp-session-id", b"abc")],
+        }
+        await BodyLimiter(Manager(), FLOOR).handle(scope, receive, send)
+
+    asyncio.run(drive())
+    assert len(seen) == 1
