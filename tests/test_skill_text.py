@@ -293,17 +293,15 @@ def _exit_code_on(monkeypatch, tmp_path, error_type, *command) -> int:
 def test_the_exit_1_paragraph():
     assert (
         "Exit 1 usually means that nothing was stored: fix the cause "
-        "and send again. Two messages mean something else. With "
-        "`timeout_ticket_created` the ticket exists: do not send it "
-        "again. With `server_error` on a write, the text may be "
-        "stored: read the ticket first. The same is true when a tool "
-        "gives these answers." in SKILL.read_text()
+        "and send again. With `server_error` on a write, the text may "
+        "be stored: read the ticket first. The same is true when a "
+        "tool gives this answer. If `ticket-create` exits 4 with "
+        "`timeout_ticket_created`, the ticket exists and the message "
+        "names it." in SKILL.read_text()
     )
 
 
-# Trac /trac_mcp_server #334 will change this exit code. What SKILL.md
-# says about timeout_ticket_created then changes, and this test with it.
-def test_ticket_create_exits_1_on_a_created_ticket_timeout(
+def test_ticket_create_exits_4_on_a_created_ticket_timeout(
     monkeypatch, tmp_path
 ):
     code = _exit_code_on(
@@ -315,7 +313,7 @@ def test_ticket_create_exits_1_on_a_created_ticket_timeout(
         "Title",
         "--description-file",
     )
-    assert code == 1
+    assert code == 4
 
 
 def test_ticket_comment_exits_1_on_a_server_error(

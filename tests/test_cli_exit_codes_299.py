@@ -1,6 +1,7 @@
 """Exit codes of ``trac-mcp``'s local file errors and ``ticket-create``,
 and ``trac-convert``'s non-UTF-8 input (Trac /trac_mcp_server #299)."""
 
+import asyncio
 import base64
 import io
 import os
@@ -10,9 +11,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from trac_mcp_server.cli import client as cli
 from trac_mcp_server.cli.convert import EXIT_RUNTIME_ERROR, main
+from trac_mcp_server.config import Config
+from trac_mcp_server.config_schema import ServerConfig
+from trac_mcp_server.core.client import TracClient
+from trac_mcp_server.mcp.server import advertised_specs
+from trac_mcp_server.mcp.tools import (
+    ToolRegistry,
+    build_error_response,
+)
 
 
 def _result(text, *, structured=None, error=False):
@@ -153,6 +163,77 @@ def test_created_number_from_structured_content(
 def test_created_number_from_text(isolated_config, sent, tmp_path):
     rc = _create(tmp_path, _result("Created ticket #42: x"), sent)
     assert rc == cli.EXIT_OK
+
+
+# ---- ticket-create whose create timed out (#334) ----
+
+
+def _timed_out_create(monkeypatch, found):
+    """What the real ``ticket_create`` tool answers when the create times
+    out and the look-up for the ticket then gives ``found``."""
+    client = TracClient(
+        Config(
+            trac_url="http://trac.invalid/env",
+            username="u",
+            password="p",
+            write_gate=False,
+        )
+    )
+
+    def time_out(*args):
+        raise requests.exceptions.Timeout("read timed out")
+
+    monkeypatch.setattr(client, "_rpc_request", time_out)
+    monkeypatch.setattr(
+        client, "_find_recently_created_ticket", lambda *args: found
+    )
+    registry = ToolRegistry(advertised_specs(ServerConfig(), []))
+    return asyncio.run(
+        registry.call_tool(
+            "ticket_create",
+            {"summary": "S", "description": "text"},
+            client,
+        )
+    )
+
+
+def test_timed_out_create_that_landed_is_exit_4(
+    isolated_config, sent, tmp_path, monkeypatch, capsys
+):
+    result = _timed_out_create(monkeypatch, 77)
+    rc = _create(tmp_path, result, sent)
+    assert rc == cli.EXIT_STORED_INCOMPLETE
+    err = capsys.readouterr().err
+    assert result.content[0].text in err
+    assert (
+        "trac-mcp: the ticket WAS created as #77, though the create "
+        "timed out; do not retry (exit 4)" in err
+    )
+
+
+def test_timed_out_create_without_a_number_is_exit_4(
+    isolated_config, sent, tmp_path, capsys
+):
+    result = build_error_response(
+        "timeout_ticket_created", "timed out", "Do NOT retry"
+    )
+    rc = _create(tmp_path, result, sent)
+    assert rc == cli.EXIT_STORED_INCOMPLETE
+    assert (
+        "trac-mcp: the ticket WAS created, though the create timed out; "
+        "do not retry (exit 4)" in capsys.readouterr().err
+    )
+
+
+def test_timed_out_create_that_did_not_land_is_exit_1(
+    isolated_config, sent, tmp_path, monkeypatch, capsys
+):
+    result = _timed_out_create(monkeypatch, None)
+    rc = _create(tmp_path, result, sent)
+    assert rc == cli.EXIT_TOOL_ERROR
+    err = capsys.readouterr().err
+    assert "Error (timeout_not_created)" in err
+    assert "WAS created" not in err
 
 
 # ---- CG7: trac-convert on non-UTF-8 input ----

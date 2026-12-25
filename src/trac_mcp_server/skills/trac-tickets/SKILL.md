@@ -71,11 +71,11 @@ The exit code says whether to send again:
 | 1 | the server answered with an error | **read the message, see below** |
 | 2 | wrong usage or a problem with the local file | after fixing the cause |
 | 3 | no connection or no access, nothing stored | after fixing the cause, or with the tool |
-| 4 | stored, but reading it back failed | **no** |
+| 4 | stored, but reading it back failed or the create timed out | **no** |
 | 5 | sent, but no answer came back: it may be stored | **read the ticket or page first** |
 | 6 | only with `--dry-run`: the text could not be checked, nothing stored | your decision |
 
-Exit 1 usually means that nothing was stored: fix the cause and send again. Two messages mean something else. With `timeout_ticket_created` the ticket exists: do not send it again. With `server_error` on a write, the text may be stored: read the ticket first. The same is true when a tool gives these answers.
+Exit 1 usually means that nothing was stored: fix the cause and send again. With `server_error` on a write, the text may be stored: read the ticket first. The same is true when a tool gives this answer. If `ticket-create` exits 4 with `timeout_ticket_created`, the ticket exists and the message names it.
 
 If `trac-mcp` is not installed or cannot connect (it cannot reach a server that runs over stdio), pass the text to the tool with real line breaks, then read it back once.
 

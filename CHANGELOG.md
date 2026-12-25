@@ -57,6 +57,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **`trac-convert --to-wiki` refuses input in which `--from auto` finds no Markdown or TracWiki markup (Trac /trac_mcp_server #338).** It stored such input unconverted and warned only afterwards, and not at all under `-q`.
   - **Scripts**: a script storing plain prose must now pass `--from tracwiki`; without it, it gets exit 3 and nothing is stored.
+- **`trac-mcp ticket-create` exits 4, not 1, when the create timed out but the ticket was created (Trac /trac_mcp_server #334).** Exit 1 means nothing was stored, so a script that retried on it filed a duplicate. The server's message still goes to stderr, followed by a line naming the ticket.
+  - **Tests**: in `tests/test_cli_exit_codes_299.py`, the two exit 4 cases seen failing first.
 - **`trac-convert --to-wiki` refuses a page with a broken link, as `wiki_file_push` does (Trac /trac_mcp_server #318).** It stored the page without the write-time link check.
   - **Scripts**: a script storing a page with a broken link now gets exit 3, and nothing is stored.
   - **Unchecked**: when the check cannot run, or is switched off, the page is stored and a `NOTE:` line says it was not checked, also under `--quiet`.

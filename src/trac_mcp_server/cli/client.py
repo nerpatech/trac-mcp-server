@@ -84,6 +84,8 @@ EXIT_CONNECT_ERROR = (
 # whose new page version could not be read back (Trac /trac_mcp_server
 # #140). Distinct from EXIT_TOOL_ERROR, which means nothing was stored:
 # a caller that retries on 1 must not retry on 4, or it writes twice.
+# Also a ticket-create whose create timed out although the ticket was
+# created (``timeout_ticket_created``, #334).
 EXIT_STORED_INCOMPLETE = 4
 # A write's request was sent and the run then failed without a CliError
 # of its own (Trac /trac_mcp_server #278): no answer came back, or it
@@ -936,6 +938,7 @@ def _attach_target(args: argparse.Namespace) -> tuple[str, dict]:
 
 
 _CREATED_RE = re.compile(r"Created ticket #(\d+)")
+_CREATED_ANYWAY_RE = re.compile(r"created anyway as #(\d+)")
 
 
 def _read_body(
@@ -1288,6 +1291,20 @@ async def _ticket_create(
         # No ticket was created, so there is no number to look for.
         return _report_dry_run(result)
     rc = _report(result)
+    if result.is_error and _result_text(result).lstrip().startswith(
+        "Error (timeout_ticket_created)"
+    ):
+        # The create timed out but the ticket landed (Trac
+        # /trac_mcp_server #334): not 1, which invites a duplicate.
+        m = _CREATED_ANYWAY_RE.search(_result_text(result))
+        number = f" as #{m.group(1)}" if m else ""
+        print(
+            f"trac-mcp: the ticket WAS created{number}, though the "
+            "create timed out; do not retry "
+            f"(exit {EXIT_STORED_INCOMPLETE})",
+            file=sys.stderr,
+        )
+        return EXIT_STORED_INCOMPLETE
     if rc != EXIT_OK:
         return rc
     ticket_id = (result.structured_content or {}).get("ticket_id")
