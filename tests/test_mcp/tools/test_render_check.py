@@ -16,6 +16,7 @@ import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
 
@@ -1314,9 +1315,9 @@ class TestTicketRefsStructured(unittest.TestCase):
 class TestRenderCheckLive:
     """Re-runs ticket #57's own headline scenario -- an InterTrac
     dispatcher link resolving through its redirect -- on a throwaway
-    /trac_test ticket, plus a re-verify of ticket #55 itself, so the checked-in
-    fixtures/mocked shapes can't silently drift from what Trac actually
-    emits (`Rules/testing/RealSubstrateNotMocks`,
+    /trac_test ticket, plus a re-verify of ticket #55 itself, so the
+    checked-in fixtures/mocked shapes can't silently drift from what
+    Trac actually emits (`Rules/testing/RealSubstrateNotMocks`,
     `Rules/testing/LiveAcceptanceIsForwardDiscovery`). Requires
     --run-live and live Trac credentials (see conftest.py / .env).
     """
@@ -1433,8 +1434,11 @@ class TestRenderCheckLive:
         assert '/wiki/GitHub"' not in html, html
 
     def test_wiki_render_check_page_path_against_real_trac(self):
-        """A throwaway /trac_test page linking WikiStart and a page
-        that does not exist. Since #225 deleted `ProjectMilestones`,
+        """A throwaway /trac_test page linking WikiStart twice and a
+        page that does not exist. Trac leaves the second link, a
+        server-relative one, relative in getPageHTML; the first is
+        already absolute there and shows nothing about absolutizing.
+        Since #225 deleted `ProjectMilestones`,
         this row is the live coverage of the page path of
         `wiki_render_check` (getPageHTML render, absolutizing, source
         pairing, `build_verify_warnings`): the old row was the only live
@@ -1442,8 +1446,12 @@ class TestRenderCheckLive:
         client = trac_test_client()
         page = f"Scratch/Ticket365RenderCheck{uuid.uuid4().hex[:8]}"
         missing = "Scratch/Ticket365NoSuchPage"
+        start = f"{urlparse(trac_test_url()).path}/wiki/WikiStart"
         client.put_wiki_page(
-            page, f"See [wiki:WikiStart] and [wiki:{missing}].", "test"
+            page,
+            f"See [wiki:WikiStart], [/{start} the same] and "
+            f"[wiki:{missing}].",
+            "test",
         )
         try:
             result = asyncio.run(
@@ -1471,7 +1479,8 @@ class TestRenderCheckLive:
         assert len(dead) == 1, dead
         assert missing in json.dumps(dead[0]["evidence"]), dead
         html = "".join(s["html"] for s in sections)
-        assert f'href="{trac_test_url()}/wiki/WikiStart"' in html, html
+        link = f'href="{trac_test_url()}/wiki/WikiStart"'
+        assert html.count(link) == 2, html
 
     def test_ticket_115_replication_string_is_flagged(self):
         """The ticket's own seeded defect, pushed through the real
