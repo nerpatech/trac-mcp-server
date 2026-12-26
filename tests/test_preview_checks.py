@@ -1378,6 +1378,126 @@ def test_no_source_falls_back_to_error():
     assert [w["code"] for w in warnings] == ["missing_local_target"]
 
 
+# Ticket #368: an account without WIKI_CREATE gets a missing wiki anchor
+# with no href (Trac 1.6 `_format_link`), so the page name is the text.
+
+_NO_HREF_TRACCLIENT = '<a class="missing wiki">TracClient</a>'
+
+
+def _resolved_anchor(page, text):
+    return f'<a class="wiki" href="http://h/p/wiki/{page}">{text}</a>'
+
+
+def _sourced_warnings(tracwiki, html):
+    return build_warnings(
+        None,
+        tracwiki,
+        extract_facts(f"<p>{html}</p>"),
+        probes={},
+        check_targets=False,
+        source_format="tracwiki",
+    )
+
+
+def test_368_bare_word_without_href_is_incidental():
+    warnings = _sourced_warnings(
+        "Uses TracClient here.", f"Uses {_NO_HREF_TRACCLIENT} here."
+    )
+    assert [w["code"] for w in warnings] == [
+        "incidental_wiki_autolink"
+    ], warnings
+    assert warnings[0]["severity"] == "warning"
+    assert warnings[0]["evidence"]["suggestion"] == "!TracClient"
+
+
+@pytest.mark.parametrize(
+    "tracwiki,text",
+    [
+        ("[[NoSuchPage]]", "NoSuchPage"),
+        ("wiki:NoSuchPage", "wiki:NoSuchPage"),
+    ],
+)
+def test_368_authored_link_without_href_stays_an_error(tracwiki, text):
+    warnings = _sourced_warnings(
+        tracwiki, f'<a class="missing wiki">{text}</a>'
+    )
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+
+
+def test_368_mixed_document_without_href_reports_one_of_each():
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            "[[TracClient]] and TracClient",
+            f"{_NO_HREF_TRACCLIENT} and {_NO_HREF_TRACCLIENT}",
+        )
+    ]
+    assert sorted(codes) == [
+        "incidental_wiki_autolink",
+        "missing_local_target",
+    ], codes
+
+
+def test_368_non_autolinkable_name_without_href_stays_an_error():
+    warnings = _sourced_warnings(
+        "See [[Page]]. The Page is missing.",
+        'See <a class="missing wiki">Page</a>. The Page is missing.',
+    )
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+
+
+@pytest.mark.parametrize("page", ["TracClient", "Foo/TracClient"])
+def test_368_resolved_word_keeps_an_authored_dead_link_an_error(page):
+    """The bare word resolved, so the missing anchor reading the same
+    was authored: Trac renders every bare word of a document alike."""
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            "[wiki:DeadPage TracClient] and TracClient",
+            f"{_NO_HREF_TRACCLIENT} and "
+            f"{_resolved_anchor(page, 'TracClient')}",
+        )
+    ]
+    assert codes == ["missing_local_target"], codes
+
+
+def test_368_forbidden_word_keeps_an_authored_dead_link_an_error():
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            "[wiki:DeadPage TracClient] and TracClient",
+            f"{_NO_HREF_TRACCLIENT} and "
+            '<a class="forbidden wiki" '
+            'title="no permission to view this wiki page">TracClient</a>',
+        )
+    ]
+    assert "missing_local_target" in codes, codes
+    assert "incidental_wiki_autolink" not in codes, codes
+
+
+def test_368_label_on_another_page_does_not_hold_back_the_downgrade():
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            "[wiki:Other TracClient] and TracClient",
+            f"{_resolved_anchor('Other', 'TracClient')} and "
+            f"{_NO_HREF_TRACCLIENT}",
+        )
+    ]
+    assert codes == ["incidental_wiki_autolink"], codes
+
+
+def test_368_no_source_without_href_stays_an_error():
+    warnings = _sourced_warnings("", _NO_HREF_TRACCLIENT)
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+
+
 @pytest.mark.parametrize(
     "name",
     [

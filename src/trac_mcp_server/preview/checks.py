@@ -709,17 +709,42 @@ def _autolinked_page_name(anchor: Any) -> str | None:
     and the name must be one Trac would auto-link at all. The third
     gate, whether it actually occurs bare in the source, is the
     caller's.
+
+    Without an href (ticket #368: Trac gives a missing page none when
+    the account lacks WIKI_CREATE) the text is the only name there is,
+    so the first gate cannot be applied.
     """
-    if not anchor.href or "wiki" not in anchor.classes:
+    if "wiki" not in anchor.classes:
         return None
-    page = _wiki_href_page(anchor.href)
-    if page is None:
-        return None
-    if anchor.text.replace(_ZERO_WIDTH_ICON, "") != page:
-        return None
+    text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
+    if anchor.href is None:
+        page = text
+    else:
+        page = _wiki_href_page(anchor.href)
+        if text != page:
+            return None
     if not _is_autolink_page_name(page):
         return None
     return page
+
+
+def _resolved_wiki_names(anchors) -> set[str]:
+    """Each text a wiki anchor shows for a page it resolved (or may not
+    view, which has no href): the text is the href's page, or the last
+    part of it, since a bare word can resolve higher or beside."""
+    names = set()
+    for anchor in anchors:
+        if "wiki" not in anchor.classes or "missing" in anchor.classes:
+            continue
+        text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
+        if anchor.href is not None:
+            page = _wiki_href_page(anchor.href)
+            if page is None or not (
+                page == text or page.endswith(f"/{text}")
+            ):
+                continue
+        names.add(text)
+    return names
 
 
 # A BARE attachment reference in source (ticket #113): `attachment:FILE`
@@ -884,6 +909,12 @@ def _check_missing_local_target(
     one-test form downgrades a genuinely dead link. The shape gate in
     `_autolinked_page_name` is what keeps that row an error.
 
+    WITHOUT AN HREF (ticket #368) a label cannot be told from the
+    target: `[wiki:DeadPage TracClient]` reads like the word
+    `TracClient`. Trac renders every bare word of a document alike, so
+    where the same render shows that word resolved (or forbidden), the
+    href-less missing anchor was authored and stays an error.
+
     COUNTING, not a boolean, so a mixed document reports both. A
     document carrying `[[TracClient]]` AND the prose word `TracClient`
     renders two identical anchors; a boolean answers "yes, it occurs
@@ -969,6 +1000,7 @@ def _check_missing_local_target(
         if attachment_names and tracwiki
         else 0
     )
+    resolved = _resolved_wiki_names(facts.anchors)
     warnings = []
     for anchor in facts.anchors:
         if "missing" not in anchor.classes:
@@ -977,6 +1009,8 @@ def _check_missing_local_target(
             attachment_budget -= 1
             continue
         page = _autolinked_page_name(anchor)
+        if anchor.href is None and page in resolved:
+            page = None
         if page is not None and budget.get(page, 0) > 0:
             budget[page] -= 1
             warnings.append(

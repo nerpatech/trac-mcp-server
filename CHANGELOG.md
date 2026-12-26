@@ -72,6 +72,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **An ordinary CamelCase word no longer refuses a write for an account without `WIKI_CREATE` (Trac /trac_mcp_server #368).** Trac gives such an account's link to a missing page no `href`, so the word was reported as `missing_local_target`. It is now the warning `incidental_wiki_autolink`, as for other accounts. A link somebody wrote to a missing page is still refused.
+  - **Tests**: `tests/test_preview_checks.py`, three of the new ones seen failing first.
 - **The link checks say when a missing Trac permission is the reason (Trac /trac_mcp_server #361).** This concerns accounts without `WIKI_VIEW` or `TICKET_VIEW`; which writes are refused does not change.
   - **Without `WIKI_VIEW`, on a write**: the `UNCHECKED` note names the permission and says that it holds for every write by the account. It read like a passing fault.
   - **Without `TICKET_VIEW`**: the refusal of a `#N`, `ticket:N` or `attachment:` link says that the target may exist and be hidden from this account, and how to keep the link. It said only that it does not exist. `source:`, `export:`, `changeset:` and `log:` links, which Trac also marks missing when hidden, are treated alike.
