@@ -315,6 +315,7 @@ async def test_take_writes_the_file(holds, caplog):
     data = result.structured_content
     assert not result.is_error
     assert data == {
+        "message": text_of(result),
         "id": data["id"],
         "holder": "t1 s1 m1",
         "reason": "batch of writes",
@@ -448,6 +449,7 @@ async def test_the_cut_to_ten_minutes(notice):
     assert data["expires"] == NOW + 600
     assert "limited to 10 minutes" in text_of(result)
     assert "restart is announced" in text_of(result)
+    assert data["message"] == text_of(result)
     data = (await take(minutes=10)).structured_content
     assert (data["limited"], data["minutes"]) == (False, 10)
 

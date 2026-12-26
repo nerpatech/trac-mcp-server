@@ -3763,9 +3763,10 @@ On its own page Trac titles a ticket's links to its own comments and description
 }
 ```
 
-**Structured JSON Output:** `limited` says that `minutes`, the time granted, is less than asked for.
+**Structured JSON Output:** `limited` says that `minutes`, the time granted, is less than asked for. `message` repeats the text, with the reason, for clients that show only the structured output.
 ```json
 {
+  "message": "Hold f83a47b5 taken for #12, session a1b2, workstation until 2027-01-15T08:10:00Z (10 minutes): batch update of 40 tickets\nRelease it with restart_hold_release when the work is done.\nIt was limited to 10 minutes because a restart is announced.",
   "id": "f83a47b5",
   "holder": "#12, session a1b2, workstation",
   "reason": "batch update of 40 tickets",

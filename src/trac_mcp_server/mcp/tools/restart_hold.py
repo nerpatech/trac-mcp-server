@@ -106,6 +106,9 @@ async def _handle_take(
     return _result(
         text,
         {
+            # A client may show only this dict, so it says why the hold
+            # was limited too.
+            "message": text,
             "id": hold.id,
             "holder": hold.holder,
             "reason": hold.reason,
