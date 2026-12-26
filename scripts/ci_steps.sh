@@ -50,9 +50,16 @@ steps_init() {
         echo "$STEPS_PROG: cannot create a temp directory: fix the environment" >&2
         exit "$STEPS_CODE"
     fi
-    trap '_steps_stop; rm -rf "$STEPS_DIR" || true' EXIT
-    trap '_steps_interrupted grace' INT
-    trap _steps_interrupted TERM HUP PIPE
+    # A forked step has these traps until it sets its own, and a signal to
+    # the process group can reach it there: only the script's own process
+    # may stop steps or remove the temp directory. Read BASHPID by an
+    # assignment: inside [ ], bash 5.2 can give a forked step the parent's.
+    STEPS_PID="$BASHPID"
+    trap 'STEPS_ME=$BASHPID; if [ "$STEPS_ME" = "$STEPS_PID" ]; then _steps_stop; rm -rf "$STEPS_DIR" || true; fi' EXIT
+    trap '_steps_interrupted 2 grace' INT
+    trap '_steps_interrupted 15' TERM
+    trap '_steps_interrupted 1' HUP
+    trap '_steps_interrupted 13' PIPE
 }
 
 # The pids of the tree under $1, children before their parent.
@@ -126,6 +133,11 @@ _steps_stop() {
     local stage pid
     for stage in "INT $STEPS_INT_WAIT" "TERM $STEPS_TERM_WAIT" "KILL $STEPS_TERM_WAIT"; do
         _steps_collect
+        # Or bash reports each killed job on stderr, at a moment of its own.
+        # STEPS_LEFT still holds their pids.
+        if [ "${stage% *}" = KILL ]; then
+            disown -a || true
+        fi
         for pid in $STEPS_LEFT; do
             kill -s "${stage% *}" "$pid" 2>/dev/null || true
         done
@@ -140,10 +152,16 @@ _steps_stop() {
 # the grace: a Ctrl-C in a terminal has already gone to the whole process
 # group, and a second SIGINT would break into the very cleanup we wait
 # for. If only the script got the signal, the grace runs out and the
-# steps get theirs.
+# steps get theirs. $1 is the signal's number.
 _steps_interrupted() {
+    # In a forked step nothing has started yet: just die of the signal.
+    local me
+    me=$BASHPID
+    if [ "$me" != "$STEPS_PID" ]; then
+        exit $((128 + $1))
+    fi
     trap '' INT TERM HUP PIPE
-    _steps_stop "${1-}"
+    _steps_stop "${2-}"
     echo "$STEPS_PROG: interrupted, this run gives no verdict" >&2 || true
     exit "$STEPS_CODE"
 }
@@ -179,7 +197,9 @@ _step_run() {
     local label="$1" log="$2" rc=0 start="$SECONDS" last signalled=""
     trap 'signalled=1' INT TERM HUP
     shift 2
-    "$@" >"$log" 2>&1 || rc=$?
+    # Braces: bash's own notice of a command that dies of a signal
+    # ("Killed", "Segmentation fault") goes to the log too.
+    { "$@"; } >"$log" 2>&1 || rc=$?
     if [ -n "$signalled" ] || [ -e "$STEPS_DIR/interrupted" ]; then
         return "$rc"
     fi
