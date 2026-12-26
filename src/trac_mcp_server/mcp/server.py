@@ -57,6 +57,7 @@ from ..version import (
     format_server_version,
     release_sha,
 )
+from . import restart
 from .errors import StartupError
 from .http_app import run_http
 from .lifespan import server_lifespan
@@ -70,6 +71,7 @@ from .resources.wiki import (
 from .skills import skills_extension
 from .tools import (
     ALL_SPECS,
+    RESTART_HOLD_SPECS,
     ToolRegistry,
     build_error_response,
     load_permissions_file,
@@ -93,6 +95,10 @@ logger = logging.getLogger(__name__)
 
 _SERVER_VERSION = format_server_version(__version__, release_sha())
 # The ``Server`` itself is built below, after the handlers it takes.
+
+_RESTART_HOLD_NAMES = frozenset(
+    spec.tool.name for spec in RESTART_HOLD_SPECS
+)
 
 # Global instance registry (initialized in lifespan)
 _instances: InstanceRegistry | None = None
@@ -423,7 +429,8 @@ async def handle_call_tool(
     to pick which Trac project's client to use.
 
     A name the registry does not serve is answered ``unknown_tool`` before
-    the instance is resolved.
+    the instance is resolved. A restart-hold tool reaches no Trac, so no
+    instance is resolved for it either.
 
     Annotates whatever comes back with the instance it actually reached, so
     the silent fallback to the server's default is visible from the response
@@ -436,6 +443,16 @@ async def handle_call_tool(
     Returns:
         CallToolResult with tool output content and optional isError flag.
     """
+    result = await _dispatch_tool(name, arguments)
+    # Read after the call, so a notice written while it ran is on it. With
+    # OIDC the text stays parseable, as below for the instance echo.
+    return restart.add_notice(result, text_block=_oidc_cache is None)
+
+
+async def _dispatch_tool(
+    name: str, arguments: dict | None
+) -> types.CallToolResult:
+    """``handle_call_tool`` without the restart notice."""
     args = dict(arguments or {})
     instance = args.pop("instance", None)
     # A tool the registry does not serve (hidden by a filter, or no such
@@ -448,6 +465,12 @@ async def handle_call_tool(
             "unknown_tool",
             f"Unknown tool: {name}",
             "Use list_tools to see available tools.",
+        )
+    if name in _RESTART_HOLD_NAMES:
+        return await registry.call_tool(
+            name,
+            args,
+            None,  # pyright: ignore[reportArgumentType]  # no Trac call
         )
     client: TracClient | None
     try:
@@ -752,7 +775,9 @@ def advertised_specs(
 ) -> list[ToolSpec]:
     """Every tool spec main() serves, with the schema transforms applied:
     the page alias, the ``instance`` parameter (unless OIDC per-user auth
-    is on) and the strict schema, in that order.
+    is on) and the strict schema, in that order. With ``restart_holds_dir``
+    set, the hold tools join before the strict schema: they take no
+    ``instance``.
 
     main() builds its registry from this; tests that hold the advertised
     schemas call it too, so a transform added here reaches them (#313).
@@ -765,6 +790,8 @@ def advertised_specs(
         server_config.transport == "http" and server_config.oidc_rpc_url
     ):
         specs = with_instance_param(specs, declared_names)
+    if server_config.restart_holds_dir:
+        specs = specs + RESTART_HOLD_SPECS
     return with_strict_schema(specs)
 
 
@@ -944,6 +971,20 @@ async def main(config_overrides: dict | None = None):
         server_config.file_access,
         server_config.max_inline_bytes,
     )
+    restart.configure(
+        server_config.restart_holds_dir,
+        server_config.restart_notice_file,
+    )
+    logger.info(
+        "restart_holds_dir=%s, restart_notice_file=%s",
+        server_config.restart_holds_dir,
+        server_config.restart_notice_file,
+    )
+    for warning in restart.startup_warnings(
+        server_config.restart_holds_dir,
+        server_config.restart_notice_file,
+    ):
+        _startup_note(warning, level=logging.WARNING)
 
     # Use lifespan manager for startup validation with config overrides.
     # NOTE: We call set_instances() directly here rather than in the lifespan
@@ -992,6 +1033,7 @@ async def main(config_overrides: dict | None = None):
             set_registry(None)
             set_oidc_cache(None)
             set_file_access("off")
+            restart.configure(None, None)
 
 
 async def _run_stdio(modern: bool = False) -> None:

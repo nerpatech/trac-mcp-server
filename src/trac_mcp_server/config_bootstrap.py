@@ -316,6 +316,12 @@ def bootstrap_server_config(
     it needs. A set value replaces the YAML list; an empty one counts as
     unset.
 
+    ``TRAC_MCP_RESTART_HOLDS_DIR`` and ``TRAC_MCP_RESTART_NOTICE_FILE``
+    (or YAML ``server.restart_holds_dir``/``restart_notice_file``) name
+    absolute paths; an empty or blank value counts as unset. The notice
+    file may not lie inside the holds directory, and the holds directory
+    is refused together with OIDC per-user auth.
+
     ``TRAC_MCP_ALLOWED_HOSTS``/``TRAC_MCP_ALLOWED_ORIGINS`` (comma-separated,
     e.g. ``trac-mcp:8080,trac-mcp:*``) set the DNS-rebinding-protection
     allow-list that is accepted besides loopback and the configured bind
@@ -333,8 +339,9 @@ def bootstrap_server_config(
     Raises:
         ValueError: If a numeric override is out of range, ``transport``
             is neither ``stdio`` nor ``http``, ``file_access`` is neither
-            ``local`` nor ``off``, or an unauthenticated http
-            transport would bind a non-loopback host.
+            ``local`` nor ``off``, a restart path is refused, or an
+            unauthenticated http transport would bind a non-loopback
+            host.
     """
     _load_dotenv_from_cwd()
 
@@ -528,6 +535,14 @@ def bootstrap_server_config(
     # config.yaml only to be silently ignored at runtime.
     identities = load_identities()
 
+    restart_holds_dir, restart_notice_file = _restart_paths(yaml_server)
+    if restart_holds_dir and transport == "http" and oidc_rpc_url:
+        raise ValueError(
+            "restart_holds_dir cannot be used with oidc_rpc_url: the "
+            "hold tools make no Trac call, so the caller's token would "
+            "not have been checked by anyone"
+        )
+
     server_config = ServerConfig(
         transport=transport,
         host=host,
@@ -545,11 +560,46 @@ def bootstrap_server_config(
         file_access=file_access,
         max_inline_bytes=max_inline_bytes,
         identities=identities,
+        restart_holds_dir=restart_holds_dir,
+        restart_notice_file=restart_notice_file,
     )
 
     validate_server_config(server_config)
 
     return server_config
+
+
+def _restart_paths(
+    yaml_server: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """``(restart_holds_dir, restart_notice_file)``, env over YAML, each
+    absolute or None (Trac /trac_mcp_server #367)."""
+    paths: list[str | None] = []
+    for name in ("restart_holds_dir", "restart_notice_file"):
+        value = (
+            os.getenv(f"TRAC_MCP_{name.upper()}", "").strip()
+            or str(yaml_server.get(name) or "").strip()
+        )
+        if value and not os.path.isabs(value):
+            raise ValueError(
+                f"Invalid {name} '{value}': must be an absolute path"
+            )
+        paths.append(value or None)
+    holds, notice = paths
+    if holds and notice:
+        # As written and with links resolved.
+        for resolve in (os.path.normpath, os.path.realpath):
+            directory = resolve(holds)
+            if (
+                os.path.commonpath([directory, resolve(notice)])
+                == directory
+            ):
+                raise ValueError(
+                    f"Invalid restart_notice_file '{notice}': it must "
+                    "not be inside restart_holds_dir, which this server "
+                    "writes"
+                )
+    return holds, notice
 
 
 @dataclass(frozen=True)

@@ -288,6 +288,21 @@ class ServerConfig(BaseModel):
         ),
     )
 
+    restart_holds_dir: str | None = Field(
+        default=None,
+        description=(
+            "Absolute path of a directory this server writes holds "
+            "against a restart to (Trac #367). Unset: no hold tools."
+        ),
+    )
+    restart_notice_file: str | None = Field(
+        default=None,
+        description=(
+            "Absolute path of a file only the operator writes; its "
+            "notice goes into every tool result while valid (Trac #367)."
+        ),
+    )
+
     @field_validator("file_access", mode="before")
     @classmethod
     def _file_access_from_yaml_bool(cls, value: Any) -> Any:

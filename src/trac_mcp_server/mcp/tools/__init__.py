@@ -13,6 +13,7 @@ from .instances import INSTANCE_SPECS, INSTANCE_TOOLS
 from .milestone import MILESTONE_SPECS, MILESTONE_TOOLS
 from .registry import ToolRegistry, ToolSpec, load_permissions_file
 from .render_check import RENDER_CHECK_SPECS, RENDER_CHECK_TOOLS
+from .restart_hold import RESTART_HOLD_SPECS
 from .system import SYSTEM_SPECS, SYSTEM_TOOLS
 from .ticket_admin import TICKET_ADMIN_SPECS, TICKET_ADMIN_TOOLS
 from .ticket_attachment import (
@@ -117,6 +118,8 @@ __all__ = [
     "RENDER_CHECK_SPECS",
     "TIMELINE_SPECS",
     "USER_ACTIVITY_SPECS",
+    # Served only with restart_holds_dir set, so not in ALL_SPECS
+    "RESTART_HOLD_SPECS",
     # Tool lists (backward compat)
     "TICKET_TOOLS",
     "TICKET_READ_TOOLS",
