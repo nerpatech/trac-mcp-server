@@ -210,6 +210,60 @@ class TestRegistryReload:
         assert after.trac_url == OWN_ORIGIN
 
 
+class _RenderingClient:
+    """A client whose ``wiki_to_html`` answers one fixed document."""
+
+    def __init__(self, html):
+        self.html = html
+        self.calls = []
+
+    def wiki_to_html(self, source):
+        self.calls.append(source)
+        return self.html
+
+
+def _link(href):
+    return f'<p><a class="ext-link" href="{href}">x</a></p>'
+
+
+class TestDispatcherUrls:
+    """``dispatcher_urls``: Trac's rendered InterTrac targets, moved to
+    ``trac_test_url()``'s origin."""
+
+    REFS = ("trac_test:#5", "trac_test:ticket:5", "trac_test:wiki:A/B")
+
+    def test_each_ref_keeps_its_rendered_target(self, env):
+        env.setenv("TRAC_TEST_URL", OWN_ORIGIN)
+        base = "http://trac.example.org:8000/trac_test/intertrac/"
+        client = _RenderingClient(
+            _link(base + "%235")
+            + _link(base + "ticket%3A5")
+            + _link(base + "wiki%3AA/B")
+        )
+        assert live_helpers.dispatcher_urls(client, *self.REFS) == [
+            OWN_ORIGIN + "/intertrac/%235",
+            OWN_ORIGIN + "/intertrac/ticket%3A5",
+            OWN_ORIGIN + "/intertrac/wiki%3AA/B",
+        ]
+        assert client.calls == ["\n\n".join(self.REFS)]
+
+    def test_a_ref_rendered_as_plain_text_raises(self, env):
+        client = _RenderingClient(
+            _link(f"{DERIVED}/intertrac/%235") + "<p>other:#5</p>"
+        )
+        with pytest.raises(AssertionError, match="other:#5"):
+            live_helpers.dispatcher_urls(
+                client, "trac_test:#5", "other:#5"
+            )
+
+    def test_a_foreign_instance_href_raises(self, env):
+        client = _RenderingClient(
+            _link("http://trac.example.org:8000/other/intertrac/%235")
+        )
+        with pytest.raises(AssertionError, match="other/intertrac"):
+            live_helpers.dispatcher_urls(client, "other:#5")
+
+
 class TestCleanup:
     """``cleanup``: a live row's teardown that does not hide residue."""
 

@@ -1,6 +1,6 @@
 """Helpers for the live (``--run-live``) rows. Trac /trac_mcp_server #173.
 
-Six things live here so the rows and conftest share one copy:
+Seven things live here so the rows and conftest share one copy:
 
   * ``trac_test_url()`` / ``trac_test_client()`` /
     ``trac_test_registry()``: the destructive-test instance. It is
@@ -8,6 +8,9 @@ Six things live here so the rows and conftest share one copy:
     Trac /trac_mcp_server #203), else ``/trac_test`` on the host and
     port ``TRAC_URL`` names, whatever project or sub-path ``TRAC_URL``
     itself carries.
+  * ``dispatcher_urls``: InterTrac refs as Trac renders them, moved to
+    ``trac_test_url()``'s origin so a live row can probe them
+    (Trac /trac_mcp_server #365).
   * the origin probe (``probe_trac_test``): one XML-RPC question put to
     ``trac_test_url()`` before a live run, answering ``None`` when an
     XML-RPC reply comes back and otherwise one line naming the URL, what
@@ -205,6 +208,40 @@ class _PinnedTestRegistry(InstanceRegistry):
         with self._lock:
             # The reload built a fresh dict; no loader state is shared.
             self._declared[self._pinned.name] = self._pinned
+
+
+def dispatcher_urls(client: TracClient, *refs: str) -> list[str]:
+    """The ``/intertrac/`` URL of each ref, on ``trac_test_url()``.
+
+    Renders the refs (``trac_test:#5``, ``trac_test:wiki:Foo``) in one
+    ``wiki_to_html`` call, one per paragraph, so Trac's own rendering of
+    the short link and realm form stays under test. Only the target
+    Trac wrote is kept, percent-encoding as rendered; the origin is
+    swapped for ``trac_test_url()``'s. The stage's ``trac_test`` prefix
+    names another origin, which answers 308 to ``trac_test_url()``, and
+    the probe refuses a redirect off the href's origin by design (Trac
+    /trac_mcp_server #267).
+
+    Raises ``AssertionError`` when the number of InterTrac hrefs is not
+    ``len(refs)`` or one is not on ``/trac_test/intertrac/``.
+    """
+    rendered = client.wiki_to_html("\n\n".join(refs))
+    hrefs = [
+        href
+        for href in lxml_html.fromstring(rendered).xpath("//a/@href")
+        if "/intertrac/" in href
+    ]
+    shape = f"{TEST_INSTANCE}/intertrac/"
+    paths = [urlparse(href).path for href in hrefs]
+    if len(paths) != len(refs) or not all(
+        path.startswith(shape) and path != shape for path in paths
+    ):
+        raise AssertionError(
+            f"expected one {shape} link for each of {refs!r}, got: "
+            f"{rendered}"
+        )
+    base = trac_test_url()
+    return [f"{base}/intertrac/{path[len(shape) :]}" for path in paths]
 
 
 # ---------------------------------------------------------------------
@@ -564,8 +601,10 @@ STALE_PAGE_PREFIXES = (
     "Scratch/Ticket211HtmlLive",
     "Scratch/Ticket219HtmlHrefLive",
     "Scratch/Ticket272CreateOnly",
+    "Scratch/Ticket365",
 )
-# Summary of the throwaway ticket the ticket-attachment row creates.
+# Exact summary of the throwaway tickets the ticket-attachment row and
+# the #365 rows create.
 STALE_TICKET_SUMMARY = "Ticket173AttachmentLive"
 # Fixed names of the pre-#173 rows. Two of them match a prefix above
 # (the old conventions probe pages); they are not this branch's to
