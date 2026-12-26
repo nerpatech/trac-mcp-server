@@ -1426,11 +1426,27 @@ def test_368_bare_word_without_href_is_incidental():
         "[x] done\nTracClient",
         "TracClient has [wiki:Other a page]",
         "[wiki:Other a page] describes TracClient",
+        "[wiki:Other the Trac Client page] describes TracClient",
     ],
 )
 def test_368_word_outside_all_brackets_is_incidental(tracwiki):
     codes = _codes_for(tracwiki, _NO_HREF_TRACCLIENT)
     assert codes == ["incidental_wiki_autolink"], codes
+
+
+@pytest.mark.parametrize(
+    "tracwiki",
+    [
+        "[wiki:A a] uses TracClient, see [wiki:B b]",
+        "See [wiki:TracClientSetup setup]. TracClient is a class.",
+    ],
+    ids=["between-two-links", "inside-a-longer-name"],
+)
+def test_368_accepted_limit_keeps_the_word_refused(tracwiki):
+    """Not in brackets of its own, yet still an error: telling these
+    apart means reading Trac's link grammar, which let dead links by."""
+    codes = _codes_for(tracwiki, _NO_HREF_TRACCLIENT)
+    assert codes == ["missing_local_target"], codes
 
 
 @pytest.mark.parametrize(

@@ -728,17 +728,19 @@ def _autolinked_page_name(anchor: Any) -> str | None:
     return page
 
 
-_NOT_NAME_CHAR_RE = re.compile(r"[^A-Za-z/\n]+")
+_NOT_NAME_CHAR_RE = re.compile(r"[^A-Za-z/ \n]+")
 
 # Each look-up reads the whole bracketed text, so they are bounded.
 _MAX_BRACKET_LOOKUPS = 200
 
 
 def _bracketed_text(tracwiki: str) -> str:
-    """What stands in brackets: each line from its first ``[`` to its
-    last ``]``, reduced to letters and ``/`` so that markup inside a word
-    does not hide it. Read from the raw source, code included, since Trac
-    renders some of what `blank_code_fences` blanks."""
+    """What may stand in brackets: each line from its first ``[`` to its
+    last ``]``, text between two links included, since a ``]`` in a
+    quoted target does not end a link. Reduced to letters, ``/`` and
+    spaces so that markup inside a word does not hide it. Read from the
+    raw source, code included, since Trac renders some of what
+    `blank_code_fences` blanks."""
     slices = []
     for line in tracwiki.split("\n"):
         start = line.find("[")
@@ -927,9 +929,10 @@ def _check_missing_local_target(
 
     WITHOUT AN HREF (ticket #368) a link's label cannot be told from the
     word, but a link can display X only from inside its brackets. So X
-    anywhere in brackets, code and escaped links included, keeps every
+    anywhere between the first `[` and the last `]` of a line, code,
+    escaped links and longer names holding X included, keeps every
     href-less anchor of X an error. That also refuses an ordinary word
-    mentioned in brackets elsewhere, as before #368; `!X` avoids it.
+    mentioned there, as before #368; `!X` avoids it.
 
     NO SOURCE MEANS NO DOWNGRADE. `build_verify_warnings` passes
     `tracwiki=""` when `render_check` could not pair a source with the
