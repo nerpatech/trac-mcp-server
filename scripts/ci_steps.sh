@@ -126,6 +126,11 @@ _steps_stop() {
     local stage pid
     for stage in "INT $STEPS_INT_WAIT" "TERM $STEPS_TERM_WAIT" "KILL $STEPS_TERM_WAIT"; do
         _steps_collect
+        # Or bash reports each killed job on stderr, at a moment of its own.
+        # STEPS_LEFT still holds their pids.
+        if [ "${stage% *}" = KILL ]; then
+            disown -a || true
+        fi
         for pid in $STEPS_LEFT; do
             kill -s "${stage% *}" "$pid" 2>/dev/null || true
         done
@@ -179,7 +184,9 @@ _step_run() {
     local label="$1" log="$2" rc=0 start="$SECONDS" last signalled=""
     trap 'signalled=1' INT TERM HUP
     shift 2
-    "$@" >"$log" 2>&1 || rc=$?
+    # Braces: bash's own notice of a command that dies of a signal
+    # ("Killed", "Segmentation fault") goes to the log too.
+    { "$@"; } >"$log" 2>&1 || rc=$?
     if [ -n "$signalled" ] || [ -e "$STEPS_DIR/interrupted" ]; then
         return "$rc"
     fi

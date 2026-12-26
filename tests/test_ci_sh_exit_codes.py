@@ -410,9 +410,11 @@ def _interrupt(tmp_path, env, signum, pidfiles, group=False):
     assert proc.returncode == 2, (out, err)
     assert left == [], "a process survived"
     assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
-    assert err.splitlines()[-1] == (
+    # The one line: bash's own "Killed" notice for a step came before or
+    # after it by chance.
+    assert err.splitlines() == [
         "ci.sh: interrupted, this run gives no verdict"
-    )
+    ]
     assert "=== All checks passed ===" not in out
     assert "FAIL " not in out
 
