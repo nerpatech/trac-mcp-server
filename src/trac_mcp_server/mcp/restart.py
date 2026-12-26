@@ -233,8 +233,12 @@ def add_notice(
 
 
 def _directory() -> str:
+    """The holds directory; ``OSError`` if it cannot be used, so that it
+    never reads as holding nothing."""
     if _holds_dir is None:
         raise OSError(errno.ENOENT, "no holds directory is configured")
+    # Fails when it is missing or lacks search permission.
+    os.stat(os.path.join(_holds_dir, "."))
     return _holds_dir
 
 
@@ -331,6 +335,7 @@ def take_hold(
 ) -> tuple[Hold, int]:
     """A new hold and the minutes granted. The caller has checked the
     arguments. Synchronous, so two takes cannot interleave."""
+    _directory()
     now = _now()
     notice = current_notice()
     if notice is not None and notice.hold_before is not None:

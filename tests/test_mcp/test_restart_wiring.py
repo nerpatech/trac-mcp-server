@@ -5,6 +5,7 @@ import importlib.util
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -14,8 +15,12 @@ import pytest
 from trac_mcp_server.cli.client import _instance_line, _result_text
 from trac_mcp_server.config import Config
 from trac_mcp_server.config_schema import ServerConfig
-from trac_mcp_server.instances import InstanceRegistry, current_request
-from trac_mcp_server.mcp import restart
+from trac_mcp_server.instances import (
+    Identity,
+    InstanceRegistry,
+    current_request,
+)
+from trac_mcp_server.mcp import http_app, restart
 from trac_mcp_server.mcp import server as server_module
 from trac_mcp_server.mcp.tools import ALL_SPECS
 
@@ -279,6 +284,73 @@ async def test_two_sessions_over_http(holds, notice):
     ]
     for result in (seen, again):
         assert texts(result)[-1] == "[notice: deploy soon]"
+
+
+# --- the caller's identity (#268) -------------------------------------
+
+
+def _hold_calls(hold_id):
+    return [
+        ("restart_hold_take", TAKE),
+        ("restart_hold_release", {"id": hold_id}),
+        ("restart_hold_list", {}),
+    ]
+
+
+def _assert_refused(results, holds, hold_id):
+    for result in results:
+        assert result.is_error
+        assert texts(result)[0].startswith("Error (permission_denied)")
+    assert [p.name for p in holds.iterdir()] == [f"{hold_id}.hold"]
+
+
+async def test_no_hold_tool_without_the_http_request(holds):
+    with served(on(holds)):
+        hold_id = restart.take_hold(5, "r", "h")[0].id
+        call = server_module._in_request_context(
+            server_module._on_call_tool
+        )
+        results = [
+            await call(
+                SimpleNamespace(request=None, lifespan_context={}),
+                types.CallToolRequestParams(name=name, arguments=args),
+            )
+            for name, args in _hold_calls(hold_id)
+        ]
+    _assert_refused(results, holds, hold_id)
+
+
+class _PassThrough:
+    def __init__(self, app, token=None, identities=None):
+        self._app = app
+
+    async def __call__(self, scope, receive, send):
+        await self._app(scope, receive, send)
+
+
+async def test_no_hold_tool_for_an_unmarked_request(holds, monkeypatch):
+    monkeypatch.setattr(http_app, "BearerAuthMiddleware", _PassThrough)
+    port = free_port()
+    config = on(
+        holds,
+        transport="http",
+        port=port,
+        identities={
+            "token-alice": Identity(
+                name="alice", username="alice-u", password="a"
+            )
+        },
+    )
+    with served(config), running_app(config):
+        hold_id = restart.take_hold(5, "r", "h")[0].id
+        async with _client_session(
+            f"http://127.0.0.1:{port}", None
+        ) as session:
+            results = [
+                await session.call_tool(name, args)
+                for name, args in _hold_calls(hold_id)
+            ]
+    _assert_refused(results, holds, hold_id)
 
 
 # --- main() -----------------------------------------------------------

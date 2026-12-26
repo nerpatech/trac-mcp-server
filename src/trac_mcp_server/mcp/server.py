@@ -467,6 +467,13 @@ async def _dispatch_tool(
             "Use list_tools to see available tools.",
         )
     if name in _RESTART_HOLD_NAMES:
+        # No client to resolve, but the caller is still checked (#268).
+        try:
+            _caller_identity()
+        except IdentityRequiredError as e:
+            return build_error_response(
+                "permission_denied", str(e), IDENTITY_REQUIRED_ACTION
+            )
         return await registry.call_tool(
             name,
             args,

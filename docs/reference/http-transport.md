@@ -288,7 +288,7 @@ Each takes an absolute path. A relative path, or a notice file inside the holds 
 - The **holds directory** is written by the account the server runs as.
 - The **notice file and its directory** must **not** be writable by that account. A symlink planted there would redirect a privileged program that writes the notice.
 
-The server creates neither directory. At startup it logs a warning, and starts anyway, when the holds directory is missing or not writable, or when the notice file or its directory is writable by the server. An absent notice file is normal.
+The server creates neither directory. At startup it logs a warning, and starts anyway, when the holds directory is missing or not writable, or when the notice file or its directory is writable by the server. An absent notice file is normal. While the holds directory is missing or the server lacks permission to list or search it, the hold tools answer `server_error` rather than report no holds.
 
 ### File formats
 
@@ -336,13 +336,13 @@ With [OIDC per-user auth](#oidc-per-user-auth) the notice is only in `structured
 ### For a deploy script
 
 - Write the notice to a temporary name in the same directory, then rename it over the notice file, so the server never reads half a file.
-- Set `ends` well past the longest wait: an expired notice also lifts the refusal of new holds.
+- Set `ends` well past the longest wait, that is, later than the longest hold still possible (60 minutes) plus the restart: an expired notice also lifts the refusal of new holds.
 - Read the holds directory 2 seconds after `hold_before`, because a hold accepted just before that time can appear a moment later.
 - Read only regular files named `<8 hex>.hold`, not symlinks. Skip dot-files (holds being written) and holds past `expires`.
 - Treat `holder` and `reason` as untrusted: strip control characters before printing them.
 - The server's account can change the holds directory while the script reads it, so read it from an unprivileged account.
 
-Write a notice that stops new holds in 10 minutes and ends in an hour:
+Write a notice that stops new holds in 10 minutes and ends in two hours:
 
 ```sh
 #!/bin/sh
@@ -353,7 +353,7 @@ now=$(date +%s)
 tmp="$(dirname "$notice")/.notice.$$"
 printf 'text=%s\nends=%s\nhold_before=%s\n' \
     'A new release is being deployed' \
-    "$((now + 3600))" "$((now + 600))" > "$tmp"
+    "$((now + 7200))" "$((now + 600))" > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" "$notice"
 ```

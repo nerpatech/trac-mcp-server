@@ -526,17 +526,53 @@ async def test_a_failed_write_leaves_nothing(holds):
     assert os.listdir(holds) == []
 
 
-@pytest.mark.parametrize("tool", ["take", "list"])
+async def use(tool, hold_id):
+    if tool == "take":
+        return await take()
+    if tool == "release":
+        return await call("restart_hold_release", id=hold_id)
+    return await call("restart_hold_list")
+
+
+TOOLS = ["take", "list", "release"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
 async def test_a_missing_directory_is_a_server_error(
     tmp_path, notice, tool
 ):
     restart.configure(str(tmp_path / "gone"), str(notice))
-    result = await (
-        take() if tool == "take" else call("restart_hold_list")
-    )
+    result = await use(tool, "0123abcd")
     assert error_type(result) == "server_error"
     assert "No such file or directory" in text_of(result)
     assert not (tmp_path / "gone").exists()
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX permissions that apply to this user",
+)
+@pytest.mark.parametrize("tool", TOOLS)
+async def test_a_directory_without_search_permission_is_a_server_error(
+    holds, tool
+):
+    hold_id = (await take()).structured_content["id"]
+    holds.chmod(0o444)
+    try:
+        result = await use(tool, hold_id)
+    finally:
+        holds.chmod(0o755)
+    assert error_type(result) == "server_error"
+    assert "Permission denied" in text_of(result)
+    assert os.listdir(holds) == [f"{hold_id}.hold"]
+
+
+async def test_an_unusable_directory_is_checked_before_the_notice(
+    tmp_path, notice
+):
+    write_notice(notice, extra=f"hold_before={NOW}\n")
+    restart.configure(str(tmp_path / "gone"), str(notice))
+    assert error_type(await take()) == "server_error"
 
 
 GOOD = f"expires={NOW + 60}\ntaken={NOW}\nholder=h\nreason=r\n"
