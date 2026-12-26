@@ -5,10 +5,15 @@ Only a POST in an open session may be large, ``initialize`` excepted,
 and, with ``server.modern_protocol`` on, a POST whose headers name
 2026-07-28 and a method (``Mcp-Method``) (#344): the SDK serves that one without a session and holds
 nothing of it between requests, so none of what follows applies to it.
-Two loops of the SDK hold a session's last item until the next one
-arrives: the read loop its last message, the answer router its last
-answer. So after a large request or answer this server sends a ping
-itself, which passes through both.
+
+A session holds its ``initialize`` params for life, so one with too many
+JSON items is refused. Two loops of the SDK hold a session's last item
+until the next one arrives: the read loop its last message, with that
+message's HTTP request and all its headers, the answer router its last
+answer. So this server sends a ping itself, which passes through both,
+after a large or dense request, one with many or long headers or a long
+query string (the ``initialize`` that opens a session included), or a
+large answer.
 
 For the ping to follow the answer, the SDK is not told that a client
 left, and it then finishes each request: on the answer, on
@@ -20,6 +25,7 @@ import json
 import logging
 import uuid
 from functools import partial
+from typing import Any
 
 import anyio
 
@@ -51,6 +57,15 @@ logger = logging.getLogger(__name__)
 # This low because parsed JSON can take over 20 times its wire size.
 _SMALL_BODY_LIMIT = 16 * 1024
 _RELEASE_TIMEOUT = 5.0
+# ``initialize`` params are held for life, and no client needs many.
+_MAX_INITIALIZE_ITEMS = 256
+# Over any of these, what an idle session would hold is worth a ping:
+# the body, its JSON items once parsed, or its headers and query string.
+_RELEASE_BODY_SIZE = 4 * 1024
+_RELEASE_ITEMS = 64
+_RELEASE_HEADERS = 64
+# h11 limits only a header block it has to wait for.
+_RELEASE_HEADER_SIZE = 8 * 1024
 
 
 def request_body_limit(max_inline_bytes: int) -> int:
@@ -63,6 +78,71 @@ def request_body_limit(max_inline_bytes: int) -> int:
     return max(
         DEFAULT_MAX_REQUEST_BODY_SIZE,
         3 * max_inline_bytes + 1024 * 1024,
+    )
+
+
+def _items(body: bytes) -> int:
+    """At least the number of containers and entries in the JSON
+    ``body``, without parsing it: these bytes cannot be escaped, and
+    inside a string they only over-count."""
+    return body.count(b"{") + body.count(b"[") + body.count(b",")
+
+
+def _count_items(message: dict[str, Any]) -> int:
+    """The containers of ``message`` and the commas between their
+    entries, whatever is in its strings."""
+    count = 0
+    pending: list[Any] = [message]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            value = value.values()
+        elif not isinstance(value, list):
+            continue
+        count += max(len(value), 1)
+        pending.extend(value)
+    return count
+
+
+def _header_size(scope: Scope) -> int:
+    """The bytes of the headers and the query string."""
+    return len(scope.get("query_string", b"")) + sum(
+        len(name) + len(value) for name, value in scope["headers"]
+    )
+
+
+def _needs_release(scope: Scope, body: bytes) -> bool:
+    return (
+        len(body) > _RELEASE_BODY_SIZE
+        or len(scope["headers"]) > _RELEASE_HEADERS
+        or _header_size(scope) > _RELEASE_HEADER_SIZE
+        or _items(body) > _RELEASE_ITEMS
+    )
+
+
+def _too_dense(body: bytes, message: dict[str, Any]) -> bool:
+    """Whether ``message``, parsed from ``body``, is an ``initialize``
+    to refuse; logs the refusal."""
+    # The byte count is cheap and never under the real one.
+    if (
+        not _is_initialize(message)
+        or _items(body) <= _MAX_INITIALIZE_ITEMS
+    ):
+        return False
+    count = _count_items(message)
+    if count <= _MAX_INITIALIZE_ITEMS:
+        return False
+    logger.warning(
+        "Refusing an initialize with %d JSON items; the limit is %d",
+        count,
+        _MAX_INITIALIZE_ITEMS,
+    )
+    return True
+
+
+def _dense_refusal() -> Response:
+    return Response(
+        "initialize has too many JSON items", status_code=413
     )
 
 
@@ -86,7 +166,8 @@ class BodyLimiter:
     async def handle(
         self, scope: Scope, receive: Receive, send: Send
     ) -> None:
-        """A body over its limit is 413.
+        """A body over its limit, or a dense ``initialize`` for a
+        session, is 413.
 
         Outside ``handle_http``, which reads the body itself for some
         requests. Call this behind authentication.
@@ -123,9 +204,54 @@ class BodyLimiter:
             if scope["method"] == "POST":
                 app = partial(self._handle_in_session, session_id)
                 limit = self._max_body_size
+        elif scope["method"] == "POST":
+            app = self._handle_opening
         await RequestBodyLimitMiddleware(app, limit)(
             scope, receive, send
         )
+
+    async def _handle_opening(
+        self, scope: Scope, receive: Receive, send: Send
+    ) -> None:
+        """A POST without a session, which ``initialize`` opens one
+        with."""
+        first = await receive()
+        body = first.get("body", b"")
+        if _too_dense(body, _parse_object(body)):
+            await _dense_refusal()(scope, receive, send)
+            return
+        release = _needs_release(scope, body)
+        pending = [first]
+        del first, body
+        opened = None
+
+        async def replay() -> Message:
+            return pending.pop() if pending else await receive()
+
+        async def watching_send(message: Message) -> None:
+            nonlocal opened
+            if (
+                message["type"] == "http.response.start"
+                and message["status"] < 400
+            ):
+                headers = Headers(raw=message["headers"])
+                opened = headers.get("mcp-session-id")
+            await send(message)
+
+        try:
+            await handle_http(
+                self._session_manager,
+                scope,
+                replay,
+                watching_send,
+                modern=self._modern,
+            )
+        finally:
+            if opened is not None and release:
+                pending.clear()
+                await _release_last_message(
+                    self._session_manager, scope, opened
+                )
 
     async def _handle_in_session(
         self,
@@ -146,6 +272,10 @@ class BodyLimiter:
             )
             await response(scope, receive, send)
             return
+        if _too_dense(body, message):
+            await _dense_refusal()(scope, receive, send)
+            return
+        release = _needs_release(scope, body)
         key = None
         if "method" in message and "id" in message:
             key = (session_id, hash(str(message["id"])))
@@ -204,10 +334,10 @@ class BodyLimiter:
             )
         finally:
             free_id()
-            if large or answered > _SMALL_BODY_LIMIT:
+            if release or answered > _SMALL_BODY_LIMIT:
                 pending.clear()
                 await _release_last_message(
-                    self._session_manager, scope
+                    self._session_manager, scope, session_id
                 )
 
 
@@ -253,11 +383,28 @@ def _without_body_headers(scope: Scope) -> list[tuple[bytes, bytes]]:
     ]
 
 
+def _release_headers(session_id: str) -> list[tuple[bytes, bytes]]:
+    """The ping's own headers, which the session holds until its next
+    message: nothing the client sent. ``build_http_app`` always allows
+    ``127.0.0.1:*``, and the request itself has passed that check."""
+    return [
+        (b"host", b"127.0.0.1:0"),
+        (b"mcp-session-id", session_id.encode("latin-1")),
+        (b"content-type", b"application/json"),
+        (b"accept", b"application/json, text/event-stream"),
+    ]
+
+
 async def _release_last_message(
-    session_manager: StreamableHTTPSessionManager, scope: Scope
+    session_manager: StreamableHTTPSessionManager,
+    scope: Scope,
+    session_id: str,
 ) -> None:
     """Ping the session, so that its read and answer loops drop what they
     hold. The response is discarded."""
+    # The client may have deleted it by now.
+    if session_id not in session_manager._server_instances:
+        return
     # The id keys the response stream, so it must differ from every id
     # in flight.
     ping = json.dumps(
@@ -267,7 +414,7 @@ async def _release_last_message(
             "method": "ping",
         }
     ).encode()
-    headers = _without_body_headers(scope)
+    headers = _release_headers(session_id)
     headers.append((b"content-length", str(len(ping)).encode()))
     pending: list[Message] = [
         {"type": "http.request", "body": ping, "more_body": False}
@@ -286,7 +433,8 @@ async def _release_last_message(
         with anyio.fail_after(_RELEASE_TIMEOUT):
             await handle_http(
                 session_manager,
-                {**scope, "headers": headers},
+                # The query string is as large as the client likes.
+                {**scope, "headers": headers, "query_string": b""},
                 receive,
                 discard,
             )
