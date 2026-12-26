@@ -217,13 +217,14 @@ def dispatcher_urls(client: TracClient, *refs: str) -> list[str]:
     ``wiki_to_html`` call, one per paragraph, so Trac's own rendering of
     the short link and realm form stays under test. Only the target
     Trac wrote is kept, percent-encoding as rendered; the origin is
-    swapped for ``trac_test_url()``'s. The stage's ``trac_test`` prefix
+    swapped for ``trac_test_url()``'s, without any userinfo, which would
+    otherwise go to Trac and into pytest's output. The stage's ``trac_test`` prefix
     names another origin, which answers 308 to ``trac_test_url()``, and
     the probe refuses a redirect off the href's origin by design (Trac
     /trac_mcp_server #267).
 
     Raises ``AssertionError`` when the number of InterTrac hrefs is not
-    ``len(refs)`` or one is not on ``/trac_test/intertrac/``.
+    ``len(refs)`` or one is not on ``.../trac_test/intertrac/``.
     """
     rendered = client.wiki_to_html("\n\n".join(refs))
     hrefs = [
@@ -231,17 +232,22 @@ def dispatcher_urls(client: TracClient, *refs: str) -> list[str]:
         for href in lxml_html.fromstring(rendered).xpath("//a/@href")
         if "/intertrac/" in href
     ]
-    shape = f"{TEST_INSTANCE}/intertrac/"
-    paths = [urlparse(href).path for href in hrefs]
-    if len(paths) != len(refs) or not all(
-        path.startswith(shape) and path != shape for path in paths
+    # /trac_test may sit under a sub-path.
+    parts = [
+        urlparse(href).path.partition("/intertrac/") for href in hrefs
+    ]
+    if len(parts) != len(refs) or not all(
+        prefix.endswith(TEST_INSTANCE) and target
+        for prefix, _, target in parts
     ):
         raise AssertionError(
-            f"expected one {shape} link for each of {refs!r}, got: "
-            f"{rendered}"
+            f"expected one {TEST_INSTANCE}/intertrac/ link for each of "
+            f"{refs!r} (a ref rendered as plain text most likely means "
+            "the instance lacks the [intertrac] trac_test setting), "
+            f"got: {rendered}"
         )
-    base = trac_test_url()
-    return [f"{base}/intertrac/{path[len(shape) :]}" for path in paths]
+    base = strip_userinfo(trac_test_url())
+    return [f"{base}/intertrac/{target}" for _, _, target in parts]
 
 
 # ---------------------------------------------------------------------

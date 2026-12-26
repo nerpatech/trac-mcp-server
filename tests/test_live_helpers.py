@@ -247,14 +247,35 @@ class TestDispatcherUrls:
         ]
         assert client.calls == ["\n\n".join(self.REFS)]
 
+    def test_a_trac_test_under_a_sub_path_is_accepted(self, env):
+        client = _RenderingClient(
+            _link("http://h/projects/trac_test/intertrac/%235")
+        )
+        assert live_helpers.dispatcher_urls(client, "trac_test:#5") == [
+            DERIVED + "/intertrac/%235"
+        ]
+
+    def test_userinfo_in_the_test_url_is_dropped(self, env):
+        env.setenv(
+            "TRAC_TEST_URL",
+            "http://user:dummy-pw@h:8001/trac_test",
+        )
+        client = _RenderingClient(
+            _link("http://h/trac_test/intertrac/%235")
+        )
+        assert live_helpers.dispatcher_urls(client, "trac_test:#5") == [
+            "http://h:8001/trac_test/intertrac/%235"
+        ]
+
     def test_a_ref_rendered_as_plain_text_raises(self, env):
         client = _RenderingClient(
             _link(f"{DERIVED}/intertrac/%235") + "<p>other:#5</p>"
         )
-        with pytest.raises(AssertionError, match="other:#5"):
+        with pytest.raises(AssertionError, match="other:#5") as caught:
             live_helpers.dispatcher_urls(
                 client, "trac_test:#5", "other:#5"
             )
+        assert "[intertrac] trac_test" in str(caught.value)
 
     def test_a_foreign_instance_href_raises(self, env):
         client = _RenderingClient(

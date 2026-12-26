@@ -19,11 +19,13 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
 
 import pytest
+from lxml import html as lxml_html
 
 from tests.live_helpers import (
     STALE_TICKET_SUMMARY,
     cleanup,
     dispatcher_urls,
+    strip_userinfo,
     trac_test_client,
     trac_test_url,
 )
@@ -1314,8 +1316,8 @@ class TestTicketRefsStructured(unittest.TestCase):
 @pytest.mark.live
 class TestRenderCheckLive:
     """Re-runs ticket #57's own headline scenario -- an InterTrac
-    dispatcher link resolving through its redirect -- on a throwaway
-    /trac_test ticket, plus a re-verify of ticket #55 itself, so the
+    dispatcher link resolving through its redirect -- and ticket #55's
+    acceptance bar, each on a throwaway /trac_test ticket, so the
     checked-in fixtures/mocked shapes can't silently drift from what
     Trac actually emits (`Rules/testing/RealSubstrateNotMocks`,
     `Rules/testing/LiveAcceptanceIsForwardDiscovery`). Requires
@@ -1327,7 +1329,9 @@ class TestRenderCheckLive:
         client = trac_test_client()
         [url] = dispatcher_urls(client, "trac_test:wiki:WikiStart")
         tid = client.create_ticket(
-            STALE_TICKET_SUMMARY, f"[{url} start]", "defect"
+            STALE_TICKET_SUMMARY,
+            f"[{url} start] and trac_test:wiki:WikiStart",
+            "defect",
         )
         try:
             result = asyncio.run(
@@ -1338,33 +1342,53 @@ class TestRenderCheckLive:
         finally:
             cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
         assert not result.is_error
-        # A same-origin link is not classed "external", so every bucket
-        # is searched.
-        resolved = [
-            link["resolved_url"]
-            for section in result.structured_content["sections"]
-            for links in section["links"].values()
-            for link in links
+        sections = result.structured_content["sections"]
+        # The raw ref is classed as an external link.
+        external = [
+            link["href"]
+            for section in sections
+            for link in section["links"]["external"]
             if link["href"] and "/intertrac/wiki%3A" in link["href"]
         ]
-        assert resolved == [f"{trac_test_url()}/wiki/WikiStart"]
+        assert len(external) == 1, external
+        # A same-origin link is not classed "external", so every bucket
+        # is searched. A prefix on the instance's own origin gives the
+        # raw ref the same href.
+        resolved = {
+            link["resolved_url"]
+            for section in sections
+            for links in section["links"].values()
+            for link in links
+            if link["href"] == url
+        }
+        base = strip_userinfo(trac_test_url())
+        assert resolved == {f"{base}/wiki/WikiStart"}
 
     def test_ticket_55_render_check_runs_clean_end_to_end(self):
         """The ticket's own acceptance bar: one call reproduces what its
-        curl+grep workaround produced by hand."""
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_ticket_render_check(
-                client, {"ticket_id": 55, "check_targets": True}
-            )
+        curl+grep workaround produced by hand. A throwaway /trac_test
+        ticket with one comment renders as two clean sections."""
+        client = trac_test_client()
+        tid = client.create_ticket(
+            STALE_TICKET_SUMMARY, "Throwaway.", "defect"
         )
+        try:
+            client.update_ticket(tid, "One comment.")
+            result = asyncio.run(
+                _handle_ticket_render_check(
+                    client, {"ticket_id": tid, "check_targets": True}
+                )
+            )
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
         assert not result.is_error
-        assert result.structured_content["stats"]["sections"] >= 1
+        assert result.structured_content["stats"]["sections"] == 2
+        warnings = [
+            w
+            for section in result.structured_content["sections"]
+            for w in section["warnings"]
+        ]
+        assert warnings == [], warnings
 
     def test_bare_humped_word_renders_plain_under_ignore_missing_pages(
         self,
@@ -1442,7 +1466,9 @@ class TestRenderCheckLive:
         this row is the live coverage of the page path of
         `wiki_render_check` (getPageHTML render, absolutizing, source
         pairing, `build_verify_warnings`): the old row was the only live
-        caller of `_handle_wiki_render_check`."""
+        caller of `_handle_wiki_render_check`. Source pairing shows in
+        the `zzznotaprefix:#7` text: it renders as plain text, so only
+        the stored source gives `unconfigured_intertrac_prefix`."""
         client = trac_test_client()
         page = f"Scratch/Ticket365RenderCheck{uuid.uuid4().hex[:8]}"
         missing = "Scratch/Ticket365NoSuchPage"
@@ -1450,7 +1476,7 @@ class TestRenderCheckLive:
         client.put_wiki_page(
             page,
             f"See [wiki:WikiStart], [/{start} the same] and "
-            f"[wiki:{missing}].",
+            f"[wiki:{missing}] and zzznotaprefix:#7.",
             "test",
         )
         try:
@@ -1469,7 +1495,6 @@ class TestRenderCheckLive:
         assert not result.is_error
         sections = result.structured_content["sections"]
         assert sections
-        assert sections[0]["source_paired"] is True
         dead = [
             w
             for s in sections
@@ -1478,9 +1503,21 @@ class TestRenderCheckLive:
         ]
         assert len(dead) == 1, dead
         assert missing in json.dumps(dead[0]["evidence"]), dead
+        codes = [w["code"] for s in sections for w in s["warnings"]]
+        assert codes.count("unconfigured_intertrac_prefix") == 1, codes
         html = "".join(s["html"] for s in sections)
-        link = f'href="{trac_test_url()}/wiki/WikiStart"'
-        assert html.count(link) == 2, html
+        anchors = {
+            a.text_content().strip(): a
+            for a in lxml_html.fromstring(html).xpath("//a")
+        }
+        first = anchors["WikiStart"]
+        assert "wiki" in first.get("class", "").split(), html
+        assert urlparse(first.get("href")).path == start, html
+        # What absolutizing makes of the server-relative link.
+        base = client.config.trac_url.rstrip("/")
+        assert strip_userinfo(
+            anchors["the same"].get("href")
+        ) == strip_userinfo(f"{base}/wiki/WikiStart"), html
 
     def test_ticket_115_replication_string_is_flagged(self):
         """The ticket's own seeded defect, pushed through the real

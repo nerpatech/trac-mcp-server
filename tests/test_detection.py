@@ -15,6 +15,7 @@ import requests
 
 from tests.live_helpers import (
     cleanup,
+    strip_userinfo,
     trac_test_client,
     trac_test_url,
 )
@@ -288,10 +289,13 @@ def test_live_scrape_project_index():
         "test",
     )
     try:
-        url = f"{trac_test_url()}/wiki/{page}"
+        # No userinfo: requests would take the login from the URL.
+        url = f"{strip_userinfo(trac_test_url())}/wiki/{page}"
         results = scrape_project_index(url, client.session)
         with requests.Session() as anonymous:
-            without_login = scrape_project_index(url, anonymous)
+            anonymous.trust_env = False  # no netrc credentials
+            anonymous.verify = client.session.verify
+            status = anonymous.get(url, timeout=30).status_code
     finally:
         cleanup(client.delete_wiki_page, page, what=f"page {page}")
 
@@ -308,5 +312,8 @@ def test_live_scrape_project_index():
                 "url": urljoin(url, href),
             }
         ], results
-    # The page needs the login, so the session's credentials were used.
-    assert without_login == []
+    assert status in (401, 403), (
+        f"an anonymous GET answered {status}: the test instance must "
+        "require a login for this row to show that the session's "
+        "credentials were used"
+    )

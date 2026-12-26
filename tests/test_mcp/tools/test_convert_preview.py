@@ -707,6 +707,34 @@ class TestConvertPreviewLive:
             result.structured_content["stats"]["targets_checked"] == 1
         )
 
+    def test_raw_intertrac_ref_reaches_the_probe_live(self):
+        """The other rows send ready-made dispatcher URLs; this one
+        covers the converter and anchor extraction for a raw ref. Which
+        of the two codes comes back depends on whether the `trac_test`
+        prefix names the instance's own origin (#267).
+        """
+        client = trac_test_client()
+
+        result = asyncio.run(
+            _handle_convert_preview(
+                client,
+                {
+                    "content": (
+                        "trac_test:wiki:Rules/trac/DoesNotExistTicket365"
+                    ),
+                    "check_targets": True,
+                },
+            )
+        )
+        codes = [
+            w["code"] for w in result.structured_content["warnings"]
+        ]
+        reported = codes.count(
+            "missing_cross_instance_target"
+        ) + codes.count("target_check_redirected")
+        assert reported == 1, codes
+        assert "target_check_failed" not in codes, codes
+
     def test_many_targets_probed_concurrently_live(self, monkeypatch):
         """Ticket #80's concurrency and its raised cap, against the real
         substrate.
@@ -719,36 +747,36 @@ class TestConvertPreviewLive:
         HTTP.
 
         Twelve DISTINCT dead targets, which matters: `probe_targets`
-        deduplicates, so twelve repetitions of one href is two unique
-        targets and would have passed against the old cap of 10 as
+        deduplicates, so twelve repetitions of one href is one
+        target and would have passed against the old cap of 10 as
         well. (Measured -- the first draft of this test did exactly
         that.) Distinct targets put the last two past the old cap, so
         before this ticket they were reported `target_check_capped`
         and never checked.
 
-        Concurrency is observed, not timed: the probes in flight are
-        counted around the real `_probe_one`, and more than one must
-        have been in flight at once.
+        Concurrency is observed, not timed: the requests in flight are
+        counted around the real `_get`, and more than one must have been
+        in flight at once.
         """
         client = trac_test_client()
         content = _twelve_distinct_dead_targets(client)
 
         lock = threading.Lock()
         in_flight = maximum = 0
-        real_probe = targets._probe_one
+        real_get = targets._get
 
-        def counting_probe(*args):
+        def counting_get(*args):
             nonlocal in_flight, maximum
             with lock:
                 in_flight += 1
                 maximum = max(maximum, in_flight)
             try:
-                return real_probe(*args)
+                return real_get(*args)
             finally:
                 with lock:
                     in_flight -= 1
 
-        monkeypatch.setattr(targets, "_probe_one", counting_probe)
+        monkeypatch.setattr(targets, "_get", counting_get)
         result = asyncio.run(
             _handle_convert_preview(
                 client,
