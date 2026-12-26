@@ -74,6 +74,9 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    # ci.sh and ci-live.sh run the offline tests on worker processes (`-n`,
+    # Trac /trac_mcp_server #366).
+    "pytest-xdist>=3.6",
     # starlette.testclient: starlette 1.10 prefers httpx2 and falls back
     # to httpx, the 0.52.1 floor needs httpx. The package uses httpx2.
     "httpx>=0.28",

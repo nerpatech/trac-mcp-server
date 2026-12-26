@@ -39,6 +39,27 @@ def pytest_addoption(parser):
     )
 
 
+def _refuse_live_on_workers(config):
+    """No live rows on pytest-xdist workers (Trac /trac_mcp_server #366).
+
+    ``numprocesses`` is read with a default because the option exists
+    only with the plugin loaded; a worker's is None, so this judges the
+    controller's command line only.
+    """
+    if not config.getoption("--run-live"):
+        return
+    if not config.getoption("numprocesses", None):
+        return
+    if config.getoption("markexpr", "").strip().startswith("not live"):
+        return
+    raise pytest.UsageError(
+        "--run-live cannot run live tests on pytest-xdist workers: each"
+        " worker would probe and sweep /trac_test, and the line naming"
+        ' an unreachable Trac would be lost. Run -m "not live" on the'
+        " workers and -m live in a second run without -n."
+    )
+
+
 def pytest_configure(config):
     """Register custom markers, and load .env only for a live run.
 
@@ -56,6 +77,7 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "live: mark test as requiring a live Trac instance"
     )
+    _refuse_live_on_workers(config)
     if config.getoption("--run-live"):
         load_dotenv()
     else:
@@ -331,6 +353,10 @@ def _sweep_stale_live_leftovers(request):
     cannot see (milestones: not swept).
     """
     if not request.config.getoption("--run-live"):
+        return
+    if not any(
+        "live" in item.keywords for item in request.session.items
+    ):
         return
     from tests.live_helpers import live_credentials_set
 

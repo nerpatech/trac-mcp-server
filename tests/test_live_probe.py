@@ -16,19 +16,21 @@ one fixed way; the hook is tested with fake config and items.
 
 import dataclasses
 import http.server
+import inspect
 import os
-import socket
 import subprocess
 import sys
 import threading
 import xmlrpc.client
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import tests.conftest as conftest_module
 import tests.live_helpers as live_helpers
 from tests.live_helpers import probe_trac_test
+from tests.ports import free_port
 
 PASSWORD = "s3cret-pw"
 
@@ -94,14 +96,6 @@ def env(monkeypatch):
         monkeypatch.setenv("TRAC_TEST_URL", value)
 
     return set_test_url
-
-
-def _closed_port():
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    return port
 
 
 # ---------------------------------------------------------------------
@@ -244,7 +238,7 @@ def test_tls_failure_advises_the_certificate(serve, env):
 
 
 def test_closed_port_is_unreachable(env):
-    env(f"http://127.0.0.1:{_closed_port()}/trac_test")
+    env(f"http://127.0.0.1:{free_port()}/trac_test")
     line = probe_trac_test()
     assert line is not None
     assert "unreachable" in line
@@ -500,6 +494,40 @@ def test_modifyitems_skips_live_items_without_run_live(probe, creds):
 
 
 # ---------------------------------------------------------------------
+# The session sweep runs only with a live item selected (Trac #366)
+# ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("live_flags", "sweeps"),
+    [([False, False], 0), ([False, True], 1)],
+    ids=["no-live-item", "one-live-item"],
+)
+def test_sweep_needs_a_live_item(
+    monkeypatch, creds, live_flags, sweeps
+):
+    calls = []
+    monkeypatch.setattr(
+        live_helpers, "trac_test_client", lambda: "client"
+    )
+    monkeypatch.setattr(
+        live_helpers,
+        "sweep_stale",
+        lambda client: calls.append(client) or [],
+    )
+    config = SimpleNamespace(
+        getoption=_Config(True).getoption,
+        pluginmanager=SimpleNamespace(get_plugin=lambda _name: None),
+    )
+    request = SimpleNamespace(
+        config=config,
+        session=SimpleNamespace(items=[_Item(f) for f in live_flags]),
+    )
+    inspect.unwrap(conftest_module._sweep_stale_live_leftovers)(request)
+    assert len(calls) == sweeps
+
+
+# ---------------------------------------------------------------------
 # The hook under real pytest: -k / -m are honoured (Trac #224 review)
 # ---------------------------------------------------------------------
 
@@ -509,7 +537,7 @@ LIVE_ROW = "test_live_scrape_project_index"
 OFFLINE_ROW = "test_strip_userinfo"
 
 
-def _live_run(*args):
+def _live_run(*args, collect_only=True):
     """``pytest --run-live --collect-only`` in a subprocess whose Trac
     is a closed local port.
 
@@ -517,11 +545,16 @@ def _live_run(*args):
     without running a row. Every TRAC_* variable is dropped and
     PYTHON_DOTENV_DISABLED is set: conftest calls ``load_dotenv()``
     under --run-live and this checkout may sit inside one that has a
-    real .env, whose Trac the probe would then ask.
+    real .env, whose Trac the probe would then ask. PYTEST_XDIST* and
+    PYTEST_ADDOPTS are dropped too, so the child is not taken for a
+    worker and gets no options from the parent run.
     """
-    port = _closed_port()
+    port = free_port()
     env = {
-        k: v for k, v in os.environ.items() if not k.startswith("TRAC_")
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("TRAC_", "PYTEST_XDIST"))
+        and k != "PYTEST_ADDOPTS"
     }
     env.update(
         PYTHONPATH=str(REPO / "src"),
@@ -536,7 +569,7 @@ def _live_run(*args):
             "-m",
             "pytest",
             "--run-live",
-            "--collect-only",
+            *(["--collect-only"] if collect_only else []),
             "-q",
             "-p",
             "no:cacheprovider",
@@ -579,6 +612,68 @@ def test_k_selecting_a_live_row_probes_and_exits_2():
     assert f"http://127.0.0.1:{port}/trac_test" in out
     assert "unreachable" in out
     assert "dummy-pw" not in out
+
+
+# ---------------------------------------------------------------------
+# No live rows on pytest-xdist workers (Trac #366)
+# ---------------------------------------------------------------------
+
+GUARD_SAYS = "--run-live cannot run live tests on pytest-xdist workers"
+
+
+@pytest.mark.parametrize(
+    "selection", [(), ("-m", "live")], ids=["no-m", "m-live"]
+)
+def test_live_rows_on_workers_are_refused(selection):
+    result, _port, out = _live_run("-n", "2", *selection, LIVE_FILE)
+    assert result.returncode == 4, out
+    assert GUARD_SAYS in out
+    assert '-m "not live"' in out
+    assert "-m live" in out
+    assert "without -n" in out
+
+
+def test_not_live_on_workers_is_accepted():
+    result, _port, out = _live_run(
+        "-n",
+        "2",
+        "-m",
+        "not live",
+        "tests/test_live_probe.py",
+        LIVE_FILE,
+    )
+    assert result.returncode == 0, out
+    assert GUARD_SAYS not in out
+
+
+def test_not_live_runs_inside_the_workers():
+    result, _port, out = _live_run(
+        "-n",
+        "2",
+        "-m",
+        "not live",
+        "-k",
+        OFFLINE_ROW,
+        "tests/test_live_probe.py",
+        LIVE_FILE,
+        collect_only=False,
+    )
+    assert result.returncode == 0, out
+    assert " passed" in out
+    assert GUARD_SAYS not in out
+
+
+def test_n_0_is_not_refused():
+    result, _port, out = _live_run(
+        "-n",
+        "0",
+        "-k",
+        OFFLINE_ROW,
+        "tests/test_live_probe.py",
+        LIVE_FILE,
+    )
+    assert result.returncode == 0, out
+    assert GUARD_SAYS not in out
 
 
 # ---------------------------------------------------------------------

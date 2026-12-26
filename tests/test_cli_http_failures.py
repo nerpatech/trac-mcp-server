@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+from tests.ports import free_port
 from trac_mcp_server.cli import client as cli
 
 _INIT_RESULT = {
@@ -186,8 +187,7 @@ def test_a_failed_write_is_told_from_a_refused_one(
 
 
 def test_a_closed_port_cannot_connect(tmp_path, capsys):
-    with _daemon() as (base, _):
-        pass
+    base = f"http://127.0.0.1:{free_port()}"
     assert _create(tmp_path, base) == cli.EXIT_CONNECT_ERROR
     assert "cannot connect" in capsys.readouterr().err
 
