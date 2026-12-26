@@ -7,6 +7,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **A restart notice in tool results, and holds with which a session asks a deploy to wait (Trac /trac_mcp_server #367).** Both are off by default and independent; with both unset the tool list, `/healthz` and results are unchanged.
+  - **Notice**: `server.restart_notice_file` or `TRAC_MCP_RESTART_NOTICE_FILE` names a file only the operator writes. While it is valid its text ends every tool result (with OIDC per-user auth, only `structuredContent.server_notice`).
+  - **Holds**: `server.restart_holds_dir` or `TRAC_MCP_RESTART_HOLDS_DIR` adds `restart_hold_take`, `restart_hold_release` and `restart_hold_list`, and `"restart_holds": true` in `/healthz`. A hold lasts at most 60 minutes, 10 once a restart is announced, and the server itself does not stop a restart.
+  - **Refused at startup**: a relative path, a notice file inside the holds directory, and the holds directory with OIDC per-user auth.
+  - **Docs**: [Restart Notice and Holds](docs/reference/http-transport.md#restart-notice-and-holds) has the file formats and what a deploy script must do.
+  - **Tests**: `tests/test_mcp/test_restart.py` and `tests/test_mcp/test_restart_wiring.py`.
 - **The server serves one MCP skill, `trac-tickets`, which tells an assistant how to write to Trac (Trac /trac_mcp_server #340).** It covers updating, closing and creating tickets, sending long text from a file with `trac-mcp`, wiki pages and TracWiki syntax.
   - **When**: it is served exactly when `ticket_update` is, so `--read-only`, a permissions file without `TICKET_MODIFY` and `disabled_tools` withdraw it. The extension stays advertised, with an empty list.
   - **Clients**: `skills/list`, `skills/get` and `resources/read` of `skill://` URIs; `resources/list` shows the two files too. Claude Code lists MCP skills only in interactive sessions and only with `modern_protocol` on (measured with 2.1.358).

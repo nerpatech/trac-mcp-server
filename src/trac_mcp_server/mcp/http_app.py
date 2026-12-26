@@ -294,13 +294,15 @@ class OidcTokenRequiredMiddleware:
         await self._app(scope, receive, send)
 
 
-async def _healthz(_request: Request) -> JSONResponse:
-    return JSONResponse(
-        {
-            "status": "ok",
-            "release": _version.release_sha() or "unknown",
-        }
-    )
+async def _healthz(request: Request) -> JSONResponse:
+    body: dict[str, object] = {
+        "status": "ok",
+        "release": _version.release_sha() or "unknown",
+    }
+    # So a deploy can tell whether the running release takes holds.
+    if request.app.state.restart_holds:
+        body["restart_holds"] = True
+    return JSONResponse(body)
 
 
 class _SessionManagerASGIApp:
@@ -519,6 +521,7 @@ def build_http_app(
     # App state rather than a module global: it travels with the app that
     # serves the request, so two apps in one process (tests) never share
     # it, and there is nothing to reset between tests.
+    app.state.restart_holds = bool(server_config.restart_holds_dir)
     setattr(
         app.state,
         IDENTITIES_CONFIGURED_STATE,

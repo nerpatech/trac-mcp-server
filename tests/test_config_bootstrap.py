@@ -391,6 +391,8 @@ def _clear_server_env(monkeypatch):
         "TRAC_MCP_ALLOWED_ORIGINS",
         "TRAC_MCP_FILE_ACCESS",
         "TRAC_MCP_MAX_INLINE_BYTES",
+        "TRAC_MCP_RESTART_HOLDS_DIR",
+        "TRAC_MCP_RESTART_NOTICE_FILE",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -1333,3 +1335,108 @@ def test_modern_protocol_without_a_value_in_a_yaml_file(
         server_config = bootstrap_server_config(None)
     assert server_config.transport == "http"
     assert server_config.modern_protocol is False
+
+
+# --- restart_holds_dir / restart_notice_file (Trac #367) ---
+
+_RESTART = [
+    ("restart_holds_dir", "TRAC_MCP_RESTART_HOLDS_DIR"),
+    ("restart_notice_file", "TRAC_MCP_RESTART_NOTICE_FILE"),
+]
+
+
+@pytest.mark.parametrize("field, env", _RESTART)
+def test_restart_settings(monkeypatch, field, env):
+    _clear_server_env(monkeypatch)
+    assert getattr(_bootstrap_server(), field) is None
+    for blank in ("", "  "):
+        monkeypatch.setenv(env, blank)
+        assert getattr(_bootstrap_server(), field) is None
+        config = _bootstrap_server(yaml_server={field: blank})
+        assert getattr(config, field) is None
+        config = _bootstrap_server(yaml_server={field: " /srv/y "})
+        assert getattr(config, field) == "/srv/y"
+    monkeypatch.setenv(env, " /srv/e ")
+    config = _bootstrap_server(yaml_server={field: "/srv/y"})
+    assert getattr(config, field) == "/srv/e"
+
+
+@pytest.mark.parametrize("field, env", _RESTART)
+@pytest.mark.parametrize("value", ["run/x", "~/x", "./x"])
+def test_restart_setting_must_be_absolute(
+    monkeypatch, field, env, value
+):
+    _clear_server_env(monkeypatch)
+    with pytest.raises(ValueError, match=field):
+        _bootstrap_server(yaml_server={field: value})
+    monkeypatch.setenv(env, value)
+    with pytest.raises(ValueError, match=field):
+        _bootstrap_server()
+
+
+@pytest.mark.parametrize(
+    "holds, notice",
+    [
+        ("/srv/holds", "/srv/holds/notice"),
+        ("/srv/holds/", "/srv/holds/sub/notice"),
+        ("/srv/holds", "/srv/x/../holds/notice"),
+        ("/srv/holds", "/srv/holds"),
+        ("/", "/srv/notice"),
+    ],
+)
+def test_restart_notice_inside_holds_refused(
+    monkeypatch, holds, notice
+):
+    _clear_server_env(monkeypatch)
+    with pytest.raises(ValueError, match="restart_notice_file"):
+        _bootstrap_server(
+            yaml_server={
+                "restart_holds_dir": holds,
+                "restart_notice_file": notice,
+            }
+        )
+
+
+def test_restart_notice_inside_holds_through_a_link(
+    monkeypatch, tmp_path
+):
+    _clear_server_env(monkeypatch)
+    (tmp_path / "holds").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "holds")
+    with pytest.raises(ValueError, match="restart_notice_file"):
+        _bootstrap_server(
+            yaml_server={
+                "restart_holds_dir": str(tmp_path / "holds"),
+                "restart_notice_file": str(
+                    tmp_path / "link" / "notice"
+                ),
+            }
+        )
+
+
+def test_restart_notice_beside_holds_accepted(monkeypatch):
+    _clear_server_env(monkeypatch)
+    config = _bootstrap_server(
+        yaml_server={
+            "restart_holds_dir": "/srv/holds",
+            "restart_notice_file": "/srv/holds-notice",
+        }
+    )
+    assert config.restart_notice_file == "/srv/holds-notice"
+
+
+def test_restart_holds_with_oidc_http_refused(monkeypatch):
+    _clear_server_env(monkeypatch)
+    server = {
+        "transport": "http",
+        "oidc_rpc_url": "https://trac.example.com/login/xmlrpc",
+        "restart_holds_dir": "/srv/holds",
+    }
+    with pytest.raises(
+        ValueError, match="restart_holds_dir.*no Trac call"
+    ):
+        _bootstrap_server(yaml_server=server)
+    # The notice alone is accepted.
+    del server["restart_holds_dir"]
+    server["restart_notice_file"] = "/srv/notice"
+    assert _bootstrap_server(yaml_server=server).restart_notice_file
