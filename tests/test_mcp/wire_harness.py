@@ -7,7 +7,6 @@ bytes a client receives, so no SDK client may parse them first.
 import asyncio
 import http.client
 import json
-import socket
 import threading
 import time
 from contextlib import contextmanager
@@ -16,6 +15,7 @@ from unittest.mock import MagicMock
 
 import uvicorn
 
+from tests.ports import free_port as free_port
 from trac_mcp_server.config import Config
 from trac_mcp_server.config_schema import ServerConfig
 from trac_mcp_server.instances import InstanceRegistry
@@ -87,12 +87,6 @@ def served_globals(read_only: bool = False):
         server_module.set_instances(None)
         server_module.set_instance_registry(None)
         server_module.set_registry(None)
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 @contextmanager

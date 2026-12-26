@@ -36,6 +36,7 @@ import pytest
 from mcp import types
 from mcp.server import Server
 
+from tests.ports import free_port
 from tests.test_mcp.test_http_identity import _free_port, _running_app
 from trac_mcp_server import version
 from trac_mcp_server.config_schema import ServerConfig
@@ -302,7 +303,7 @@ def test_a_refused_connection_on_healthz_is_not_run():
     out = io.StringIO()
     code = anyio.run(
         smoke.run_smoke,
-        f"http://127.0.0.1:{_closed_port()}",
+        f"http://127.0.0.1:{free_port()}",
         TOKEN,
         out,
     )
@@ -1185,12 +1186,6 @@ def _ci_live(tmp_path, env, *args):
     )
 
 
-def _closed_port():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 @pytest.fixture
 def listener():
     """A listening socket that records whether anything connected."""
@@ -1285,7 +1280,7 @@ def test_token_env_value_is_used_when_set(shell_env):
         tmp_path,
         env,
         "--daemon",
-        f"http://127.0.0.1:{_closed_port()}",
+        f"http://127.0.0.1:{free_port()}",
         "--token-env",
         "CUSTOM_SMOKE_TOKEN",
     )
@@ -1322,7 +1317,7 @@ def test_daemon_mode_skips_the_probe_and_pytest(shell_env):
     tmp_path, env, marker = shell_env
     env[DEFAULT_ENV] = TOKEN
     result = _ci_live(
-        tmp_path, env, "--daemon", f"http://127.0.0.1:{_closed_port()}"
+        tmp_path, env, "--daemon", f"http://127.0.0.1:{free_port()}"
     )
     assert "Live credentials" not in result.stdout
     assert "Full Suite" not in result.stdout
@@ -1334,7 +1329,7 @@ def test_daemon_mode_skips_the_probe_and_pytest(shell_env):
 def test_ci_live_passes_the_modern_flag_on(shell_env):
     tmp_path, env, _ = shell_env
     env[DEFAULT_ENV] = TOKEN
-    url = f"http://127.0.0.1:{_closed_port()}"
+    url = f"http://127.0.0.1:{free_port()}"
     result = _ci_live(tmp_path, env, "--daemon", url, "--modern")
     assert "usage:" not in result.stderr
     assert "DAEMON SMOKE NOT RUN at check 1" in result.stdout
@@ -1349,7 +1344,7 @@ def test_an_unreachable_daemon_is_not_run_at_check_1_and_hides_the_token(
     tmp_path, env, _marker = shell_env
     env[DEFAULT_ENV] = TOKEN
     result = _ci_live(
-        tmp_path, env, "--daemon", f"http://127.0.0.1:{_closed_port()}"
+        tmp_path, env, "--daemon", f"http://127.0.0.1:{free_port()}"
     )
     assert result.returncode == 2, (result.stdout, result.stderr)
     assert "FAIL 1 healthz: cannot reach the daemon" in result.stdout
@@ -1705,7 +1700,7 @@ def test_the_flag_lets_another_instance_through_to_the_network(
         tmp_path,
         env,
         "--daemon",
-        f"http://127.0.0.1:{_closed_port()}",
+        f"http://127.0.0.1:{free_port()}",
         "--instance",
         "/auto_pm",
         "--allow-instance-writes",

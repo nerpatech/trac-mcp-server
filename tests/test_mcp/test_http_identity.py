@@ -34,6 +34,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext
 
+from tests.ports import free_port as _free_port
 from trac_mcp_server import __version__
 from trac_mcp_server.config import Config
 from trac_mcp_server.config_schema import ServerConfig
@@ -47,20 +48,6 @@ from .wire_harness import http_request, open_session, rpc
 # ---------------------------------------------------------------------------
 # Shared harness: a real uvicorn server on an ephemeral port
 # ---------------------------------------------------------------------------
-
-
-def _free_port() -> int:
-    """Bind to port 0 to let the OS assign a free one, then release it.
-
-    Small bind-then-release race, standard for test harnesses -- and the
-    security settings below allow any port on 127.0.0.1 regardless
-    (``"127.0.0.1:*"`` is always in ``allowed_hosts``), so a port taken
-    between release and uvicorn's own bind would surface as a connection
-    error, not a silently-wrong test.
-    """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
 
 
 @contextmanager

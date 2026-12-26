@@ -22,6 +22,7 @@ from unittest.mock import patch
 import pytest
 import requests
 
+from tests.ports import free_port
 from trac_mcp_server.config import Config
 from trac_mcp_server.config_schema import ServerConfig
 from trac_mcp_server.core import client as client_module
@@ -201,9 +202,7 @@ def test_a_refused_write_is_the_plain_error(how, error):
 
 
 def test_a_refused_port_is_the_plain_error():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = free_port()
     with pytest.raises(requests.ConnectionError):
         _client(f"http://127.0.0.1:{port}").put_wiki_page(
             "P", "text", "c"
@@ -557,9 +556,7 @@ def test_a_refused_ticket_write_is_the_plain_error(
 
 @pytest.mark.parametrize("call", [row[1] for row in _WRITES[:2]])
 def test_a_refused_port_on_a_ticket_write_is_the_plain_error(call):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
+    port = free_port()
     with pytest.raises(requests.ConnectionError):
         call(_client(f"http://127.0.0.1:{port}"))
 
