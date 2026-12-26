@@ -1,5 +1,8 @@
 #!/bin/bash
 # Build standalone binaries for trac-mcp-server and trac-convert using PyInstaller
+#
+# Exit codes: 0 built and verified, 127 could not run a build ("command not
+# found") or interrupted, anything else failed. ci.sh reads them so.
 
 set -e
 
@@ -27,7 +30,7 @@ rm -rf build/ dist/ *.spec
 # Made here, so the two builds do not race to create them.
 mkdir -p build dist
 
-steps_init build.sh
+steps_init build.sh 127
 
 # --- Hidden imports -----------------------------------------------------------
 
@@ -134,7 +137,7 @@ verify_binary() {
     echo ""
     echo "  $name → $path ($(du -h $path | cut -f1))"
     local smoke
-    # 1 whatever the binary exits: ci.sh reads a 2 or 127 from this script
+    # 1 whatever the binary exits: ci.sh reads a 127 from this script
     # as "could not run", but a binary that does not start is a broken change.
     local rc=0
     smoke=$(./$path --version) || rc=$?

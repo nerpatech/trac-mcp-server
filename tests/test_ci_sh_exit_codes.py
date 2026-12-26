@@ -184,7 +184,7 @@ def test_a_failing_step_exits_with_the_mapped_code(
 
 
 @pytest.mark.parametrize(
-    "code, expected", [(127, 2), (2, 2), (1, 1), (3, 1)]
+    "code, expected", [(127, 2), (2, 1), (1, 1), (3, 1)]
 )
 def test_a_failing_build_exits_with_the_mapped_code(
     tmp_path, code, expected
@@ -198,6 +198,17 @@ def test_a_failing_build_exits_with_the_mapped_code(
     ]
     assert "STUB-build first\nSTUB-build last\n" in result.stdout
     assert "=== All checks passed ===" not in result.stdout
+
+
+def test_a_syntax_error_in_build_sh_is_a_failed_check(tmp_path):
+    # bash itself exits 2 for it, which must not read as "could not run".
+    env = _layout(tmp_path)
+    (tmp_path / "build.sh").write_text(
+        "if true; then\n    echo unclosed\n"
+    )
+    result = _run(tmp_path, env)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert result.stderr.splitlines()[-1] == "ci.sh: exits 1"
 
 
 def test_every_step_runs_and_each_failure_is_shown_whole(tmp_path):
@@ -344,15 +355,36 @@ def _gone(pid):
     return stat.rsplit(")", 1)[1].split()[0] == "Z"
 
 
-def _interrupt(tmp_path, env, signum, pidfiles):
-    """Start ci.sh, wait until every file of ``pidfiles`` holds a pid,
-    signal ci.sh alone, and check nothing of it is left."""
-    assert BASH is not None
+def _default_sigint():
+    # bash cannot trap a signal that was ignored when it started, as
+    # SIGINT is when the suite itself runs in the background.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
 
-    def default_sigint():
-        # bash cannot trap a signal that was ignored when it started, as
-        # SIGINT is when the suite itself runs in the background.
-        signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+def _await(proc, pidfiles):
+    deadline = time.monotonic() + 30
+    while not all(
+        p.exists() and p.read_text().endswith("\n") for p in pidfiles
+    ):
+        assert proc.poll() is None, "the script ended early"
+        assert time.monotonic() < deadline, "stubs never started"
+        time.sleep(0.02)
+    return [int(p.read_text()) for p in pidfiles]
+
+
+def _kill_session(proc):
+    # The session holds only what this test started.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _interrupt(tmp_path, env, signum, pidfiles, group=False):
+    """Start ci.sh, wait until every file of ``pidfiles`` holds a pid,
+    signal ci.sh alone (or, with ``group``, its process group), and check
+    nothing of it is left."""
+    assert BASH is not None
 
     proc = subprocess.Popen(
         [BASH, str(REPO / "ci.sh")],
@@ -362,27 +394,18 @@ def _interrupt(tmp_path, env, signum, pidfiles):
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
-        preexec_fn=default_sigint,
+        preexec_fn=_default_sigint,
     )
     try:
-        deadline = time.monotonic() + 30
-        while not all(
-            p.exists() and p.read_text().endswith("\n")
-            for p in pidfiles
-        ):
-            assert proc.poll() is None, proc.communicate()
-            assert time.monotonic() < deadline, "stubs never started"
-            time.sleep(0.02)
-        pids = [int(p.read_text()) for p in pidfiles]
-        proc.send_signal(signum)
+        pids = _await(proc, pidfiles)
+        if group:
+            os.killpg(proc.pid, signum)
+        else:
+            proc.send_signal(signum)
         out, err = proc.communicate(timeout=20)
         left = [pid for pid in pids if not _gone(pid)]
     finally:
-        # The session holds only what this test started.
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        _kill_session(proc)
     assert proc.returncode == 2, (out, err)
     assert left == [], "a process survived"
     assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
@@ -412,7 +435,9 @@ def test_a_signal_stops_every_step_and_exits_2(tmp_path, signum):
     )
     _interrupt(
         tmp_path,
-        env,
+        # The child, a shell's background job, ignores SIGINT: TERM ends
+        # it, after waits (tenths of a second) kept short here.
+        {**env, "STEPS_GRACE": "3", "STEPS_INT_WAIT": "3"},
         signum,
         [tmp_path / "pytest.pid", tmp_path / "pytest-child.pid"],
     )
@@ -446,6 +471,160 @@ def test_a_signal_also_stops_what_build_sh_runs(tmp_path):
         signal.SIGTERM,
         [tmp_path / "server.pid", tmp_path / "convert.pid"],
     )
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+@pytest.mark.parametrize(
+    "signum, group, extra",
+    [
+        # A terminal's Ctrl-C: every process has had its SIGINT.
+        (signal.SIGINT, True, {}),
+        # Only the script had it: the grace runs out (tenths of a
+        # second), then the steps get theirs.
+        (signal.SIGINT, False, {"STEPS_GRACE": "3"}),
+        (signal.SIGTERM, False, {}),
+    ],
+    ids=["int-group", "int-script", "term-script"],
+)
+def test_an_interrupted_step_finishes_its_cleanup(
+    tmp_path, signum, group, extra
+):
+    # What pytest's finally blocks and fixture teardown need: a SIGINT,
+    # once, and time.
+    stub = (
+        f"#!{sys.executable}\n"
+        "import os, time\n"
+        "try:\n"
+        f"    with open({str(tmp_path / 'pytest.pid')!r}, 'w') as f:\n"
+        "        print(os.getpid(), file=f)\n"
+        "    time.sleep(60)\n"
+        "finally:\n"
+        "    time.sleep(0.5)\n"
+        f"    open({str(tmp_path / 'cleaned')!r}, 'w').close()\n"
+    )
+    env = _layout(tmp_path)
+    (tmp_path / "bin" / "pytest").write_text(stub)
+    _interrupt(
+        tmp_path,
+        {**env, **extra},
+        signum,
+        [tmp_path / "pytest.pid"],
+        group=group,
+    )
+    assert (tmp_path / "cleaned").exists(), "cleanup was cut off"
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_a_step_that_ignores_int_and_term_is_killed(tmp_path):
+    env = _layout(
+        tmp_path,
+        bodies={
+            "pytest": (
+                "trap '' INT TERM\n"
+                f'echo $$ >"{tmp_path}/pytest.pid"\n'
+                "exec sleep 60\n"
+            )
+        },
+    )
+    _interrupt(
+        tmp_path,
+        {**env, "STEPS_INT_WAIT": "3", "STEPS_TERM_WAIT": "3"},
+        signal.SIGTERM,
+        [tmp_path / "pytest.pid"],
+    )
+
+
+def _slow_step(tmp_path):
+    """Shell: start a step that would run for a minute."""
+    return (
+        "step_start env slow sh -c "
+        f"'echo $$ >\"{tmp_path}/slow.pid\"; exec sleep 60'\n"
+    )
+
+
+def _library_script(tmp_path, body):
+    """Start a script that uses ci_steps.sh, with 7 as its "could not
+    run" code, and runs ``body``. Its stderr goes to a file, and its
+    stdout is for the caller, so that a surviving step cannot hold up the
+    test."""
+    assert BASH is not None
+    script = tmp_path / "steps.sh"
+    script.write_text(
+        "set -e\n"
+        f'. "{REPO}/scripts/ci_steps.sh"\n'
+        "steps_init steps.sh 7\n"
+        f"{body}"
+    )
+    (tmp_path / "tmpdir").mkdir()
+    with open(tmp_path / "err", "w") as err:
+        return subprocess.Popen(
+            [BASH, str(script)],
+            env={
+                "PATH": "/usr/bin:/bin",
+                "TMPDIR": str(tmp_path / "tmpdir"),
+            },
+            stdout=subprocess.PIPE,
+            stderr=err,
+            start_new_session=True,
+            preexec_fn=_default_sigint,
+        )
+
+
+def _ends(tmp_path, proc):
+    """The script's exit code, after checking it left nothing behind."""
+    try:
+        code = proc.wait(timeout=20)
+        pid = int((tmp_path / "slow.pid").read_text())
+        assert _gone(pid), "the step survived"
+    finally:
+        _kill_session(proc)
+    assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
+    return code
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_a_reader_that_goes_away_stops_the_steps(tmp_path):
+    # `./ci-live.sh | head`: the next line written raises SIGPIPE. The
+    # quick step is waited for first, so its line is written while the
+    # slow one still runs.
+    proc = _library_script(
+        tmp_path,
+        "step_start env quick sh -c "
+        f"'until [ -e \"{tmp_path}/closed\" ]; do sleep 0.02; done'\n"
+        f"{_slow_step(tmp_path)}"
+        "steps_wait\n",
+    )
+    assert proc.stdout is not None
+    try:
+        _await(proc, [tmp_path / "slow.pid"])
+        proc.stdout.close()
+        (tmp_path / "closed").touch()
+    except BaseException:
+        _kill_session(proc)
+        raise
+    assert _ends(tmp_path, proc) == 7
+    assert (tmp_path / "err").read_text().splitlines()[-1] == (
+        "steps.sh: interrupted, this run gives no verdict"
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_an_early_exit_stops_the_steps_and_keeps_its_code(tmp_path):
+    proc = _library_script(
+        tmp_path,
+        f"{_slow_step(tmp_path)}"
+        f'until [ -s "{tmp_path}/slow.pid" ]; do sleep 0.02; done\n'
+        "exit 3\n",
+    )
+    assert _ends(tmp_path, proc) == 3
 
 
 def test_xdist_reports_an_unimportable_module_as_a_failure(tmp_path):

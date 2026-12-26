@@ -25,8 +25,10 @@
 #      PATH, check_env.py refused the venv, ruff or pyright stopped on an
 #      error of their own (2 and up), pytest stopped with no verdict (any
 #      other 2, or 3 to 5: interrupted, internal error, usage error, nothing
-#      collected), build.sh could not run a build (2) or hit "command not
-#      found" (127), CI_WORKERS is not a number, or the run was interrupted.
+#      collected), build.sh could not run a build or hit "command not found"
+#      (127, its code for this state; any other, bash's 2 for a syntax
+#      error included, is a failure), CI_WORKERS is not a number, or the
+#      run was interrupted.
 set -e
 
 # Before anything else: every tool this script calls must be on PATH (pip

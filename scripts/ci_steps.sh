@@ -3,7 +3,7 @@
 # (Trac /trac_mcp_server #279, #366). Sourced by ci.sh, ci-live.sh and
 # build.sh, which run under `set -e`. Needs coreutils, grep and pgrep.
 #
-#   steps_init PROG                  before anything else here
+#   steps_init PROG [CODE]           before anything else here
 #   steps_workers                    sets CI_WORKERS
 #   step_start [--show] KIND LABEL CMD...
 #   steps_wait                       exits with the verdict if not 0
@@ -14,22 +14,32 @@
 # step's log whole, and with --show a passing one's too. Every step runs
 # to the end, whatever another one does.
 #
-# KIND maps a step's exit code to the script's (0 passed, 1 a check
-# failed: fix the change, 2 could not run: fix the environment):
-#   env            any non-zero -> 2
-#   ruff, pyright  1 -> 1; anything else -> 2
+# The script exits 0 (passed), 1 (a check failed: fix the change) or CODE
+# (could not run: fix the environment). CODE is 2 unless steps_init is
+# given another. KIND maps a step's exit code to these:
+#   env            any non-zero -> CODE
+#   ruff, pyright  1 -> 1; anything else -> CODE
 #   pytest         1 -> 1; 2 -> 1 when its output reports errors during
-#                  collection, else 2; anything else -> 2. Under xdist a
-#                  module that does not import is exit 1; without it
-#                  (-n 0, or no -n) it is 2 with that line.
-#   build          (build.sh, whose own 2 is this library's verdict)
-#                  127 or 2 -> 2; anything else -> 1
-#   pyinstaller    127 -> 2; anything else -> 1
+#                  collection, else CODE; anything else -> CODE. Under
+#                  xdist a module that does not import is exit 1; without
+#                  it (-n 0, or no -n) it is 2 with that line.
+#   build          (build.sh, which says "could not run" with 127: its 2
+#                  is also what bash exits with for a syntax error)
+#                  127 -> CODE; anything else -> 1
+#   pyinstaller    127 -> CODE; anything else -> 1
+#
+# No step outlives the script: on INT, TERM, HUP, PIPE and on any exit,
+# _steps_stop ends what is still running.
 
 # The temp directory holds the logs; callers may put their own files in
 # it, and must not set an EXIT trap, which would replace this one.
 steps_init() {
     STEPS_PROG="$1"
+    STEPS_CODE="${2:-2}"
+    # How long _steps_stop waits at each stage, in tenths of a second.
+    STEPS_GRACE="${STEPS_GRACE:-100}"
+    STEPS_INT_WAIT="${STEPS_INT_WAIT:-100}"
+    STEPS_TERM_WAIT="${STEPS_TERM_WAIT:-30}"
     STEPS_KINDS=()
     STEPS_LABELS=()
     STEPS_CMDS=()
@@ -38,10 +48,11 @@ steps_init() {
     STEPS_WAITED=0
     if ! STEPS_DIR="$(mktemp -d)"; then
         echo "$STEPS_PROG: cannot create a temp directory: fix the environment" >&2
-        exit 2
+        exit "$STEPS_CODE"
     fi
-    trap 'rm -rf "$STEPS_DIR"' EXIT
-    trap _steps_interrupted INT TERM HUP
+    trap '_steps_stop; rm -rf "$STEPS_DIR" || true' EXIT
+    trap '_steps_interrupted grace' INT
+    trap _steps_interrupted TERM HUP PIPE
 }
 
 # The pids of the tree under $1, children before their parent.
@@ -53,31 +64,88 @@ _steps_tree() {
     echo "$1"
 }
 
-# Stop every step with all it started, wait (10 s at most) until they are
-# gone, and exit 2: an interrupted run has checked nothing. TERM, because
-# an asynchronous command may have been started with SIGINT ignored. No
-# `set -m`: a caller that kills this script's process group must still
-# reach every child.
-_steps_interrupted() {
-    trap '' INT TERM HUP
+# Sets STEPS_LEFT to the pids of the running jobs, of those it already
+# held that are still alive, and of everything under either, each once
+# (a second SIGINT would cut a cleanup short). Held ones are kept because
+# what a job leaves behind when it dies is no longer under any job.
+_steps_collect() {
+    local root pid list=" "
+    for root in $(jobs -rp) $STEPS_LEFT; do
+        kill -0 "$root" 2>/dev/null || continue
+        for pid in $(_steps_tree "$root"); do
+            case "$list" in
+                *" $pid "*) ;;
+                *) list="$list$pid " ;;
+            esac
+        done
+    done
+    STEPS_LEFT="$list"
+}
+
+# Waits, $1 tenths of a second at most, until all of STEPS_LEFT is gone.
+_steps_gone() {
+    local tries=0 pid alive
+    while :; do
+        alive=0
+        for pid in $STEPS_LEFT; do
+            if kill -0 "$pid" 2>/dev/null; then
+                alive=1
+                break
+            fi
+        done
+        if [ "$alive" -eq 0 ]; then
+            return 0
+        fi
+        if [ "$tries" -ge "$1" ]; then
+            return 1
+        fi
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+}
+
+# Stop every running step with all it started: SIGINT first, so that
+# pytest runs its `finally` blocks and fixture teardown (a live run
+# removes what it made on Trac), then TERM, then KILL. With an argument,
+# first wait without sending anything. No `set -m`: a caller that kills
+# this script's process group must still reach every child.
+_steps_stop() {
+    if [ -z "$(jobs -rp)" ]; then
+        return 0
+    fi
+    trap '' INT TERM HUP PIPE
     # Keeps a step that sees its command die from reporting a FAIL.
     : >"$STEPS_DIR/interrupted" || true
-    local job pid tries=0
-    local pids=()
-    for job in $(jobs -p); do
-        for pid in $(_steps_tree "$job"); do
-            kill -TERM "$pid" 2>/dev/null || true
-            pids+=("$pid")
+    STEPS_LEFT=""
+    if [ -n "${1-}" ]; then
+        _steps_collect
+        if _steps_gone "$STEPS_GRACE"; then
+            return 0
+        fi
+    fi
+    local stage pid
+    for stage in "INT $STEPS_INT_WAIT" "TERM $STEPS_TERM_WAIT" "KILL $STEPS_TERM_WAIT"; do
+        _steps_collect
+        for pid in $STEPS_LEFT; do
+            kill -s "${stage% *}" "$pid" 2>/dev/null || true
         done
+        if _steps_gone "${stage#* }"; then
+            break
+        fi
     done
-    for pid in "${pids[@]}"; do
-        while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 100 ]; do
-            tries=$((tries + 1))
-            sleep 0.1
-        done
-    done
-    echo "$STEPS_PROG: interrupted, this run gives no verdict" >&2
-    exit 2
+    return 0
+}
+
+# The trap for a signal: an interrupted run has checked nothing. INT gets
+# the grace: a Ctrl-C in a terminal has already gone to the whole process
+# group, and a second SIGINT would break into the very cleanup we wait
+# for. If only the script got the signal, the grace runs out and the
+# steps get theirs.
+_steps_interrupted() {
+    trap '' INT TERM HUP PIPE
+    _steps_stop "${1-}"
+    echo "$STEPS_PROG: interrupted, this run gives no verdict" >&2 || true
+    exit "$STEPS_CODE"
 }
 
 # Sets CI_WORKERS, the number of pytest worker processes (0: none, as in
@@ -89,7 +157,7 @@ steps_workers() {
     if [ -n "${CI_WORKERS+set}" ]; then
         if ! [[ "$CI_WORKERS" =~ ^[0-9]+$ ]]; then
             echo "$STEPS_PROG: CI_WORKERS must be a number of pytest workers, not '$CI_WORKERS'" >&2
-            exit 2
+            exit "$STEPS_CODE"
         fi
         return 0
     fi
@@ -134,8 +202,8 @@ step_start() {
     STEPS_PIDS[i]=$!
 }
 
-# The script's exit code for a step of KIND $1 that exited $2 (not 0) and
-# logged to $3.
+# For a step of KIND $1 that exited $2 (not 0) and logged to $3: 1 if a
+# check failed, 2 if it could not run (the caller turns that into CODE).
 _step_verdict() {
     local kind="$1" rc="$2" log="$3"
     case "$kind" in
@@ -150,14 +218,14 @@ _step_verdict() {
                 echo 2
             fi
             ;;
-        build) if [ "$rc" -eq 127 ] || [ "$rc" -eq 2 ]; then echo 2; else echo 1; fi ;;
+        build) if [ "$rc" -eq 127 ]; then echo 2; else echo 1; fi ;;
         pyinstaller) if [ "$rc" -eq 127 ]; then echo 2; else echo 1; fi ;;
     esac
 }
 
 # Wait, in start order, for the steps started since the last call, and
 # return the verdict. A failed check (1) stands whatever else could not
-# run (2): the change needs fixing however the environment is, and both
+# run (CODE): the change needs fixing however the environment is, and both
 # are named above the last line.
 steps_result() {
     local i rc mapped meaning log verdict=0
@@ -180,7 +248,7 @@ steps_result() {
         else
             meaning="could not run: fix the environment"
             if [ "$verdict" -eq 0 ]; then
-                verdict=2
+                verdict="$STEPS_CODE"
             fi
         fi
         echo "$STEPS_PROG: step ${STEPS_KINDS[i]} (${STEPS_CMDS[i]}) exited $rc; $meaning" >&2

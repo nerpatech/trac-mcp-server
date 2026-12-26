@@ -130,7 +130,7 @@ def test_each_build_has_its_own_directories_and_absolute_paths(
         ("trac-convert", 1, 1),
         # PyInstaller's own exit 2 is still a failed build.
         ("trac-mcp-server", 2, 1),
-        ("trac-convert", 127, 2),
+        ("trac-convert", 127, 127),
     ],
 )
 def test_one_failing_build_fails_and_shows_its_output(
@@ -160,7 +160,7 @@ def test_one_failing_build_fails_and_shows_its_output(
 def test_a_binary_that_does_not_start_is_a_failed_build(
     tmp_path, smoke_code
 ):
-    # ci.sh reads build.sh's 2 and 127 as "could not run"; a binary that
+    # ci.sh reads build.sh's 127 as "could not run"; a binary that
     # was built and does not answer --version is a broken change.
     result, _root, _records = _build(tmp_path, smoke_code=smoke_code)
     assert result.returncode == 1, (result.stdout, result.stderr)
