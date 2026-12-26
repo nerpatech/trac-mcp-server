@@ -114,39 +114,14 @@ def test_build_warnings_grows_linearly_on_hostile_input(unit):
     )
 
 
-# A missing wiki anchor with no href makes the check read the source's
-# authored links (#368).
+# A missing wiki anchor with no href makes the check read what the source
+# holds in brackets (#368).
 NO_HREF_FACTS = extract_facts(
     '<p><a class="missing wiki">TracClient</a></p>'
 )
 
 
-def _no_href_warnings(source):
-    return build_warnings(
-        markdown_source=None,
-        tracwiki=source,
-        facts=NO_HREF_FACTS,
-        probes={},
-        check_targets=False,
-        source_format="tracwiki",
-    )
-
-
-@pytest.mark.parametrize("unit", ["[[", "["])
-def test_authored_link_scan_grows_linearly_on_unclosed_openers(unit):
-    n = FULL_SIZE // len(unit)
-    ratio, small, big = _growth(
-        _no_href_warnings, _as_build(unit), n, repeats=REPEATS
-    )
-    assert ratio < GROWTH_LIMIT, (
-        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
-        f"(limit {GROWTH_LIMIT}x): {small:.4f}s, then {big:.4f}s"
-    )
-    assert big < CPU_CEILING_S, f"{big:.2f}s; growth was {ratio:.1f}x"
-
-
-def _linked_no_href_warnings(built):
-    source, facts = built
+def _no_href_warnings(source, facts=NO_HREF_FACTS):
     return build_warnings(
         markdown_source=None,
         tracwiki=source,
@@ -157,55 +132,52 @@ def _linked_no_href_warnings(built):
     )
 
 
-def _no_href_build(source, anchor=lambda i: ""):
-    """``build(n)``: ``source(n)`` and a render with the href-less missing
-    anchor and one of ``anchor(i)`` for each i below n."""
-
-    def build(n):
-        anchors = "".join(anchor(i) for i in range(n))
-        return source(n), extract_facts(
-            f'<p><a class="missing wiki">TracClient</a>{anchors}</p>'
-        )
-
-    return build
+# Closed, so that the line is read; bare `TracClient` so that it is looked
+# up.
+def _bracket_run(count):
+    return "TracClient " + "[" * count + "]"
 
 
-BRACKET_BUILDS = {
-    "unclosed openers": (
-        _no_href_build(lambda n: "[ TracClient " * n),
-        FULL_SIZE // 13,
-    ),
-    "deep nesting": (
-        _no_href_build(lambda n: "[" * n + "TracClient" + "]" * n),
-        FULL_SIZE // 2,
-    ),
-    "many names in one pair": (
-        _no_href_build(lambda n: "[" + "TracClient " * n + "]"),
-        FULL_SIZE // 11,
-    ),
-    "many live anchors against many pairs": (
-        _no_href_build(
-            lambda n: "".join(
-                f"[wiki:Rules{i}/TracClient TracClient]\n"
-                for i in range(n)
-            ),
-            lambda i: (
-                f'<a class="wiki" href="/wiki/Other{i}/TracClient">'
-                "TracClient</a>"
-            ),
-        ),
-        1600,
-    ),
-}
-
-
-@pytest.mark.parametrize(
-    "build,n", list(BRACKET_BUILDS.values()), ids=list(BRACKET_BUILDS)
-)
-def test_bracket_count_grows_linearly(build, n):
+def test_bracketed_text_grows_linearly_in_time_and_memory():
     ratio, small, big = _growth(
-        _linked_no_href_warnings, build, n, repeats=REPEATS
+        _no_href_warnings, _bracket_run, FULL_SIZE, repeats=REPEATS
     )
+    assert ratio < GROWTH_LIMIT, (
+        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small:.4f}s, then {big:.4f}s"
+    )
+    assert big < CPU_CEILING_S, f"{big:.2f}s; growth was {ratio:.1f}x"
+
+    small_input = _bracket_run(FULL_SIZE // GROWTH_FACTOR)
+    small_peak = min(
+        _peak_bytes(_no_href_warnings, small_input) for _ in range(3)
+    )
+    big_peak = _peak_bytes(_no_href_warnings, _bracket_run(FULL_SIZE))
+    assert big_peak / small_peak < GROWTH_LIMIT, (
+        f"peak memory went from {small_peak / 1e6:.2f} MB to "
+        f"{big_peak / 1e6:.2f} MB for {GROWTH_FACTOR}x the input"
+    )
+
+
+def _many_names(count):
+    names = [
+        "Word"
+        + string.ascii_uppercase[i // 676]
+        + string.ascii_lowercase[i // 26 % 26]
+        + string.ascii_lowercase[i % 26]
+        for i in range(count)
+    ]
+    anchors = "".join(f'<a class="missing wiki">{n}</a>' for n in names)
+    source = " ".join(names) + " [" + "x " * count + "]"
+    return source, extract_facts(f"<p>{anchors}</p>")
+
+
+def test_bracketed_look_ups_grow_linearly_with_many_names():
+    def run(built):
+        return _no_href_warnings(*built)
+
+    n = FULL_SIZE // 16
+    ratio, small, big = _growth(run, _many_names, n, repeats=REPEATS)
     assert ratio < GROWTH_LIMIT, (
         f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
         f"(limit {GROWTH_LIMIT}x): {small:.4f}s, then {big:.4f}s"

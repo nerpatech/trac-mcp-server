@@ -1399,6 +1399,13 @@ def _sourced_warnings(tracwiki, html):
     )
 
 
+def _codes_for(tracwiki, *anchors):
+    return [
+        w["code"]
+        for w in _sourced_warnings(tracwiki, " and ".join(anchors))
+    ]
+
+
 def test_368_bare_word_without_href_is_incidental():
     warnings = _sourced_warnings(
         "Uses TracClient here.", f"Uses {_NO_HREF_TRACCLIENT} here."
@@ -1411,245 +1418,74 @@ def test_368_bare_word_without_href_is_incidental():
 
 
 @pytest.mark.parametrize(
-    "tracwiki,text",
+    "tracwiki",
     [
-        ("[[NoSuchPage]]", "NoSuchPage"),
-        ("wiki:NoSuchPage", "wiki:NoSuchPage"),
+        "`TracClient` and TracClient",
+        "{{{\nTracClient\n}}}\nTracClient",
+        "See [wiki:Other the page]. TracClient is a class.",
+        "[x] done\nTracClient",
+        "TracClient has [wiki:Other a page]",
+        "[wiki:Other a page] describes TracClient",
     ],
 )
-def test_368_authored_link_without_href_stays_an_error(tracwiki, text):
-    warnings = _sourced_warnings(
-        tracwiki, f'<a class="missing wiki">{text}</a>'
-    )
-    assert [w["code"] for w in warnings] == ["missing_local_target"], (
-        warnings
-    )
-
-
-def test_368_mixed_document_without_href_reports_one_of_each():
-    codes = [
-        w["code"]
-        for w in _sourced_warnings(
-            "[[TracClient]] and TracClient",
-            f"{_NO_HREF_TRACCLIENT} and {_NO_HREF_TRACCLIENT}",
-        )
-    ]
-    assert sorted(codes) == [
-        "incidental_wiki_autolink",
-        "missing_local_target",
-    ], codes
-
-
-def test_368_non_autolinkable_name_without_href_stays_an_error():
-    warnings = _sourced_warnings(
-        "See [[Page]]. The Page is missing.",
-        'See <a class="missing wiki">Page</a>. The Page is missing.',
-    )
-    assert [w["code"] for w in warnings] == ["missing_local_target"], (
-        warnings
-    )
-
-
-@pytest.mark.parametrize("page", ["TracClient", "Foo/TracClient"])
-def test_368_resolved_word_keeps_an_authored_dead_link_an_error(page):
-    """The bare word resolved, so the missing anchor reading the same
-    was authored: Trac renders every bare word of a document alike."""
-    codes = [
-        w["code"]
-        for w in _sourced_warnings(
-            "[wiki:DeadPage TracClient] and TracClient",
-            f"{_NO_HREF_TRACCLIENT} and "
-            f"{_resolved_anchor(page, 'TracClient')}",
-        )
-    ]
-    assert codes == ["missing_local_target"], codes
-
-
-def test_368_forbidden_word_keeps_an_authored_dead_link_an_error():
-    codes = [
-        w["code"]
-        for w in _sourced_warnings(
-            "[wiki:DeadPage TracClient] and TracClient",
-            f"{_NO_HREF_TRACCLIENT} and "
-            '<a class="forbidden wiki" '
-            'title="no permission to view this wiki page">TracClient</a>',
-        )
-    ]
-    assert "missing_local_target" in codes, codes
-    assert "incidental_wiki_autolink" not in codes, codes
-
-
-def test_368_label_on_another_page_does_not_hold_back_the_downgrade():
-    codes = [
-        w["code"]
-        for w in _sourced_warnings(
-            "[wiki:Other TracClient] and TracClient",
-            f"{_resolved_anchor('Other', 'TracClient')} and "
-            f"{_NO_HREF_TRACCLIENT}",
-        )
-    ]
+def test_368_word_outside_all_brackets_is_incidental(tracwiki):
+    codes = _codes_for(tracwiki, _NO_HREF_TRACCLIENT)
     assert codes == ["incidental_wiki_autolink"], codes
 
 
-def test_368_no_source_without_href_stays_an_error():
-    warnings = _sourced_warnings("", _NO_HREF_TRACCLIENT)
-    assert [w["code"] for w in warnings] == ["missing_local_target"], (
-        warnings
-    )
-
-
 @pytest.mark.parametrize(
-    "tail",
+    "tracwiki,anchor",
     [
-        "TracClient::connect",
-        "other:TracClient",
-        "http://h/?q=TracClient",
+        ("[[NoSuchPage]]", "NoSuchPage"),
+        ("wiki:NoSuchPage", "wiki:NoSuchPage"),
+        ("See [[Page]]. The Page is missing.", "Page"),
+        ("", "TracClient"),
     ],
+    ids=["double-bracket", "realm", "not-autolinkable", "no-source"],
 )
-def test_368_word_trac_did_not_link_lends_nothing_to_a_dead_link(tail):
-    """The one anchor is the authored link's, though the word also
-    counts as bare in the source."""
-    warnings = _sourced_warnings(
-        f"[wiki:DeadPage TracClient] calls {tail}",
-        f"{_NO_HREF_TRACCLIENT} calls {tail}",
-    )
-    assert [w["code"] for w in warnings] == ["missing_local_target"], (
-        warnings
-    )
-
-
-def test_368_live_link_under_a_longer_name_does_not_hold_the_word():
-    warnings = _sourced_warnings(
-        "[wiki:Rules/TracClient TracClient] and TracClient",
-        f"{_resolved_anchor('Rules/TracClient', 'TracClient')} and "
-        f"{_NO_HREF_TRACCLIENT}",
-    )
-    assert [w["code"] for w in warnings] == [
-        "incidental_wiki_autolink"
-    ], warnings
-
-
-def test_368_dead_link_and_word_without_href_report_one_of_each():
-    codes = [
-        w["code"]
-        for w in _sourced_warnings(
-            "[wiki:DeadPage TracClient] and TracClient",
-            f"{_NO_HREF_TRACCLIENT} and {_NO_HREF_TRACCLIENT}",
-        )
-    ]
-    assert sorted(codes) == [
-        "incidental_wiki_autolink",
-        "missing_local_target",
-    ], codes
-
-
-@pytest.mark.parametrize(
-    "link",
-    [
-        "[[DeadPage|TracClient]]",
-        "[wiki:DeadPage '''TracClient''']",
-        "[wiki:DeadPage `TracClient`]",
-    ],
-)
-def test_368_authored_label_in_any_form_counts_as_a_dead_link(link):
-    warnings = _sourced_warnings(
-        f"{link} other:TracClient",
-        f"{_NO_HREF_TRACCLIENT} other:TracClient",
-    )
-    assert [w["code"] for w in warnings] == ["missing_local_target"], (
-        warnings
-    )
-
-
-def test_368_external_link_label_does_not_hold_the_word():
-    warnings = _sourced_warnings(
-        "[https://h/TracClient TracClient] and TracClient",
-        '<a class="ext-link" href="https://h/TracClient">TracClient</a>'
-        f" and {_NO_HREF_TRACCLIENT}",
-    )
-    assert [w["code"] for w in warnings] == [
-        "incidental_wiki_autolink"
-    ], warnings
-
-
-_TAIL = " calls TracClient::connect"
-
-
-def _codes_for(tracwiki, *anchors):
-    return [
-        w["code"]
-        for w in _sourced_warnings(tracwiki, " and ".join(anchors))
-    ]
-
-
-def _assert_authored_dead_link_kept(tracwiki):
-    """A dead link beside the bare word, which resolved."""
+def test_368_anchor_that_cannot_be_incidental_stays_an_error(
+    tracwiki, anchor
+):
     codes = _codes_for(
-        tracwiki,
-        _NO_HREF_TRACCLIENT,
-        _resolved_anchor("TracClient", "TracClient"),
+        tracwiki, f'<a class="missing wiki">{anchor}</a>'
     )
-    assert "missing_local_target" in codes, codes
-    assert "incidental_wiki_autolink" not in codes, codes
+    assert codes == ["missing_local_target"], codes
 
 
 @pytest.mark.parametrize(
     "tracwiki",
     [
+        "[wiki:DeadPage TracClient] and TracClient",
+        "[wiki:DeadPage TracClient] calls TracClient::connect",
+        # Refused although nothing here is dead but the word.
+        "[wiki:Rules/TracClient TracClient] and TracClient",
+        "[https://h/TracClient TracClient] and TracClient",
+        "![wiki:DeadPage TracClient] and TracClient",
+        # Code that Trac renders, or that only looks bracketed.
         "{{{\n#!div\n[wiki:DeadPage TracClient]\n}}}\nTracClient",
-        "{{{#!div\n[wiki:DeadPage TracClient]\n}}}\nTracClient",
+        "{{{\n#!rtl\n[wiki:DeadPage TracClient]\n}}}\nTracClient",
         "```\n[wiki:DeadPage TracClient]\n```\nTracClient",
-    ],
-    ids=["div", "div-one-line", "backtick-fence"],
-)
-def test_368_link_in_a_block_trac_renders_is_counted(tracwiki):
-    _assert_authored_dead_link_kept(tracwiki)
-
-
-@pytest.mark.parametrize(
-    "link",
-    [
-        "[[Dead [old]|TracClient]]",
-        '["Dead [old]" TracClient]',
-        "[wiki:DeadPage\u200bTracClient]",
-    ],
-    ids=["double", "quoted", "zero-width-space"],
-)
-def test_368_link_of_any_grammar_is_counted(link):
-    _assert_authored_dead_link_kept(f"{link} The TracClient class")
-
-
-@pytest.mark.parametrize(
-    "link",
-    [
-        "[wiki:TracClient#a]",
-        "[wiki:TracClient?action=edit]",
-        "[wiki:/TracClient]",
-        "[[wiki:/TracClient]]",
-        "[[../TracClient]]",
-        '["TracClient"]',
-        "[../TracClient]",
-        '["Meeting: notes" TracClient]',
+        "``[wiki:DeadPage TracClient]`` and TracClient",
+        "[wiki:Dead`Page TracClient] and `x TracClient`",
+        # Grammar that no reading of the link's target is needed for.
+        '[wiki:"Dead]Page" TracClient] and TracClient',
+        "[wiki:DeadPage Trac\u200bClient] and TracClient",
+        "[wiki:DeadPage Trac'''Client'''] and TracClient",
     ],
 )
-def test_368_any_bracket_holding_the_word_is_counted(link):
-    codes = _codes_for(link + _TAIL, _NO_HREF_TRACCLIENT)
-    assert codes == ["missing_local_target"], codes
-
-
-def test_368_one_live_link_accounts_for_one_bracket_only():
+def test_368_name_in_brackets_keeps_the_anchor_an_error(tracwiki):
     codes = _codes_for(
-        "[wiki:Setup TracClient] and [wiki:Rules/Setup TracClient] for "
-        "TracClient::connect",
-        _resolved_anchor("Rules/Setup", "TracClient"),
+        tracwiki,
         _NO_HREF_TRACCLIENT,
+        _resolved_anchor("TracClient", "TracClient"),
     )
     assert codes == ["missing_local_target"], codes
 
 
-def test_368_the_word_resolving_does_not_account_for_a_bracket():
+def test_368_macro_listing_the_page_does_not_clear_a_dead_link():
     codes = _codes_for(
-        "[wiki:./TracClient TracClient] and TracClient",
+        "[[TitleIndex(Trac)]]\n[wiki:DeadPage TracClient] and TracClient",
+        '<a href="http://h/p/wiki/TracClient">TracClient</a>',
         _NO_HREF_TRACCLIENT,
         _resolved_anchor("TracClient", "TracClient"),
     )
@@ -1657,52 +1493,38 @@ def test_368_the_word_resolving_does_not_account_for_a_bracket():
 
 
 @pytest.mark.parametrize(
-    "target,page",
+    "tracwiki,other",
     [
-        ("Foo#sec", "Foo#sec"),
-        ("Foo@1", "Foo?version=1"),
-        ("Foo?action=diff", "Foo?action=diff"),
-        ("Foo/", "Foo"),
-        ("Foo\u200b", "Foo"),
+        ("[[TracClient]] and TracClient", _NO_HREF_TRACCLIENT),
+        (
+            "[wiki:Sandbox/New TracClient] and TracClient",
+            '<a class="missing wiki" href="http://h/p/wiki/Sandbox/New">'
+            "TracClient</a>",
+        ),
     ],
+    ids=["mixed", "beside-a-missing-link-with-href"],
 )
-def test_368_live_labelled_link_accounts_for_its_bracket(target, page):
-    codes = _codes_for(
-        f"[wiki:{target} TracClient] and TracClient",
-        _resolved_anchor(page, "TracClient"),
-        _NO_HREF_TRACCLIENT,
+def test_368_both_missing_anchors_are_errors(tracwiki, other):
+    codes = _codes_for(tracwiki, other, _NO_HREF_TRACCLIENT)
+    assert codes == ["missing_local_target"] * 2, codes
+
+
+def test_368_names_past_the_look_up_bound_stay_errors():
+    names = [
+        f"Word{chr(65 + i // 26)}{chr(97 + i % 26)}" for i in range(205)
+    ]
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            " ".join(names),
+            " ".join(f'<a class="missing wiki">{n}</a>' for n in names),
+        )
+    ]
+    assert (
+        codes
+        == ["incidental_wiki_autolink"] * 200
+        + ["missing_local_target"] * 5
     )
-    assert codes == ["incidental_wiki_autolink"], codes
-
-
-def test_368_live_link_without_a_class_accounts_for_its_bracket():
-    codes = _codes_for(
-        "[/ticket/5 TracClient] and TracClient",
-        '<a href="/ticket/5">TracClient</a>',
-        _NO_HREF_TRACCLIENT,
-    )
-    assert codes == ["incidental_wiki_autolink"], codes
-
-
-def test_368_missing_link_with_an_href_accounts_for_its_bracket():
-    codes = _codes_for(
-        "[wiki:Sandbox/New TracClient] and TracClient",
-        '<a class="missing wiki" href="http://h/p/wiki/Sandbox/New">'
-        "TracClient</a>",
-        _NO_HREF_TRACCLIENT,
-    )
-    assert sorted(codes) == [
-        "incidental_wiki_autolink",
-        "missing_local_target",
-    ], codes
-
-
-@pytest.mark.parametrize(
-    "code", ["`TracClient`", "{{{\nTracClient\n}}}"]
-)
-def test_368_word_in_code_is_not_a_bracket(code):
-    codes = _codes_for(f"{code}\nTracClient", _NO_HREF_TRACCLIENT)
-    assert codes == ["incidental_wiki_autolink"], codes
 
 
 @pytest.mark.parametrize(
