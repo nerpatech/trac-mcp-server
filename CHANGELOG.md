@@ -73,7 +73,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 - **An ordinary CamelCase word no longer refuses a write for an account without `WIKI_CREATE` (Trac /trac_mcp_server #368).** Trac gives such an account's link to a missing page no `href`, so the word was reported as `missing_local_target`. It is now the warning `incidental_wiki_autolink`, as for other accounts. A link somebody wrote to a missing page is still refused.
-  - **Tests**: `tests/test_preview_checks.py`, three of the new ones seen failing first.
+  - **Tests**: `tests/test_preview_checks.py` and `tests/test_preview_checks_linear.py`; the word's case and the dead links a first version of the fix let through were seen failing first.
 - **The link checks say when a missing Trac permission is the reason (Trac /trac_mcp_server #361).** This concerns accounts without `WIKI_VIEW` or `TICKET_VIEW`; which writes are refused does not change.
   - **Without `WIKI_VIEW`, on a write**: the `UNCHECKED` note names the permission and says that it holds for every write by the account. It read like a passing fault.
   - **Without `TICKET_VIEW`**: the refusal of a `#N`, `ticket:N` or `attachment:` link says that the target may exist and be hidden from this account, and how to keep the link. It said only that it does not exist. `source:`, `export:`, `changeset:` and `log:` links, which Trac also marks missing when hidden, are treated alike.

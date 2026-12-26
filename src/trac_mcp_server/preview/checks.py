@@ -721,30 +721,95 @@ def _autolinked_page_name(anchor: Any) -> str | None:
         page = text
     else:
         page = _wiki_href_page(anchor.href)
-        if text != page:
+        if page is None or text != page:
             return None
     if not _is_autolink_page_name(page):
         return None
     return page
 
 
-def _resolved_wiki_names(anchors) -> set[str]:
-    """Each text a wiki anchor shows for a page it resolved (or may not
-    view, which has no href): the text is the href's page, or the last
-    part of it, since a bare word can resolve higher or beside."""
-    names = set()
+# The two bracket link forms, for `_authored_dead_links`. Neither holds a
+# bracket or a newline, so an opener's scan stops at the next one and both
+# are linear (ticket #289). A leading `!` escapes the link.
+_DOUBLE_LINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]*)\]\]")
+_SINGLE_LINK_RE = re.compile(r"(!?)\[([^\[\]\n]*)\]")
+
+# `target label` inside single brackets; the target may be quoted.
+_LINK_TARGET_LABEL_RE = re.compile(
+    r"""\s*((?:wiki:)?(?:"[^"]*"|'[^']*')|\S*)(.*)"""
+)
+_OTHER_SCHEME_RE = re.compile(r"[A-Za-z][\w.+-]*:")
+_RELATIVE_PREFIX_RE = re.compile(r"(?:\.{0,2}/)+")
+
+# Stripped from both ends of a label: space, quotes and wiki markup.
+_LABEL_MARKUP = " \t\r'\"`*_~^,/{}"
+
+
+def _authored_wiki_links(tracwiki: str):
+    """`(target, displayed text)` of each bracketed wiki link in the
+    source, outside code. The text is read from the source itself, since
+    a label in backticks is blanked in the scanned copy."""
+    scan = blank_inline_code_spans(
+        blank_code_fences(tracwiki), triple_brace=True
+    )
+    for pattern in (_DOUBLE_LINK_RE, _SINGLE_LINK_RE):
+        for match in pattern.finditer(scan):
+            if match.group(1):
+                continue
+            inner = tracwiki[match.start(2) : match.end(2)]
+            if pattern is _DOUBLE_LINK_RE:
+                target, _, label = inner.partition("|")
+            else:
+                parts = _LINK_TARGET_LABEL_RE.match(inner)
+                if parts is None:
+                    continue
+                target, label = parts.groups()
+            target = target.strip().strip("\"'")
+            label = label.strip(_LABEL_MARKUP)
+            prefixed = target.startswith("wiki:")
+            if prefixed:
+                target = target[len("wiki:") :].strip("\"'")
+            elif target.startswith(("#", "//", "{")) or (
+                _OTHER_SCHEME_RE.match(target)
+            ):
+                continue
+            if pattern is _SINGLE_LINK_RE and not (label or prefixed):
+                continue
+            yield target, label or target
+        scan = pattern.sub(_blank_preserving_layout, scan)
+
+
+def _authored_dead_links(tracwiki: str, anchors) -> Counter[str]:
+    """For each displayed text, the authored wiki links the render does
+    not show live: no resolved anchor with an href reads that text and
+    points at the link's target, or at a page ending in it."""
+    # Page names reversed and sorted, so "ends with /target" is a prefix
+    # search and many links against many anchors stay near linear.
+    live: dict[str, list[str]] = {}
     for anchor in anchors:
         if "wiki" not in anchor.classes or "missing" in anchor.classes:
             continue
-        text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
-        if anchor.href is not None:
-            page = _wiki_href_page(anchor.href)
-            if page is None or not (
-                page == text or page.endswith(f"/{text}")
-            ):
-                continue
-        names.add(text)
-    return names
+        page = _wiki_href_page(anchor.href) if anchor.href else None
+        if page is not None:
+            text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
+            live.setdefault(text, []).append(f"/{page}"[::-1])
+    for pages in live.values():
+        pages.sort()
+
+    dead: Counter[str] = Counter()
+    for target, text in _authored_wiki_links(tracwiki):
+        path = re.split(r"[#?@]", target, maxsplit=1)[0]
+        prefix = _RELATIVE_PREFIX_RE.match(path)
+        if prefix:
+            path = path[prefix.end() :]
+        wanted = f"/{path}"[::-1]
+        pages = live.get(text, [])
+        at = bisect_left(pages, wanted)
+        if not (
+            path and at < len(pages) and pages[at].startswith(wanted)
+        ):
+            dead[text] += 1
+    return dead
 
 
 # A BARE attachment reference in source (ticket #113): `attachment:FILE`
@@ -909,11 +974,15 @@ def _check_missing_local_target(
     one-test form downgrades a genuinely dead link. The shape gate in
     `_autolinked_page_name` is what keeps that row an error.
 
-    WITHOUT AN HREF (ticket #368) a label cannot be told from the
-    target: `[wiki:DeadPage TracClient]` reads like the word
-    `TracClient`. Trac renders every bare word of a document alike, so
-    where the same render shows that word resolved (or forbidden), the
-    href-less missing anchor was authored and stays an error.
+    WITHOUT AN HREF (ticket #368) the render cannot say which anchor a
+    link wrote: `[wiki:DeadPage TracClient]` reads like the word
+    `TracClient`, and a word the source counts as bare need not have been
+    linked at all (`TracClient::connect`). So the source decides: of the
+    href-less missing anchors reading X, as many as there are authored
+    wiki links displaying X and not shown live by the render stay errors.
+    Only the rest may be incidental, within the bare budget. A forbidden
+    anchor has no href and shows nothing live, and a doubtful link is
+    counted, which keeps the error.
 
     COUNTING, not a boolean, so a mixed document reports both. A
     document carrying `[[TracClient]]` AND the prose word `TracClient`
@@ -1000,7 +1069,17 @@ def _check_missing_local_target(
         if attachment_names and tracwiki
         else 0
     )
-    resolved = _resolved_wiki_names(facts.anchors)
+    # How many href-less anchors of each name no authored link accounts
+    # for. The source is scanned only when there is such an anchor.
+    spare = Counter(
+        a.text.replace(_ZERO_WIDTH_ICON, "")
+        for a in facts.anchors
+        if a.href is None
+        and "wiki" in a.classes
+        and "missing" in a.classes
+    )
+    if spare and tracwiki:
+        spare -= _authored_dead_links(tracwiki, facts.anchors)
     warnings = []
     for anchor in facts.anchors:
         if "missing" not in anchor.classes:
@@ -1009,10 +1088,13 @@ def _check_missing_local_target(
             attachment_budget -= 1
             continue
         page = _autolinked_page_name(anchor)
-        if anchor.href is None and page in resolved:
-            page = None
+        if page is not None and anchor.href is None:
+            if spare[page] <= 0:
+                page = None
         if page is not None and budget.get(page, 0) > 0:
             budget[page] -= 1
+            if anchor.href is None:
+                spare[page] -= 1
             warnings.append(
                 _warning(
                     "incidental_wiki_autolink",

@@ -1499,6 +1499,80 @@ def test_368_no_source_without_href_stays_an_error():
 
 
 @pytest.mark.parametrize(
+    "tail",
+    [
+        "TracClient::connect",
+        "other:TracClient",
+        "http://h/?q=TracClient",
+    ],
+)
+def test_368_word_trac_did_not_link_lends_nothing_to_a_dead_link(tail):
+    """The one anchor is the authored link's, though the word also
+    counts as bare in the source."""
+    warnings = _sourced_warnings(
+        f"[wiki:DeadPage TracClient] calls {tail}",
+        f"{_NO_HREF_TRACCLIENT} calls {tail}",
+    )
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+
+
+def test_368_live_link_under_a_longer_name_does_not_hold_the_word():
+    warnings = _sourced_warnings(
+        "[wiki:Rules/TracClient TracClient] and TracClient",
+        f"{_resolved_anchor('Rules/TracClient', 'TracClient')} and "
+        f"{_NO_HREF_TRACCLIENT}",
+    )
+    assert [w["code"] for w in warnings] == [
+        "incidental_wiki_autolink"
+    ], warnings
+
+
+def test_368_dead_link_and_word_without_href_report_one_of_each():
+    codes = [
+        w["code"]
+        for w in _sourced_warnings(
+            "[wiki:DeadPage TracClient] and TracClient",
+            f"{_NO_HREF_TRACCLIENT} and {_NO_HREF_TRACCLIENT}",
+        )
+    ]
+    assert sorted(codes) == [
+        "incidental_wiki_autolink",
+        "missing_local_target",
+    ], codes
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[[DeadPage|TracClient]]",
+        "[wiki:DeadPage '''TracClient''']",
+        "[wiki:DeadPage `TracClient`]",
+    ],
+)
+def test_368_authored_label_in_any_form_counts_as_a_dead_link(link):
+    warnings = _sourced_warnings(
+        f"{link} other:TracClient",
+        f"{_NO_HREF_TRACCLIENT} other:TracClient",
+    )
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+
+
+def test_368_external_link_label_does_not_hold_the_word():
+    warnings = _sourced_warnings(
+        "[https://h/TracClient TracClient] and TracClient",
+        '<a class="ext-link" href="https://h/TracClient">TracClient</a>'
+        f" and {_NO_HREF_TRACCLIENT}",
+    )
+    assert [w["code"] for w in warnings] == [
+        "incidental_wiki_autolink"
+    ], warnings
+
+
+@pytest.mark.parametrize(
     "name",
     [
         "row79a_bare_prose_camelcase",

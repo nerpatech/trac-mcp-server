@@ -114,6 +114,37 @@ def test_build_warnings_grows_linearly_on_hostile_input(unit):
     )
 
 
+# A missing wiki anchor with no href makes the check read the source's
+# authored links (#368).
+NO_HREF_FACTS = extract_facts(
+    '<p><a class="missing wiki">TracClient</a></p>'
+)
+
+
+def _no_href_warnings(source):
+    return build_warnings(
+        markdown_source=None,
+        tracwiki=source,
+        facts=NO_HREF_FACTS,
+        probes={},
+        check_targets=False,
+        source_format="tracwiki",
+    )
+
+
+@pytest.mark.parametrize("unit", ["[[", "["])
+def test_authored_link_scan_grows_linearly_on_unclosed_openers(unit):
+    n = FULL_SIZE // len(unit)
+    ratio, small, big = _growth(
+        _no_href_warnings, _as_build(unit), n, repeats=REPEATS
+    )
+    assert ratio < GROWTH_LIMIT, (
+        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small:.4f}s, then {big:.4f}s"
+    )
+    assert big < CPU_CEILING_S, f"{big:.2f}s; growth was {ratio:.1f}x"
+
+
 # The same inputs through the Markdown converter (what `convert_preview`
 # and `wiki_file_push` run), plus the shapes of its own scheme regexes.
 # `[1/` and `['a' ` were thought to be mistune's own cost (#259); they were
