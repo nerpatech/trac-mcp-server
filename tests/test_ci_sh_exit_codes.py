@@ -410,11 +410,21 @@ def _interrupt(tmp_path, env, signum, pidfiles, group=False):
     assert proc.returncode == 2, (out, err)
     assert left == [], "a process survived"
     assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
-    # The one line: bash's own "Killed" notice for a step came before or
-    # after it by chance.
-    assert err.splitlines() == [
-        "ci.sh: interrupted, this run gives no verdict"
-    ]
+    verdict = "ci.sh: interrupted, this run gives no verdict"
+    lines = err.splitlines()
+    if group:
+        # bash 5.2 itself may print a parse error here, when the signal
+        # lands while it is parsing; only our own notices are checked.
+        assert lines[-1] == verdict
+        assert not [
+            line
+            for line in lines
+            if "Killed" in line or "_step_run" in line
+        ], err
+    else:
+        # The one line: bash's own "Killed" notice for a step came before
+        # or after it by chance.
+        assert lines == [verdict]
     assert "=== All checks passed ===" not in out
     assert "FAIL " not in out
 
@@ -628,6 +638,38 @@ def test_an_early_exit_stops_the_steps_and_keeps_its_code(tmp_path):
         "exit 3\n",
     )
     assert _ends(tmp_path, proc) == 3
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_the_traps_do_nothing_in_a_child_process(tmp_path):
+    # A step's wrapper has the script's traps until it sets its own, and
+    # a group signal can reach it there. Run each trap's action in a
+    # subshell: it must leave the steps and the temp directory alone.
+    proc = _library_script(
+        tmp_path,
+        f"{_slow_step(tmp_path)}"
+        f'until [ -s "{tmp_path}/slow.pid" ]; do sleep 0.02; done\n'
+        "for sig in EXIT INT TERM HUP PIPE; do\n"
+        '    eval "set -- $(trap -p $sig)"\n'
+        "    rc=0\n"
+        '    ( eval "$3" ) || rc=$?\n'
+        '    [ -d "$STEPS_DIR" ] && [ ! -e "$STEPS_DIR/interrupted" ] &&\n'
+        '        kill -0 "${STEPS_PIDS[0]}" && echo "$sig $rc"\n'
+        "done\n"
+        "exit 0\n",
+    )
+    assert proc.stdout is not None
+    assert _ends(tmp_path, proc) == 0
+    assert proc.stdout.read().decode().splitlines() == [
+        "EXIT 0",
+        "INT 130",
+        "TERM 143",
+        "HUP 129",
+        "PIPE 141",
+    ]
+    assert (tmp_path / "err").read_text() == ""
 
 
 @pytest.mark.skipif(
