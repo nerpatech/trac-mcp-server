@@ -51,6 +51,8 @@ server:
   disabled_tools: []
   allowed_hosts: []
   allowed_origins: []
+  # restart_holds_dir: /var/db/trac-mcp/holds     # unset = no hold tools
+  # restart_notice_file: /var/db/notice/restart   # unset = no notice
 
 export:
   link_rewrites:
@@ -172,6 +174,8 @@ These govern the MCP server process itself -- transport, bind address, and auth 
 | `TRAC_MCP_MAX_INLINE_BYTES` | `5242880` (5 MiB) | Largest inline file-tool result in bytes (YAML `max_inline_bytes`); must be positive, zero or negative is refused at startup, an empty value counts as unset. See [MCP Tools](mcp-tools.md) |
 | `TRAC_MCP_OIDC_RPC_URL` | -- | OIDC-protected XML-RPC URL for per-user auth (shared/multi-tenant `http` deployments) -- see [HTTP Transport: OIDC Per-User Auth](http-transport.md#oidc-per-user-auth) |
 | `TRAC_MCP_OIDC_ALLOW_INSECURE_HTTP` | `false` | Accept a plain `http` `TRAC_MCP_OIDC_RPC_URL` on a non-loopback host, which sends users' access tokens unencrypted. Refused at startup otherwise |
+| `TRAC_MCP_RESTART_HOLDS_DIR` | -- | Absolute path of a directory the server writes holds against a restart to (YAML `restart_holds_dir`; no CLI flag). Set, it adds the `restart_hold_*` tools. An empty or blank value counts as unset; a relative path is refused at startup. Refused together with OIDC per-user auth. See [HTTP Transport: Restart Notice and Holds](http-transport.md#restart-notice-and-holds) |
+| `TRAC_MCP_RESTART_NOTICE_FILE` | -- | Absolute path of a notice file the server only reads; its text is added to tool results while valid (YAML `restart_notice_file`; no CLI flag). An empty or blank value counts as unset; a relative path, or one inside the holds directory, is refused at startup. See [HTTP Transport: Restart Notice and Holds](http-transport.md#restart-notice-and-holds) |
 | `TRAC_IDENTITIES` | -- | Path to a file mapping per-caller bearer tokens to their own Trac username/password (`http` transport only); see [HTTP Transport: Multiple Identities](http-transport.md#multiple-identities-trac_identities) |
 
 An empty or blank `TRAC_MCP_PORT` counts as unset: the YAML `port`, else `8080`, applies. The same holds for `TRAC_MCP_MAX_INLINE_BYTES`.

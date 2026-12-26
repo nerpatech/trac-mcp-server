@@ -31,6 +31,11 @@ heading and intro line are not read as rows.
   by its shape;
 - lines inside fenced code blocks are not headings: a fenced ``## x`` hides
   no missing section and reports no extra one.
+
+The restart-hold tools are served only with ``restart_holds_dir`` set, so
+they are not counted under "Available Tools" (Trac /trac_mcp_server #367):
+the index lists them in a section of their own, and the reference page has
+a section for each.
 """
 
 import functools
@@ -40,7 +45,7 @@ from pathlib import Path
 
 from trac_mcp_server.config_schema import ServerConfig
 from trac_mcp_server.mcp.server import PING_SPEC, build_registry
-from trac_mcp_server.mcp.tools import ALL_SPECS
+from trac_mcp_server.mcp.tools import ALL_SPECS, RESTART_HOLD_SPECS
 from trac_mcp_server.mcp.tools.registry import (
     with_page_alias,
     with_strict_schema,
@@ -66,6 +71,8 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 # The tool reference's prose sections: the only `## ` headings that are not
 # a registered tool name.
 PROSE_HEADINGS = frozenset({"Instance Routing", "Write Gate Status"})
+HOLD_NAMES = [spec.tool.name for spec in RESTART_HOLD_SPECS]
+HOLD_HEADING = "## Restart Hold Tools"
 
 
 def _registered() -> list[str]:
@@ -214,7 +221,7 @@ def test_tool_reference_has_a_section_per_registered_tool():
 
 
 def test_tool_reference_sections_name_registered_tools():
-    registered = set(_registered())
+    registered = set(_registered()) | set(HOLD_NAMES)
     headings = _page_headings()
     unknown = _unknown_headings(headings, registered)
     assert not unknown, (
@@ -225,6 +232,27 @@ def test_tool_reference_sections_name_registered_tools():
     named = [h for h in headings if h in registered]
     assert len(named) == len(set(named)), (
         f"{TOOLS_PAGE.name} has a section twice: {_duplicates(named)}"
+    )
+
+
+def test_index_lists_the_hold_tools_in_a_section_of_their_own():
+    lines = TOOL_INDEX.read_text(encoding="utf-8").splitlines()
+    assert HOLD_HEADING in lines, (
+        f"{TOOL_INDEX.name}: no {HOLD_HEADING!r}"
+    )
+    rows = []
+    for line in lines[lines.index(HOLD_HEADING) + 1 :]:
+        if line.startswith("## "):
+            break
+        if match := ROW.match(line):
+            rows.append(match.group(1))
+    assert rows == HOLD_NAMES
+
+
+def test_tool_reference_has_a_section_per_hold_tool():
+    missing = sorted(set(HOLD_NAMES) - set(_page_headings()))
+    assert not missing, (
+        f"{TOOLS_PAGE.name} has no section for {missing}"
     )
 
 

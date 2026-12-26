@@ -80,6 +80,7 @@ Provides three methods used by the MCP protocol handlers:
 src/trac_mcp_server/mcp/
 ├── server.py              # MCP protocol handlers, CLI, PING_SPEC
 ├── lifespan.py            # Server startup/shutdown, config loading
+├── restart.py             # Restart notice and hold files
 ├── tools/
 │   ├── __init__.py        # Aggregates ALL_SPECS from all modules
 │   ├── registry.py        # ToolSpec, ToolRegistry, load_permissions_file
@@ -92,7 +93,8 @@ src/trac_mcp_server/mcp/
 │   ├── wiki_read.py       # WIKI_READ_SPECS  (3 tools: get, search, recent_changes)
 │   ├── wiki_write.py      # WIKI_WRITE_SPECS (3 tools: create, update, delete)
 │   ├── wiki_file.py       # WIKI_FILE_SPECS  (3 tools: push, pull, detect_format)
-│   └── milestone.py       # MILESTONE_SPECS  (5 tools: list, get, create, update, delete)
+│   ├── milestone.py       # MILESTONE_SPECS  (5 tools: list, get, create, update, delete)
+│   └── restart_hold.py    # RESTART_HOLD_SPECS (3 tools: take, release, list; not in ALL_SPECS)
 └── resources/
     └── wiki.py            # MCP resource handlers (wiki page URIs)
 ```
@@ -197,6 +199,10 @@ declared_names = sorted(load_declared_instances())
 all_specs = with_instance_param([PING_SPEC] + ALL_SPECS, declared_names)
 registry = ToolRegistry(all_specs, allowed_permissions)
 ```
+
+`RESTART_HOLD_SPECS` is not part of `ALL_SPECS`: it is appended after
+`with_instance_param()`, only with `restart_holds_dir` set, and
+`handle_call_tool` dispatches these tools without resolving an instance.
 
 ## Request Flow
 

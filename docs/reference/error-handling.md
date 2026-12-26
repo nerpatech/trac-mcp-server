@@ -22,6 +22,8 @@ Action: {corrective_action}
 | `timeout_ticket_created` | `ticket_create` timed out, but the ticket was created anyway | Slow Trac response; the write landed after the client gave up |
 | `timeout_not_created` | `ticket_create` timed out and no matching ticket was found | Slow Trac response; the write most likely did not land |
 | `write_outcome_unknown` | A write was sent and no usable answer came back; it may be stored | Read timeout, dropped connection, HTTP 5xx, a reply that is not XML-RPC |
+| `restart_imminent` | `restart_hold_take` came too close to an announced restart | The restart notice's `hold_before` has passed |
+| `too_many_holds` | `restart_hold_take` found 20 active holds | Holds not released |
 | `server_error` | Server-side error | XML-RPC failure, network issues, Trac bugs |
 
 ## Corrective Actions by Error Type
@@ -121,6 +123,26 @@ Action: Read ticket #5 with ticket_get(ticket_id=5) on the same instance before 
 ```
 
 **Resolution:** Do what the Action line says, compare with what was sent, and write again only if it was not stored. Every tool that writes to Trac answers this way when the write request itself got a read timeout, a dropped connection, a broken reply, an HTTP 5xx, or a reply that is not XML-RPC (Trac /trac_mcp_server #354, #360). In the batch tools it is the failed item's error, `write_outcome_unknown: ...`. A connection that was never made, a certificate that does not verify, an HTTP 4xx and an XML-RPC fault mean nothing was stored and keep their own error type, as does a failing read before the write. `ticket_create` first looks for the ticket after a read timeout and answers `timeout_ticket_created` or `timeout_not_created`; it answers `write_outcome_unknown` if that search fails, and after any other lost answer. Two failures where nothing was sent are still reported as `write_outcome_unknown`: a TLS failure other than certificate verification (an `https://` URL on a plain HTTP port, for example), because the same error also covers failures after the request was sent; and an HTTP proxy that refuses the tunnel to Trac. `trac-mcp` exits 5 on it.
+
+### restart_imminent
+
+```
+Error (restart_imminent): A restart is announced and too close for a new hold; the notice is valid until 2027-01-15T09:00:00Z.
+
+Action: Wait for the restart, then take a hold if you still need one.
+```
+
+**Resolution:** Do not start work a restart would spoil until the server has restarted.
+
+### too_many_holds
+
+```
+Error (too_many_holds): 20 holds are active already.
+
+Action: Call restart_hold_list; release one that is no longer needed, or wait for one to expire.
+```
+
+**Resolution:** Release a hold of your own that is finished, or wait.
 
 ### server_error
 

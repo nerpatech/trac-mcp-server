@@ -114,3 +114,13 @@ These four need the `tracrpc_comment` Trac plugin on the server (see [plugins/RE
 | Tool | Description |
 |------|-------------|
 | `list_instances` | List configured and (via discovery) host-visible Trac instances |
+
+## Restart Hold Tools
+
+Listed only when [`restart_holds_dir`](http-transport.md#restart-notice-and-holds) is set, so not counted above. They reach no Trac and take no `instance` argument.
+
+| Tool | Description |
+|------|-------------|
+| `restart_hold_take` | Ask a deploy to wait before it restarts the server, for up to 60 minutes |
+| `restart_hold_release` | Release a hold |
+| `restart_hold_list` | List the active holds and the announced restart |

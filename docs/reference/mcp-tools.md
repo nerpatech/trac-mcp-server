@@ -1,6 +1,6 @@
 # MCP Tools Reference
 
-This page documents every tool the server registers, one section each. The [Tool Index](tool-index.md) lists them by area. `tests/test_tool_index.py` checks that the index lists each registered tool and that each registered tool has a `## <name>` section here, and that no section names a tool that is not registered.
+This page documents every tool the server registers, one section each. The [Tool Index](tool-index.md) lists them by area. `tests/test_tool_index.py` checks that the index lists each registered tool and that each registered tool has a `## <name>` section here, and that no section names a tool that is not registered. The three [`restart_hold_*`](#restart_hold_take) tools, registered only with `restart_holds_dir` set, have sections here too.
 
 ## Instance Routing
 
@@ -16,6 +16,9 @@ The exception is HTTP with OIDC per-user auth (`TRAC_MCP_OIDC_RPC_URL`; see
 there every call goes only to the configured endpoint and the `instance`
 argument is not offered, so none of the tools below carries it, and the
 instance echo described next is not added.
+
+The `restart_hold_*` tools reach no Trac: they take no `instance` argument and
+their results carry no instance echo.
 
 **Every result names the instance it reached.** Omitting the argument falls
 back to the server's default instance, which used to be silent: a page or
@@ -3735,6 +3738,161 @@ On its own page Trac titles a ticket's links to its own comments and description
   "arguments": {
     "page_name": "Rules/trac/RenderVerify"
   }
+}
+```
+
+---
+
+## restart_hold_take
+
+**Description:** Ask a deploy of this server to wait before it restarts it. Use it before work a restart would spoil and that cannot be repeated (a batch of writes, a test against this server); release it with `restart_hold_release` when done. It asks a deploy to wait, it does not guarantee it. Listed only with [`restart_holds_dir`](http-transport.md#restart-notice-and-holds) set.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `minutes` | integer | Yes | - | How long the hold lasts (1 to 60) |
+| `reason` | string | Yes | - | What a restart would spoil (1 to 200 printable characters, not all blank) |
+| `holder` | string | Yes | - | Who holds it: ticket, session and machine (1 to 100 printable characters, not all blank) |
+
+**Success Response:**
+```json
+{
+  "type": "text",
+  "text": "Hold f83a47b5 taken for #12, session a1b2, workstation until 2027-01-15T08:10:00Z (10 minutes): batch update of 40 tickets\nRelease it with restart_hold_release when the work is done.\nIt was limited to 10 minutes because a restart is announced."
+}
+```
+
+**Structured JSON Output:** `limited` says that `minutes`, the time granted, is less than asked for.
+```json
+{
+  "id": "f83a47b5",
+  "holder": "#12, session a1b2, workstation",
+  "reason": "batch update of 40 tickets",
+  "taken": 1800000000,
+  "expires": 1800000600,
+  "taken_iso": "2027-01-15T08:00:00Z",
+  "expires_iso": "2027-01-15T08:10:00Z",
+  "limited": true,
+  "minutes": 10
+}
+```
+
+**Error Responses:**
+
+- **validation_error:** an argument outside the limits above
+- **restart_imminent:** the notice's `hold_before` has passed; wait for the restart
+- **too_many_holds:** 20 holds are active
+- **server_error:** the holds directory cannot be read or written
+
+**Example Call:**
+```json
+{
+  "name": "restart_hold_take",
+  "arguments": {
+    "minutes": 30,
+    "reason": "batch update of 40 tickets",
+    "holder": "#12, session a1b2, workstation"
+  }
+}
+```
+
+---
+
+## restart_hold_release
+
+**Description:** Release a hold taken with `restart_hold_take`, so a deploy need not wait for it to expire. Any session may release any hold. Listed only with [`restart_holds_dir`](http-transport.md#restart-notice-and-holds) set.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| `id` | string | Yes | - | The id `restart_hold_take` returned (8 lowercase hex digits) |
+
+**Success Response:**
+```json
+{
+  "type": "text",
+  "text": "Hold f83a47b5 released."
+}
+```
+
+**Structured JSON Output:**
+```json
+{
+  "id": "f83a47b5",
+  "released": true
+}
+```
+
+**Error Responses:**
+
+- **validation_error:** `id` is not 8 lowercase hex digits
+- **not_found:** no active hold has that id (unknown or expired)
+- **server_error:** the holds directory cannot be read or written
+
+**Example Call:**
+```json
+{
+  "name": "restart_hold_release",
+  "arguments": {
+    "id": "f83a47b5"
+  }
+}
+```
+
+---
+
+## restart_hold_list
+
+**Description:** List the active holds against a restart of this server, soonest to expire first, and the announced restart if there is one. Listed only with [`restart_holds_dir`](http-transport.md#restart-notice-and-holds) set.
+
+**Parameters:**
+
+| Name | Type | Required | Default | Description |
+|------|------|----------|---------|-------------|
+| *(none)* | - | - | - | No parameters required |
+
+**Success Response:**
+```json
+{
+  "type": "text",
+  "text": "1 active hold(s)\nf83a47b5 until 2027-01-15T08:10:00Z by #12, session a1b2, workstation: batch update of 40 tickets\nNotice until 2027-01-15T09:00:00Z: A new release is being deployed\nNo new hold from 2027-01-15T08:10:00Z."
+}
+```
+
+**Structured JSON Output:** `notice` is `null` when there is no valid notice; `hold_before` and `hold_before_iso` are `null` when the notice has none.
+```json
+{
+  "holds": [
+    {
+      "id": "f83a47b5",
+      "holder": "#12, session a1b2, workstation",
+      "reason": "batch update of 40 tickets",
+      "taken": 1800000000,
+      "expires": 1800000600,
+      "expires_iso": "2027-01-15T08:10:00Z"
+    }
+  ],
+  "notice": {
+    "text": "A new release is being deployed",
+    "ends": 1800003600,
+    "ends_iso": "2027-01-15T09:00:00Z",
+    "hold_before": 1800000600,
+    "hold_before_iso": "2027-01-15T08:10:00Z"
+  }
+}
+```
+
+**Error Responses:**
+
+- **server_error:** the holds directory cannot be read
+
+**Example Call:**
+```json
+{
+  "name": "restart_hold_list",
+  "arguments": {}
 }
 ```
 

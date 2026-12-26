@@ -279,7 +279,7 @@ By default the server binds `127.0.0.1` only. Binding a non-loopback host (e.g. 
 
 ### Health Check
 
-`GET /healthz` is unauthenticated and returns `{"status": "ok", "release": "<40-hex sha>"}` (`"unknown"` for a build without a stamp: an editable install, an sdist, the Docker image) -- use it for container liveness/readiness probes and load-balancer health checks. `ci-live.sh --daemon <url> --expect-sha <sha>` compares the release.
+`GET /healthz` is unauthenticated and returns `{"status": "ok", "release": "<40-hex sha>"}` (`"unknown"` for a build without a stamp: an editable install, an sdist, the Docker image) -- use it for container liveness/readiness probes and load-balancer health checks. `ci-live.sh --daemon <url> --expect-sha <sha>` compares the release. With `restart_holds_dir` set, the body also has `"restart_holds": true` (see [Restart Notice and Holds](reference/http-transport.md#restart-notice-and-holds)).
 
 ```bash
 curl -s http://127.0.0.1:8080/healthz

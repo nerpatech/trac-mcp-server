@@ -14,7 +14,7 @@ TRAC_MCP_AUTH_TOKEN=$(openssl rand -hex 32) \
 | Method + Path | Auth required? | Description |
 |----------------|-----------------|--------------|
 | `POST/GET/DELETE <path>` (default `/mcp`) | Yes, if `auth_token` is configured; or requires an `Authorization: Bearer <token>` per caller if `oidc_rpc_url` is configured instead (mutually exclusive, see [OIDC Per-User Auth](#oidc-per-user-auth)) | The MCP JSON-RPC endpoint (streamable HTTP: `POST` for requests, `GET` for the SSE stream, `DELETE` to end a session) |
-| `GET /healthz` | No, always open | Liveness/readiness probe. Returns `{"status": "ok", "release": "<40-hex sha>"}`, with `"unknown"` for a build without a stamp (an editable install, an sdist, the Docker image); `ci-live.sh --daemon <url> --expect-sha <sha>` compares it. |
+| `GET /healthz` | No, always open | Liveness/readiness probe. Returns `{"status": "ok", "release": "<40-hex sha>"}`, with `"unknown"` for a build without a stamp (an editable install, an sdist, the Docker image); `ci-live.sh --daemon <url> --expect-sha <sha>` compares it. With [`restart_holds_dir`](#restart-notice-and-holds) set, the body also has `"restart_holds": true`. |
 
 Sessions are **stateful** (the SDK default; protocol [2026-07-28](#protocol-2026-07-28-modern_protocol) has none): the server returns an `Mcp-Session-Id` response header on `initialize`, and clients send it back on subsequent requests. Each session gets its own MCP protocol state; multiple concurrent sessions are supported, including calls that pass different `instance` arguments (see [Configuration: Multiple Instances](configuration.md#multiple-instances)). Sessions are bounded. A session with no request in flight and no open `GET` stream for 24 hours (30 minutes in [OIDC mode](#oidc-per-user-auth)) is closed: its `Mcp-Session-Id` then answers `404`, as after a daemon restart, and the client has to `initialize` a new one. At most 10,000 sessions are open at once: at the limit a request that would open another is answered `503`, existing sessions keep working, and room frees up as they are deleted or expire. A caller who fills the limit keeps new clients out (`503`) until those sessions idle out; in OIDC mode, where no verified token is needed to open one, that is 30 minutes after it stops.
 
@@ -58,6 +58,8 @@ Same precedence as the rest of the server's config: CLI flag > env var (`TRAC_MC
 | Extra allowed `Origin` headers | -- | `TRAC_MCP_ALLOWED_ORIGINS` (comma-separated) | `allowed_origins` | `[]` |
 | File tools may use server paths | `--file-access {local,off}` | `TRAC_MCP_FILE_ACCESS` | `file_access` | `off` for http, `local` for stdio |
 | Largest inline file-tool result | -- | `TRAC_MCP_MAX_INLINE_BYTES` | `max_inline_bytes` | `5242880` (5 MiB) |
+| Directory for holds against a restart | -- | `TRAC_MCP_RESTART_HOLDS_DIR` | `restart_holds_dir` | unset |
+| Restart notice file | -- | `TRAC_MCP_RESTART_NOTICE_FILE` | `restart_notice_file` | unset |
 
 ```yaml
 # .trac_mcp/config.yaml
@@ -73,6 +75,8 @@ server:
   allowed_origins: []
   file_access: "off"      # quoted: YAML reads a bare off as false (also accepted)
   max_inline_bytes: 5242880
+  restart_holds_dir:      # unset: no hold tools
+  restart_notice_file:    # unset: no notice
 ```
 
 **There is deliberately no `--auth-token` CLI flag.** Command-line arguments are visible to every user on the host via the process list; the token must come from `TRAC_MCP_AUTH_TOKEN` or the YAML `server:` section instead.
@@ -269,6 +273,117 @@ mcpServers:
 ```
 
 This needs a dedicated Keycloak client (`trac-mcp` above) distinct from LibreChat's own login client, with the redirect URI registered, PKCE (`S256`) enabled, and its issued tokens carrying whatever `aud` claim your Apache `<Location "/trac-api">` block requires (see the `Require claim aud:...` line above) -- typically via an audience mapper on that client.
+
+## Restart Notice and Holds
+
+Restarting a shared server drops every session on it. Two settings help with that. Both are off by default and independent of each other, and both work over stdio too.
+
+- `restart_notice_file`: a **notice** the operator writes. Its text is added to every tool result while it is valid, so sessions learn that a restart is coming or that a new release is running.
+- `restart_holds_dir`: **holds**, with which a session asks a deploy to wait for a limited time. It adds the tools [`restart_hold_take`](mcp-tools.md#restart_hold_take), [`restart_hold_release`](mcp-tools.md#restart_hold_release) and [`restart_hold_list`](mcp-tools.md#restart_hold_list). A hold is a request: the server itself does not stop a restart. `--read-only` leaves only the list.
+
+Each takes an absolute path. A relative path, or a notice file inside the holds directory, is refused at startup.
+
+### Directory ownership
+
+- The **holds directory** is written by the account the server runs as.
+- The **notice file and its directory** must **not** be writable by that account. A symlink planted there would redirect a privileged program that writes the notice.
+
+The server creates neither directory. At startup it logs a warning, and starts anyway, when the holds directory is missing or not writable, or when the notice file or its directory is writable by the server. An absent notice file is normal.
+
+### File formats
+
+Both kinds of file are `key=value` lines, UTF-8, at most 4096 bytes, with times in epoch seconds (1 to 12 digits). Lines end with `\n`; a `\r` is not stripped. Unknown keys are ignored.
+
+The notice:
+
+```
+text=A new release is being deployed
+ends=1800003600
+hold_before=1800000600
+```
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `text` | Yes | The message. Non-printable characters are removed, and it is cut at 300 characters |
+| `ends` | Yes | The notice is valid while the time is before this |
+| `hold_before` | No | When new holds stop |
+
+With `hold_before`, a hold taken before that time lasts 10 minutes at most, and from that time on new holds are refused (`restart_imminent`) until the notice ends. Without it the notice is information only. Holds already taken are not changed.
+
+A hold, named `<8 lowercase hex digits>.hold`, mode 0644:
+
+```
+expires=1800000600
+taken=1800000000
+holder=#12, session a1b2, workstation
+reason=batch update of 40 tickets
+```
+
+All four keys are required. `holder` is 1 to 100 and `reason` 1 to 200 printable characters. A hold is active while the time is before `expires`, so it survives a restart. At most 20 are active at once. Expired files are deleted by the next take or list. Any session may release any hold.
+
+A file is ignored when it is not a regular file (a symlink, FIFO or directory), cannot be read, is larger than 4096 bytes, is not UTF-8, has a non-empty line without `=` or a repeated key, lacks a required key, or has a time that is not 1 to 12 digits. Such a file is logged at WARNING once per version; an ignored hold is neither listed, counted nor deleted. A notice with no text left after cleaning is ignored without a log line, as are an expired notice and other file names in the holds directory.
+
+### In tool results
+
+While the notice is valid, every tool result, errors included, ends with a text block `[notice: <text>]`, and a `structuredContent` object also gets `server_notice`. The file is read after the call has run. Schema-validation errors (`Input validation error: ...`) carry no notice.
+
+With [OIDC per-user auth](#oidc-per-user-auth) the notice is only in `structuredContent`, so that JSON in the result text stays parseable; a result without `structuredContent` carries none.
+
+`restart_holds_dir` together with OIDC per-user auth is refused at startup: the hold tools make no Trac call, so nobody would have checked the caller's token. The notice file alone is accepted.
+
+`GET /healthz` gets `"restart_holds": true` when the holds directory is set, so a deploy script can tell whether the running release takes holds.
+
+### For a deploy script
+
+- Write the notice to a temporary name in the same directory, then rename it over the notice file, so the server never reads half a file.
+- Set `ends` well past the longest wait: an expired notice also lifts the refusal of new holds.
+- Read the holds directory 2 seconds after `hold_before`, because a hold accepted just before that time can appear a moment later.
+- Read only regular files named `<8 hex>.hold`, not symlinks. Skip dot-files (holds being written) and holds past `expires`.
+- Treat `holder` and `reason` as untrusted: strip control characters before printing them.
+- The server's account can change the holds directory while the script reads it, so read it from an unprivileged account.
+
+Write a notice that stops new holds in 10 minutes and ends in an hour:
+
+```sh
+#!/bin/sh
+# usage: write-notice NOTICE_FILE
+set -eu
+notice=$1
+now=$(date +%s)
+tmp="$(dirname "$notice")/.notice.$$"
+printf 'text=%s\nends=%s\nhold_before=%s\n' \
+    'A new release is being deployed' \
+    "$((now + 3600))" "$((now + 600))" > "$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" "$notice"
+```
+
+List the active holds. It exits 2 when it cannot read the directory, which must not count as "no holds". Characters outside printable ASCII are shown as `?`:
+
+```sh
+#!/bin/sh
+# usage: list-holds HOLDS_DIR
+export LC_ALL=C
+dir=$1
+[ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || exit 2
+now=$(date +%s)
+hex='[0-9a-f]'
+
+field() {
+    printf %s "$(sed -n "s/^$1=//p" "$2")" | tr -c ' -~' '?'
+}
+
+for file in "$dir"/$hex$hex$hex$hex$hex$hex$hex$hex.hold; do
+    [ -f "$file" ] && [ ! -L "$file" ] || continue
+    [ "$(wc -c < "$file")" -le 4096 ] || continue
+    expires=$(sed -n 's/^expires=//p' "$file")
+    case $expires in '' | *[!0-9]*) continue ;; esac
+    [ "${#expires}" -le 12 ] && [ "$expires" -gt "$now" ] || continue
+    name=${file##*/}
+    printf '%s until %s by %s: %s\n' "${name%.hold}" "$expires" \
+        "$(field holder "$file")" "$(field reason "$file")"
+done
+```
 
 ## Bind Safety
 
