@@ -13,6 +13,7 @@ is started, except the one test that pins what pytest-xdist itself does.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -625,6 +626,81 @@ def test_an_early_exit_stops_the_steps_and_keeps_its_code(tmp_path):
         "exit 3\n",
     )
     assert _ends(tmp_path, proc) == 3
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_group_signal_waits_for_a_step_that_is_cleaning_up(
+    tmp_path, signum
+):
+    # `timeout 600 ./ci.sh`: every process gets the signal at once. The
+    # SIGINT the script sends next is ignored by this cleanup.
+    stub = (
+        f"#!{sys.executable}\n"
+        "import os, signal, sys, time\n"
+        "def stop(*_):\n"
+        "    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    sys.exit(1)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "signal.signal(signal.SIGHUP, stop)\n"
+        "try:\n"
+        f"    with open({str(tmp_path / 'pytest.pid')!r}, 'w') as f:\n"
+        "        print(os.getpid(), file=f)\n"
+        "    time.sleep(60)\n"
+        "finally:\n"
+        "    time.sleep(0.5)\n"
+        f"    open({str(tmp_path / 'cleaned')!r}, 'w').close()\n"
+    )
+    env = _layout(tmp_path)
+    (tmp_path / "bin" / "pytest").write_text(stub)
+    _interrupt(
+        tmp_path, env, signum, [tmp_path / "pytest.pid"], group=True
+    )
+    assert (tmp_path / "cleaned").exists(), "cleanup was cut off"
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+@pytest.mark.parametrize(
+    "signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+)
+def test_a_group_signal_prints_no_fail_line(tmp_path, signum):
+    # The step dies at once, maybe before the script has seen its own
+    # signal; _interrupt checks that nothing reads as a failed check.
+    env = _layout(
+        tmp_path,
+        bodies={
+            "pytest": (
+                f'echo $$ >"{tmp_path}/pytest.pid"\nexec sleep 60\n'
+            )
+        },
+    )
+    _interrupt(
+        tmp_path, env, signum, [tmp_path / "pytest.pid"], group=True
+    )
+
+
+@pytest.mark.parametrize(
+    "preset, expected",
+    [({}, "100"), ({"STEPS_GRACE": "5", "STEPS_INT_WAIT": "5"}, "5")],
+)
+def test_ci_sh_keeps_the_default_waits(tmp_path, preset, expected):
+    assert BASH is not None
+    result = subprocess.run(
+        [BASH, "-x", str(REPO / "ci.sh")],
+        cwd=tmp_path,
+        env={**_layout(tmp_path), **preset},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    for name in ("STEPS_GRACE", "STEPS_INT_WAIT"):
+        set_to = re.findall(rf"^\++ {name}=(\d+)$", result.stderr, re.M)
+        assert set_to[-1] == expected, (name, set_to)
 
 
 def test_xdist_reports_an_unimportable_module_as_a_failure(tmp_path):

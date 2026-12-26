@@ -171,10 +171,16 @@ steps_workers() {
 
 # In the background: run CMD, then say in one line how it ended.
 _step_run() {
-    local label="$1" log="$2" rc=0 start="$SECONDS" last
+    # The wrapper must live as long as its command, or _steps_stop cannot
+    # see it when a signal reaches the whole process group. A trap, not an
+    # ignore, so that the command itself still gets the default action.
+    # It notes the signal: the wrapper may get here before the script has
+    # written its marker, and a command that died of it is not a FAIL.
+    local label="$1" log="$2" rc=0 start="$SECONDS" last signalled=""
+    trap 'signalled=1' INT TERM HUP
     shift 2
     "$@" >"$log" 2>&1 || rc=$?
-    if [ -e "$STEPS_DIR/interrupted" ]; then
+    if [ -n "$signalled" ] || [ -e "$STEPS_DIR/interrupted" ]; then
         return "$rc"
     fi
     if [ "$rc" -eq 0 ]; then

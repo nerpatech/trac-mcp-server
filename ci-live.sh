@@ -262,6 +262,11 @@ fi
 
 echo ""
 echo "=== Full Suite (offline + live, side by side) ==="
+# An interrupted live run removes what it made on Trac, and one request
+# may take rpc_timeout (60 s): wait 70 s (in tenths) before cutting into
+# that. A second Ctrl-C reaches pytest directly and ends the wait early.
+STEPS_GRACE="${STEPS_GRACE:-700}"
+STEPS_INT_WAIT="${STEPS_INT_WAIT:-700}"
 steps_init ci-live.sh
 steps_workers
 step_start pytest "offline tests" \

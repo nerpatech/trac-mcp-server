@@ -15,11 +15,14 @@ look like "no .env anywhere".
 """
 
 import os
+import re
 import shlex
 import shutil
+import signal
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -366,3 +369,83 @@ def test_the_halves_really_overlap(layout):
     )
     result, _ran = _halves(layout, body=body)
     assert result.returncode == 0, (result.stdout, result.stderr)
+
+
+@pytest.mark.parametrize(
+    "preset, expected",
+    [({}, "700"), ({"STEPS_GRACE": "5", "STEPS_INT_WAIT": "5"}, "5")],
+)
+def test_an_interrupted_live_run_waits_longer_than_a_trac_request(
+    layout, preset, expected
+):
+    # 70 s: rpc_timeout is 60 s. Read from bash's trace of the run, so
+    # that nothing has to wait that long.
+    tmp_path, _child, script, env = layout
+    (tmp_path / "parent" / ".env").write_text(
+        _dotenv("http://fake.invalid")
+    )
+    result = subprocess.run(
+        ["bash", "-x", str(script)],
+        cwd=tmp_path,
+        env={**env, **preset},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    for name in ("STEPS_GRACE", "STEPS_INT_WAIT"):
+        set_to = re.findall(rf"^\++ {name}=(\d+)$", result.stderr, re.M)
+        assert set_to[-1] == expected, (name, set_to)
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_an_interrupted_live_run_ends_when_the_cleanup_does(layout):
+    # A Ctrl-C: the long waits are a ceiling, not a pause.
+    tmp_path, _child, script, env = layout
+    (tmp_path / "parent" / ".env").write_text(
+        _dotenv("http://fake.invalid")
+    )
+    (tmp_path / "bin" / "pytest").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys, time\n"
+        "half = 'off' if 'not live' in sys.argv else 'on'\n"
+        "try:\n"
+        f"    with open({str(tmp_path)!r} + '/up.' + half, 'w') as f:\n"
+        "        print(os.getpid(), file=f)\n"
+        "    time.sleep(60)\n"
+        "finally:\n"
+        "    time.sleep(0.5)\n"
+        f"    open({str(tmp_path)!r} + '/cleaned.' + half, 'w').close()\n"
+    )
+    proc = subprocess.Popen(
+        ["bash", str(script)],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        # An ignored SIGINT (a suite run in the background) is inherited.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+    )
+    try:
+        up = [tmp_path / "up.on", tmp_path / "up.off"]
+        deadline = time.monotonic() + 30
+        while not all(
+            p.exists() and p.read_text().endswith("\n") for p in up
+        ):
+            assert proc.poll() is None, proc.communicate()
+            assert time.monotonic() < deadline, "stubs never started"
+            time.sleep(0.02)
+        os.killpg(proc.pid, signal.SIGINT)
+        out, err = proc.communicate(timeout=30)
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    assert proc.returncode == 2, (out, err)
+    assert (tmp_path / "cleaned.on").exists()
+    assert (tmp_path / "cleaned.off").exists()
