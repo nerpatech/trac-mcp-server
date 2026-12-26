@@ -168,8 +168,8 @@ Conditions, all of them on the Trac side or in the server's config:
 What such an account runs into (for the first three, the messages say so since Trac /trac_mcp_server #361):
 
 - **Without `WIKI_VIEW`, the link check before a write never runs.** Trac's `wikiToHtml` needs that permission, so a write that carries text is stored with a note that it is UNCHECKED, which names the missing permission, and `convert_preview` fails.
-- **Without `WIKI_VIEW`, `ticket_render_check` does not verify wiki links.** Trac marks each one `forbidden`, whether the page exists or not. The tool reports them in one advisory finding, `local_target_forbidden`, which never blocks a write.
-- **Without `TICKET_VIEW`, a wiki write with a `#N` link to an existing ticket is refused** as `missing_local_target`: for a `#N` or `ticket:N` link Trac renders a ticket the account may not view like one that does not exist, and an `attachment:` link to a file on it likewise. The message names both possibilities. The `preview-checks: allow missing_local_target` comment lets the write through.
+- **Without `WIKI_VIEW`, `ticket_render_check` does not verify wiki links.** Trac marks each one `forbidden`, whether the page exists or not. The tool reports them in one advisory finding per section (the description, or a comment), `local_target_forbidden`, which never blocks a write.
+- **Without `TICKET_VIEW`, a wiki write with a `#N` link to an existing ticket is refused** as `missing_local_target`: for a `#N` or `ticket:N` link Trac renders a ticket the account may not view like one that does not exist, and an `attachment:` link to a file on it likewise. The message names both possibilities, and for a `changeset:` or `log:` link it quotes the reason Trac gives. The `preview-checks: allow missing_local_target` comment lets the write through.
 - **Existence is not hidden everywhere.** XML-RPC answers 404 for a ticket or attachment that does not exist and 403 for one the account may not view, `ticket_actions` answers for a ticket the account may not view, and a `comment:N:ticket:M` link renders as `forbidden` if the comment exists and `missing` if not.
 
 ## File Access (`file_access`)

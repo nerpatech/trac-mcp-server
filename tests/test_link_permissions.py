@@ -123,8 +123,12 @@ def test_other_faults_keep_the_general_note(fault):
 @pytest.mark.parametrize(
     "row,what,count",
     [
-        ("row361a_hidden_ticket", "a ticket", 2),
-        ("row361e_hidden_attachment", "an attachment", 1),
+        ("row361a_hidden_ticket", "a ticket that does not exist", 2),
+        (
+            "row361e_hidden_attachment",
+            "an attachment that Trac did not find",
+            1,
+        ),
     ],
 )
 def test_missing_link_says_the_account_may_not_view_it(
@@ -136,10 +140,11 @@ def test_missing_link_says_the_account_may_not_view_it(
     ] * count
     for warning in found:
         assert is_blocking(warning)
-        assert (
-            f"targets {what} that does not exist" in warning["message"]
-        )
+        assert f"targets {what}" in warning["message"]
         assert "this account may not view" in warning["message"]
+        # The way through for a link that is right.
+        opt_out = "preview-checks: allow missing_local_target"
+        assert opt_out in warning["message"]
         assert "unknown href" not in warning["message"]
 
 
@@ -152,6 +157,42 @@ def test_a_comment_link_trac_looked_up_is_still_just_missing():
         assert is_blocking(warning)
         assert "does not exist on this instance" in warning["message"]
         assert "may not view" not in warning["message"]
+
+
+@pytest.mark.parametrize(
+    "anchor,expected",
+    [
+        # versioncontrol/web_ui: browser.py, changeset.py and log.py.
+        (
+            '<a class="missing source">source:x</a>',
+            "this account may not view",
+        ),
+        (
+            '<a class="missing export">export:x</a>',
+            "this account may not view",
+        ),
+        (
+            '<a class="missing changeset" title="No permission to view '
+            'changeset 1 on (default)">changeset:1</a>',
+            "No permission to view changeset 1 on (default)",
+        ),
+        (
+            '<a class="missing source" title="No permission to view '
+            'change log">log:x</a>',
+            "No permission to view change log",
+        ),
+    ],
+)
+def test_repository_links_do_not_claim_the_target_is_absent(
+    anchor, expected
+):
+    (warning,) = build_warnings(
+        None, "", extract_facts(anchor), probes={}, check_targets=False
+    )
+    assert warning["code"] == "missing_local_target"
+    assert is_blocking(warning)
+    assert expected in warning["message"]
+    assert "does not exist" not in warning["message"]
 
 
 def test_a_missing_page_is_still_just_missing():
@@ -238,3 +279,5 @@ def test_ticket_render_check_reports_forbidden_wiki_links():
     assert "0 error(s), 1 warning(s)" in text
     assert "local_target_forbidden" in text
     assert "No warnings" not in text
+    assert "Missing links: none." not in text
+    assert "3 wiki link(s) could not be verified" in text

@@ -960,7 +960,7 @@ def _check_missing_local_target(
 
     MISSING CAN MEAN HIDDEN (ticket #361). For some links Trac renders a
     target this account may not view exactly like an absent one;
-    `_maybe_hidden_target` names them and the message says both. Still an
+    `_missing_problem` knows them and the message says both. Still an
     error: nothing here can tell the two apart.
     """
     budget = _bare_autolink_counts(tracwiki) if tracwiki else {}
@@ -1023,47 +1023,62 @@ def _check_missing_local_target(
                 )
             )
             continue
-        hidden = _maybe_hidden_target(anchor)
-        if hidden is not None:
-            problem = (
-                f"{hidden} that does not exist on this instance or "
-                "that this account may not view (Trac renders both the "
-                "same)."
-            )
-        else:
-            problem = (
-                f"{anchor.href or '(unknown href)'}, which does not "
-                "exist on this instance."
-            )
         warnings.append(
             _warning(
                 "missing_local_target",
                 "error",
-                f"Link labeled '{anchor.text}' targets {problem}",
+                f"Link labeled '{anchor.text}' targets "
+                f"{_missing_problem(anchor)}",
                 {"href": anchor.href, "text": anchor.text},
             )
         )
     return warnings
 
 
-def _maybe_hidden_target(anchor: Any) -> str | None:
-    """``a ticket`` / ``an attachment`` when this ``missing`` anchor may
-    stand for a target that exists but that the account may not view,
-    else None (ticket #361).
+def _missing_problem(anchor: Any) -> str:
+    """What a ``missing`` anchor targets and what is wrong with it.
 
-    Read from Trac 1.6 and rendered there as a restricted account: a
-    ``#N``/``ticket:N`` link and an ``attachment:`` link get the bare
-    ``missing`` class in both cases. A ``comment:N:ticket:M`` link is
-    looked up whatever the account may view, and only a dead one is
-    ``missing``; it is the one that carries a title. A wiki link the
-    account may not view is ``forbidden``, not ``missing``
-    (:func:`_check_forbidden_local_target`).
+    Ticket #361: for some links Trac renders a target the account may
+    not view like an absent one, so "does not exist" can be false. Read
+    from Trac 1.6; the ticket and attachment forms were also rendered
+    there as a restricted account:
+
+    * ``#N``/``ticket:N``, ``attachment:``, ``source:`` and ``export:``
+      links get the bare class in both cases. An attachment link in a
+      render with no page or ticket is missing too, wherever the file
+      is, so "did not find" is all that is said of it.
+    * ``changeset:`` and ``log:`` links carry Trac's reason as title,
+      "No permission to view changeset ..." included, so it is quoted.
+    * ``comment:N:ticket:M`` is looked up whatever the account may view,
+      and only a dead one is ``missing``. It carries a title too.
+    * A wiki link the account may not view is ``forbidden``, not
+      ``missing`` (:func:`_check_forbidden_local_target`).
     """
-    if "ticket" in anchor.classes and not anchor.title:
-        return "a ticket"
-    if "attachment" in anchor.classes:
-        return "an attachment"
-    return None
+    classes = anchor.classes
+    target = None
+    if "attachment" in classes:
+        target = "an attachment that Trac did not find here"
+    elif "ticket" in classes and not anchor.title:
+        target = "a ticket that does not exist on this instance"
+    elif "changeset" in classes or "source" in classes:
+        if anchor.title:
+            return (
+                "a repository target that Trac did not resolve: "
+                f"{anchor.title}"
+            )
+        target = "a repository path that Trac did not find here"
+    elif "export" in classes:
+        target = "a repository path that Trac did not find here"
+    if target is None:
+        return (
+            f"{anchor.href or '(unknown href)'}, which does not exist "
+            "on this instance."
+        )
+    return (
+        f"{target} or that this account may not view (Trac renders both "
+        "the same). If it does exist, keep the link and add "
+        "'preview-checks: allow missing_local_target'."
+    )
 
 
 # How many labels `local_target_forbidden` prints, and how much of each;
@@ -1075,7 +1090,7 @@ _MAX_FORBIDDEN_LABEL_CHARS = 80
 
 def _check_forbidden_local_target(facts: PreviewFacts) -> list[dict]:
     """Wiki links this account may not follow (ticket #361), as ONE
-    advisory finding per document.
+    advisory finding per rendered text (each comment is its own).
 
     Without ``WIKI_VIEW`` on the target Trac gives a wiki link the class
     ``forbidden`` and no href, for an existing and an absent page alike,

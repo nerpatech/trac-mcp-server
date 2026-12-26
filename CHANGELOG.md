@@ -68,8 +68,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **The link checks say when a missing Trac permission is the reason (Trac /trac_mcp_server #361).** This concerns accounts without `WIKI_VIEW` or `TICKET_VIEW`; which writes are refused does not change.
   - **Without `WIKI_VIEW`, on a write**: the `UNCHECKED` note names the permission and says that it holds for every write by the account. It read like a passing fault.
-  - **Without `TICKET_VIEW`**: the refusal of a `#N`, `ticket:N` or `attachment:` link says that the target does not exist or that this account may not view it. It said only that it does not exist.
-  - **Without `WIKI_VIEW`, in a render check**: wiki links that Trac marks `forbidden` give one advisory finding, `local_target_forbidden`. `ticket_render_check` said "No warnings" for them.
+  - **Without `TICKET_VIEW`**: the refusal of a `#N`, `ticket:N` or `attachment:` link says that the target may exist and be hidden from this account, and how to keep the link. It said only that it does not exist. `source:`, `export:`, `changeset:` and `log:` links, which Trac also marks missing when hidden, are treated alike.
+  - **Without `WIKI_VIEW`, in a render check**: wiki links that Trac marks `forbidden` give one advisory finding per section, `local_target_forbidden`, and the `Missing links` line says that they were not verified. `ticket_render_check` said "No warnings" and "Missing links: none." for them.
   - **Tests**: `tests/test_link_permissions.py`, with the HTML and the fault text of Trac 1.6, seen failing first.
 - **A lost answer to any write to Trac is reported as `write_outcome_unknown`, not as `server_error` "retry later" (Trac /trac_mcp_server #360).** A retry could post a comment twice. #354 did this for wiki page writes only.
   - **Tools**: ticket, comment, attachment, milestone, component, enum, version and page-delete writes, on a read timeout, a dropped connection, an HTTP 5xx or an unreadable reply. The action names what to read first; in the batch tools it is the item's error.
