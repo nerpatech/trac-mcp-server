@@ -416,7 +416,10 @@ def _one_line(value: str, limit: int) -> str:
 def _missing_links_lines(section_results: list[dict]) -> list[str]:
     """Every link Trac rendered with the ``missing`` class, across all
     sections. Always emits a line, so a text-only client (which never
-    sees structuredContent) can tell the check ran."""
+    sees structuredContent) can tell the check ran.
+
+    Wiki links Trac marked ``forbidden`` may be dead without being
+    ``missing`` (ticket #361), so a plain "none" is not said over them."""
     missing: list[str] = []
     for s in section_results:
         for realm, links in s["links"].items():
@@ -433,6 +436,17 @@ def _missing_links_lines(section_results: list[dict]) -> list[str]:
                     f'  {_section_label(s)} {realm}: {href} "{text}"'
                 )
     if not missing:
+        unverified = sum(
+            "forbidden" in link["classes"]
+            for s in section_results
+            for link in s["links"]["wiki"]
+        )
+        if unverified:
+            return [
+                f"Missing links: none found, but {unverified} wiki "
+                "link(s) could not be verified (this account may not "
+                "view them)."
+            ]
         return ["Missing links: none."]
     return [f"Missing links ({len(missing)}):", *missing]
 

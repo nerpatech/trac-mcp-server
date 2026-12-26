@@ -66,6 +66,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   - **`sse-starlette<3.7.1`**: later versions end a tool call's stream that a shutdown cut as if it were complete, so the client gets a 200 with no result instead of an error. A fresh `pip install` got such a version; the deployed daemons, on the pinned 3.2.0, did not. This is also the test that failed in the weekly Upstream workflow (#347).
 
 ### Fixed
+- **The link checks say when a missing Trac permission is the reason (Trac /trac_mcp_server #361).** This concerns accounts without `WIKI_VIEW` or `TICKET_VIEW`; which writes are refused does not change.
+  - **Without `WIKI_VIEW`, on a write**: the `UNCHECKED` note names the permission and says that it holds for every write by the account. It read like a passing fault.
+  - **Without `TICKET_VIEW`**: the refusal of a `#N`, `ticket:N` or `attachment:` link says that the target may exist and be hidden from this account, and how to keep the link. It said only that it does not exist. `source:`, `export:`, `changeset:` and `log:` links, which Trac also marks missing when hidden, are treated alike.
+  - **Without `WIKI_VIEW`, in a render check**: wiki links that Trac marks `forbidden` give one advisory finding per section, `local_target_forbidden`, and the `Missing links` line says that they were not verified. `ticket_render_check` said "No warnings" and "Missing links: none." for them.
+  - **Tests**: `tests/test_link_permissions.py`, with the HTML and the fault text of Trac 1.6, seen failing first.
 - **A lost answer to any write to Trac is reported as `write_outcome_unknown`, not as `server_error` "retry later" (Trac /trac_mcp_server #360).** A retry could post a comment twice. #354 did this for wiki page writes only.
   - **Tools**: ticket, comment, attachment, milestone, component, enum, version and page-delete writes, on a read timeout, a dropped connection, an HTTP 5xx or an unreadable reply. The action names what to read first; in the batch tools it is the item's error.
   - **ticket_create**: after a read timeout it still looks for the ticket; if that search fails, or the answer was lost another way, it answers `write_outcome_unknown`. A connect timeout is raised without a search. A summary starting with `^` or `!` is no longer looked up, since Trac reads those as operators and missed the ticket.

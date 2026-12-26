@@ -437,5 +437,30 @@
     "markdown_input": null,
     "tracwiki": "[auto_pm:#3 #3]/[auto_pm:#4 #4] x.",
     "source_format": "tracwiki"
+  },
+  "row361a_hidden_ticket": {
+    "markdown_input": null,
+    "tracwiki": "See #1 and [ticket:1 the bug].",
+    "source_format": "tracwiki"
+  },
+  "row361b_dead_comment_link": {
+    "markdown_input": null,
+    "tracwiki": "See comment:9:ticket:1 and comment:1:ticket:99.",
+    "source_format": "tracwiki"
+  },
+  "row361c_forbidden_wiki": {
+    "markdown_input": null,
+    "tracwiki": "See [[SecretPage]], [[NoSuchPage]] and SecretPage.",
+    "source_format": "tracwiki"
+  },
+  "row361d_forbidden_but_found": {
+    "markdown_input": null,
+    "tracwiki": "See comment:1:ticket:1 and report:1.",
+    "source_format": "tracwiki"
+  },
+  "row361e_hidden_attachment": {
+    "markdown_input": null,
+    "tracwiki": "See attachment:f.txt:ticket:1.",
+    "source_format": "tracwiki"
   }
 }
