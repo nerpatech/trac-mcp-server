@@ -24,8 +24,9 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 NAMES = ("trac-mcp-server", "trac-convert")
 
 
-def _build(tmp_path, failing=None, code=0):
-    """Run build.sh; the build named ``failing`` exits ``code``."""
+def _build(tmp_path, failing=None, code=0, smoke_code=0):
+    """Run build.sh; the build named ``failing`` exits ``code``, and the
+    built binaries exit ``smoke_code``."""
     assert BASH is not None
     root = tmp_path / "checkout"
     (root / "scripts").mkdir(parents=True)
@@ -68,7 +69,7 @@ def _build(tmp_path, failing=None, code=0):
         f'[ "$name" = "{failing}" ] && exit {code}\n'
         "mkdir -p dist\n"
         "printf '#!/bin/sh\\necho %s 1.0+g"
-        f'{SHA[:12]}\\n\' "$name" >"dist/$name"\n'
+        f'{SHA[:12]}\\nexit {smoke_code}\\n\' "$name" >"dist/$name"\n'
         'chmod 755 "dist/$name"\n'
     )
     stub.chmod(0o755)
@@ -152,4 +153,19 @@ def test_one_failing_build_fails_and_shows_its_output(
     assert errors[0].startswith("build.sh: step pyinstaller (")
     assert f" exited {code}; " in errors[0]
     assert "Smoke:" not in result.stdout
+    assert "Build complete" not in result.stdout
+
+
+@pytest.mark.parametrize("smoke_code", [1, 2, 127])
+def test_a_binary_that_does_not_start_is_a_failed_build(
+    tmp_path, smoke_code
+):
+    # ci.sh reads build.sh's 2 and 127 as "could not run"; a binary that
+    # was built and does not answer --version is a broken change.
+    result, _root, _records = _build(tmp_path, smoke_code=smoke_code)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert (
+        f"trac-mcp-server --version exited {smoke_code}"
+        in result.stdout
+    )
     assert "Build complete" not in result.stdout

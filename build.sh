@@ -134,7 +134,14 @@ verify_binary() {
     echo ""
     echo "  $name → $path ($(du -h $path | cut -f1))"
     local smoke
-    smoke=$(./$path --version)
+    # 1 whatever the binary exits: ci.sh reads a 2 or 127 from this script
+    # as "could not run", but a binary that does not start is a broken change.
+    local rc=0
+    smoke=$(./$path --version) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "ERROR: $name --version exited $rc: $smoke"
+        return 1
+    fi
     echo "  Smoke: $smoke"
     # A stamp was bundled, so the binary must name that commit: a binary
     # that says "commit unknown", or another commit, lost or mangled it.
