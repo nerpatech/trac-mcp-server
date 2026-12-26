@@ -16,9 +16,19 @@ import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlparse
 
 import pytest
+from lxml import html as lxml_html
 
+from tests.live_helpers import (
+    STALE_TICKET_SUMMARY,
+    cleanup,
+    dispatcher_urls,
+    strip_userinfo,
+    trac_test_client,
+    trac_test_url,
+)
 from trac_mcp_server.mcp.tools import render_check
 from trac_mcp_server.mcp.tools.render_check import (
     RENDER_CHECK_SPECS,
@@ -1306,54 +1316,79 @@ class TestTicketRefsStructured(unittest.TestCase):
 @pytest.mark.live
 class TestRenderCheckLive:
     """Re-runs ticket #57's own headline scenario -- an InterTrac
-    dispatcher link resolving through its redirect -- against the real
-    daemon, plus a re-verify of ticket #55 itself, so the checked-in
-    fixtures/mocked shapes can't silently drift from what Trac actually
-    emits (`Rules/testing/RealSubstrateNotMocks`,
+    dispatcher link resolving through its redirect -- and ticket #55's
+    acceptance bar, each on a throwaway /trac_test ticket, so the
+    checked-in fixtures/mocked shapes can't silently drift from what
+    Trac actually emits (`Rules/testing/RealSubstrateNotMocks`,
     `Rules/testing/LiveAcceptanceIsForwardDiscovery`). Requires
     --run-live and live Trac credentials (see conftest.py / .env).
     """
 
     def test_ticket_57_resolves_intertrac_dispatcher_target(self):
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_ticket_render_check(
-                client, {"ticket_id": 57, "check_targets": True}
-            )
+        """Ticket 57's scenario, on a throwaway /trac_test ticket."""
+        client = trac_test_client()
+        [url] = dispatcher_urls(client, "trac_test:wiki:WikiStart")
+        tid = client.create_ticket(
+            STALE_TICKET_SUMMARY,
+            f"[{url} start] and trac_test:wiki:WikiStart",
+            "defect",
         )
+        try:
+            result = asyncio.run(
+                _handle_ticket_render_check(
+                    client, {"ticket_id": tid, "check_targets": True}
+                )
+            )
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
         assert not result.is_error
-        resolved = [
-            link["resolved_url"]
-            for section in result.structured_content["sections"]
+        sections = result.structured_content["sections"]
+        # The raw ref is classed as an external link.
+        external = [
+            link["href"]
+            for section in sections
             for link in section["links"]["external"]
             if link["href"] and "/intertrac/wiki%3A" in link["href"]
         ]
-        assert resolved, "expected at least one InterTrac wiki link"
-        assert any(r and "/intertrac/" not in r for r in resolved), (
-            "expected the dispatcher href resolved to a real page URL"
-        )
+        assert len(external) == 1, external
+        # A same-origin link is not classed "external", so every bucket
+        # is searched. A prefix on the instance's own origin gives the
+        # raw ref the same href.
+        resolved = {
+            link["resolved_url"]
+            for section in sections
+            for links in section["links"].values()
+            for link in links
+            if link["href"] == url
+        }
+        base = strip_userinfo(trac_test_url())
+        assert resolved == {f"{base}/wiki/WikiStart"}
 
     def test_ticket_55_render_check_runs_clean_end_to_end(self):
         """The ticket's own acceptance bar: one call reproduces what its
-        curl+grep workaround produced by hand."""
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_ticket_render_check(
-                client, {"ticket_id": 55, "check_targets": True}
-            )
+        curl+grep workaround produced by hand. A throwaway /trac_test
+        ticket with one comment renders as two clean sections."""
+        client = trac_test_client()
+        tid = client.create_ticket(
+            STALE_TICKET_SUMMARY, "Throwaway.", "defect"
         )
+        try:
+            client.update_ticket(tid, "One comment.")
+            result = asyncio.run(
+                _handle_ticket_render_check(
+                    client, {"ticket_id": tid, "check_targets": True}
+                )
+            )
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
         assert not result.is_error
-        assert result.structured_content["stats"]["sections"] >= 1
+        assert result.structured_content["stats"]["sections"] == 2
+        warnings = [
+            w
+            for section in result.structured_content["sections"]
+            for w in section["warnings"]
+        ]
+        assert warnings == [], warnings
 
     def test_bare_humped_word_renders_plain_under_ignore_missing_pages(
         self,
@@ -1423,36 +1458,66 @@ class TestRenderCheckLive:
         assert '/wiki/GitHub"' not in html, html
 
     def test_wiki_render_check_page_path_against_real_trac(self):
-        """`WikiStart` on the live suite's default instance
-        (/trac_mcp_server) is a maintained pointer page linking
-        [wiki:Project], the README and report:1. Since #225 deleted
-        `ProjectMilestones`, this row is the live coverage of the page
-        path of `wiki_render_check` (getPageHTML render, absolutizing,
-        source pairing, `build_verify_warnings`): the old row was the
-        only live caller of `_handle_wiki_render_check`."""
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_wiki_render_check(
-                client,
-                {
-                    "page_name": "WikiStart",
-                    "check_targets": False,
-                    "include_html": True,
-                },
-            )
+        """A throwaway /trac_test page linking WikiStart twice and a
+        page that does not exist. Trac leaves the second link, a
+        server-relative one, relative in getPageHTML; the first is
+        already absolute there and shows nothing about absolutizing.
+        Since #225 deleted `ProjectMilestones`,
+        this row is the live coverage of the page path of
+        `wiki_render_check` (getPageHTML render, absolutizing, source
+        pairing, `build_verify_warnings`): the old row was the only live
+        caller of `_handle_wiki_render_check`. Source pairing shows in
+        the `zzznotaprefix:#7` text: it renders as plain text, so only
+        the stored source gives `unconfigured_intertrac_prefix`."""
+        client = trac_test_client()
+        page = f"Scratch/Ticket365RenderCheck{uuid.uuid4().hex[:8]}"
+        missing = "Scratch/Ticket365NoSuchPage"
+        start = f"{urlparse(trac_test_url()).path}/wiki/WikiStart"
+        client.put_wiki_page(
+            page,
+            f"See [wiki:WikiStart], [/{start} the same] and "
+            f"[wiki:{missing}] and zzznotaprefix:#7.",
+            "test",
         )
+        try:
+            result = asyncio.run(
+                _handle_wiki_render_check(
+                    client,
+                    {
+                        "page_name": page,
+                        "check_targets": False,
+                        "include_html": True,
+                    },
+                )
+            )
+        finally:
+            cleanup(client.delete_wiki_page, page, what=f"page {page}")
         assert not result.is_error
         sections = result.structured_content["sections"]
         assert sections
+        dead = [
+            w
+            for s in sections
+            for w in s["warnings"]
+            if w["code"] == "missing_local_target"
+        ]
+        assert len(dead) == 1, dead
+        assert missing in json.dumps(dead[0]["evidence"]), dead
         codes = [w["code"] for s in sections for w in s["warnings"]]
-        assert "missing_local_target" not in codes, codes
+        assert codes.count("unconfigured_intertrac_prefix") == 1, codes
         html = "".join(s["html"] for s in sections)
-        assert '/wiki/Project"' in html, html
+        anchors = {
+            a.text_content().strip(): a
+            for a in lxml_html.fromstring(html).xpath("//a")
+        }
+        first = anchors["WikiStart"]
+        assert "wiki" in first.get("class", "").split(), html
+        assert urlparse(first.get("href")).path == start, html
+        # What absolutizing makes of the server-relative link.
+        base = client.config.trac_url.rstrip("/")
+        assert strip_userinfo(
+            anchors["the same"].get("href")
+        ) == strip_userinfo(f"{base}/wiki/WikiStart"), html
 
     def test_ticket_115_replication_string_is_flagged(self):
         """The ticket's own seeded defect, pushed through the real
@@ -1493,8 +1558,6 @@ class TestRenderCheckLive:
         """Ticket #333. The bare titles Trac gives a ticket's links to
         its own comments are its behaviour, so they are observed here on
         a throwaway /trac_test ticket."""
-        from tests.live_helpers import cleanup, trac_test_client
-
         client = trac_test_client()
         summary = f"t333 own summary {uuid.uuid4().hex[:8]}"
         tid = client.create_ticket(

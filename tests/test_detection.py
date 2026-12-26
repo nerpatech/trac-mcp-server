@@ -4,14 +4,21 @@ Tests for Trac project-index scraping (``detection.web_scraper``).
 Used by ``list_instances``. Uses mocking to avoid live Trac dependency.
 """
 
-import os
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import Mock
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import pytest
 import requests
+
+from tests.live_helpers import (
+    cleanup,
+    strip_userinfo,
+    trac_test_client,
+    trac_test_url,
+)
 
 
 class TestProjectIndexScraping:
@@ -257,29 +264,56 @@ class TestProjectIndexScraping:
 
 @pytest.mark.live
 def test_live_scrape_project_index():
-    """Live: scrape the real multi-project Trac host's project index.
+    """Live: scrape a project index that real Trac renders.
 
-    Requires --run-live and TRAC_URL/USERNAME/PASSWORD env vars. Derives
-    the host root from TRAC_URL (e.g. http://host:8000/trac_mcp_server ->
-    http://host:8000) and expects the configured project to appear among
-    the discovered projects.
+    The stage has no project index at its host root, so a throwaway
+    /trac_test page carries the index's markup in an ``#!html`` block.
+    This covers fetching with the session's login and parsing Trac's
+    real output. It does not cover the host root's real template;
+    ``MOCK_INDEX_HTML`` pins that shape offline.
     """
     from trac_mcp_server.detection.web_scraper import (
         scrape_project_index,
     )
 
-    trac_url = os.environ["TRAC_URL"]
-    parsed = urlparse(trac_url)
-    host_root = f"{parsed.scheme}://{parsed.netloc}"
-    session = requests.Session()
-    session.auth = (
-        os.environ["TRAC_USERNAME"],
-        os.environ["TRAC_PASSWORD"],
+    client = trac_test_client()
+    path = urlparse(trac_test_url()).path
+    page = f"Scratch/Ticket365ProjectIndex{uuid.uuid4().hex[:8]}"
+    client.put_wiki_page(
+        page,
+        "{{{\n#!html\n<h1>Available Projects</h1><ul>"
+        f'<li><a href="{path}" title="Testing Trac desc">'
+        "Testing Trac</a></li>"
+        '<li><a href="/other365" title="Other desc">Other</a></li>'
+        "</ul>\n}}}\n",
+        "test",
     )
+    try:
+        # No userinfo: requests would take the login from the URL.
+        url = f"{strip_userinfo(trac_test_url())}/wiki/{page}"
+        results = scrape_project_index(url, client.session)
+        with requests.Session() as anonymous:
+            anonymous.trust_env = False  # no netrc credentials
+            anonymous.verify = client.session.verify
+            status = anonymous.get(url, timeout=30).status_code
+    finally:
+        cleanup(client.delete_wiki_page, page, what=f"page {page}")
 
-    results = scrape_project_index(host_root, session)
-
-    assert len(results) > 0
-    assert any(
-        parsed.path.rstrip("/") == entry["path"] for entry in results
+    # Trac's own navigation adds other list links.
+    for href, title, description in (
+        (path, "Testing Trac", "Testing Trac desc"),
+        ("/other365", "Other", "Other desc"),
+    ):
+        assert [e for e in results if e["path"] == href] == [
+            {
+                "path": href,
+                "title": title,
+                "description": description,
+                "url": urljoin(url, href),
+            }
+        ], results
+    assert status in (401, 403), (
+        f"an anonymous GET answered {status}: the test instance must "
+        "require a login for this row to show that the session's "
+        "credentials were used"
     )

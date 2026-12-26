@@ -10,22 +10,26 @@ Trac actually emits -- gated behind ``--run-live`` (see conftest.py).
 
 import asyncio
 import json
-import time
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from tests.live_helpers import (
+    STALE_TICKET_SUMMARY,
+    cleanup,
+    dispatcher_urls,
+    trac_test_client,
+)
 from trac_mcp_server.mcp.tools.convert_preview import (
     CONVERT_PREVIEW_SPECS,
     CONVERT_PREVIEW_TOOLS,
     MAX_HTML_BYTES,
     _handle_convert_preview,
 )
-from trac_mcp_server.preview.targets import (
-    DEFAULT_TARGET_TIMEOUT_SECONDS,
-)
+from trac_mcp_server.preview import targets
 
 FIXTURES_DIR = (
     Path(__file__).parent.parent.parent / "fixtures" / "convert_preview"
@@ -317,20 +321,22 @@ class TestConvertPreviewHandler(unittest.TestCase):
         self.assertEqual(result.structured_content["warnings"], [])
 
 
-def _twelve_distinct_dead_targets() -> str:
+def _twelve_distinct_dead_targets(client) -> str:
     """Twelve DISTINCT dead cross-instance targets, one per line.
 
     Distinct on purpose: `probe_targets` deduplicates, so repeating one
-    href twelve times is two unique targets and tests nothing about the
-    cap. The prefix resolves only on this project's own instance, which
-    is where the live tests point (`bootstrap_config` reads TRAC_URL);
-    on the auto_pm instance `auto_pm:` is not a configured prefix at
-    all and these render as plain text.
+    href twelve times is one target and tests nothing about the cap.
+    Each is a `[url label]` link to a `/trac_test` dispatcher URL (see
+    `dispatcher_urls`).
     """
-    return "\n\n".join(
-        f"auto_pm:wiki:Rules/trac/DoesNotExistTicket80{n}"
-        for n in range(12)
+    urls = dispatcher_urls(
+        client,
+        *(
+            f"trac_test:wiki:Rules/trac/DoesNotExistTicket80{n}"
+            for n in range(12)
+        ),
     )
+    return "\n\n".join(f"[{url} d{n}]" for n, url in enumerate(urls))
 
 
 class TestConvertPreviewTarget(unittest.TestCase):
@@ -647,19 +653,17 @@ class TestConvertPreviewLive:
     live Trac credentials (see conftest.py / .env)."""
 
     def test_row15_missing_cross_instance_target_is_caught_live(self):
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
+        client = trac_test_client()
+        [url] = dispatcher_urls(
+            client,
+            "trac_test:wiki:Rules/trac/DoesNotExistTicket365",
+        )
 
         result = asyncio.run(
             _handle_convert_preview(
                 client,
                 {
-                    "content": MANIFEST["row15_missing_cross_instance"][
-                        "markdown_input"
-                    ],
+                    "content": f"[dead page]({url})",
                     "check_targets": True,
                 },
             )
@@ -667,37 +671,71 @@ class TestConvertPreviewLive:
         codes = [
             w["code"] for w in result.structured_content["warnings"]
         ]
-        assert "missing_cross_instance_target" in codes
-
-    def test_row01_existing_cross_instance_target_stays_silent_live(
-        self,
-    ):
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_convert_preview(
-                client,
-                {
-                    "content": MANIFEST["row01_intertrac_wiki"][
-                        "markdown_input"
-                    ],
-                    "check_targets": True,
-                },
-            )
-        )
-        codes = [
-            w["code"] for w in result.structured_content["warnings"]
-        ]
-        assert "missing_cross_instance_target" not in codes
+        assert codes.count("missing_cross_instance_target") == 1, codes
+        assert "target_check_failed" not in codes, codes
+        assert "target_check_redirected" not in codes, codes
         assert (
             result.structured_content["stats"]["targets_checked"] == 1
         )
 
-    def test_many_targets_probed_concurrently_live(self):
+    def test_row01_existing_cross_instance_target_stays_silent_live(
+        self,
+    ):
+        client = trac_test_client()
+        [url] = dispatcher_urls(client, "trac_test:wiki:WikiStart")
+
+        result = asyncio.run(
+            _handle_convert_preview(
+                client,
+                {
+                    "content": f"[start page]({url})",
+                    "check_targets": True,
+                },
+            )
+        )
+        codes = [
+            w["code"] for w in result.structured_content["warnings"]
+        ]
+        for code in (
+            "missing_cross_instance_target",
+            "target_check_failed",
+            "target_check_redirected",
+            "target_check_capped",
+        ):
+            assert code not in codes, codes
+        assert (
+            result.structured_content["stats"]["targets_checked"] == 1
+        )
+
+    def test_raw_intertrac_ref_reaches_the_probe_live(self):
+        """The other rows send ready-made dispatcher URLs; this one
+        covers the converter and anchor extraction for a raw ref. Which
+        of the two codes comes back depends on whether the `trac_test`
+        prefix names the instance's own origin (#267).
+        """
+        client = trac_test_client()
+
+        result = asyncio.run(
+            _handle_convert_preview(
+                client,
+                {
+                    "content": (
+                        "trac_test:wiki:Rules/trac/DoesNotExistTicket365"
+                    ),
+                    "check_targets": True,
+                },
+            )
+        )
+        codes = [
+            w["code"] for w in result.structured_content["warnings"]
+        ]
+        reported = codes.count(
+            "missing_cross_instance_target"
+        ) + codes.count("target_check_redirected")
+        assert reported == 1, codes
+        assert "target_check_failed" not in codes, codes
+
+    def test_many_targets_probed_concurrently_live(self, monkeypatch):
         """Ticket #80's concurrency and its raised cap, against the real
         substrate.
 
@@ -709,31 +747,46 @@ class TestConvertPreviewLive:
         HTTP.
 
         Twelve DISTINCT dead targets, which matters: `probe_targets`
-        deduplicates, so twelve repetitions of one href is two unique
-        targets and would have passed against the old cap of 10 as
+        deduplicates, so twelve repetitions of one href is one
+        target and would have passed against the old cap of 10 as
         well. (Measured -- the first draft of this test did exactly
         that.) Distinct targets put the last two past the old cap, so
         before this ticket they were reported `target_check_capped`
         and never checked.
+
+        Concurrency is observed, not timed: the requests in flight are
+        counted around the real `_get`, and more than one must have been
+        in flight at once.
         """
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
+        client = trac_test_client()
+        content = _twelve_distinct_dead_targets(client)
 
-        config, _ = bootstrap_config()
-        client = TracClient(config)
+        lock = threading.Lock()
+        in_flight = maximum = 0
+        real_get = targets._get
 
-        started = time.monotonic()
+        def counting_get(*args):
+            nonlocal in_flight, maximum
+            with lock:
+                in_flight += 1
+                maximum = max(maximum, in_flight)
+            try:
+                return real_get(*args)
+            finally:
+                with lock:
+                    in_flight -= 1
+
+        monkeypatch.setattr(targets, "_get", counting_get)
         result = asyncio.run(
             _handle_convert_preview(
                 client,
                 {
-                    "content": _twelve_distinct_dead_targets(),
+                    "content": content,
                     "format": "tracwiki",
                     "check_targets": True,
                 },
             )
         )
-        elapsed = time.monotonic() - started
 
         codes = [
             w["code"] for w in result.structured_content["warnings"]
@@ -744,11 +797,7 @@ class TestConvertPreviewLive:
         assert (
             result.structured_content["stats"]["targets_checked"] == 12
         )
-        # Concurrency, stated as the property that matters rather than a
-        # wall-clock threshold that would flake on a slow day: twelve
-        # SEQUENTIAL round trips cannot come in under one request's own
-        # timeout budget.
-        assert elapsed < DEFAULT_TARGET_TIMEOUT_SECONDS, elapsed
+        assert maximum > 1, maximum
 
     def test_target_cap_parameter_reaches_the_probe_live(self):
         """The new parameter is new surface, and an unwired parameter
@@ -758,17 +807,13 @@ class TestConvertPreviewLive:
         stop after two and say so, which is only observable if the
         argument actually reached `probe_targets`.
         """
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
+        client = trac_test_client()
 
         result = asyncio.run(
             _handle_convert_preview(
                 client,
                 {
-                    "content": _twelve_distinct_dead_targets(),
+                    "content": _twelve_distinct_dead_targets(client),
                     "format": "tracwiki",
                     "check_targets": True,
                     "target_cap": 2,
@@ -801,28 +846,34 @@ class TestConvertPreviewLive:
         structurally incapable of firing for it -- 695 references across
         two stores, none checked.
 
-        The live reference is auto_pm ticket 93; if it is ever deleted
-        this test fails loudly, which is the correct outcome for a
-        regression row that asserts a link resolves.
+        The live reference is a throwaway ticket on /trac_test.
         """
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_convert_preview(
-                client,
-                {
-                    "content": (
-                        "Live: auto_pm:#93\n\nDead: auto_pm:#999999\n"
-                    ),
-                    "format": "tracwiki",
-                    "check_targets": True,
-                },
-            )
+        client = trac_test_client()
+        tid = client.create_ticket(
+            STALE_TICKET_SUMMARY, "Throwaway.", "defect"
         )
+        try:
+            live_url, dead_url = dispatcher_urls(
+                client, f"trac_test:#{tid}", "trac_test:#999999"
+            )
+            assert "/intertrac/%23" in live_url, live_url
+            assert "/intertrac/%23" in dead_url, dead_url
+
+            result = asyncio.run(
+                _handle_convert_preview(
+                    client,
+                    {
+                        "content": (
+                            f"Live: [{live_url} live]\n\n"
+                            f"Dead: [{dead_url} dead]\n"
+                        ),
+                        "format": "tracwiki",
+                        "check_targets": True,
+                    },
+                )
+            )
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
         warnings = result.structured_content["warnings"]
         codes = [w["code"] for w in warnings]
         assert codes.count("missing_cross_instance_target") == 1, codes
@@ -843,29 +894,44 @@ class TestConvertPreviewLive:
         different dispatcher shape from the `prefix:#N` short link. Ten
         references in the measured corpus take it, and a fix keyed on
         the short link alone would leave every one of them unchecked."""
-        from trac_mcp_server.config_bootstrap import bootstrap_config
-        from trac_mcp_server.core.client import TracClient
-
-        config, _ = bootstrap_config()
-        client = TracClient(config)
-
-        result = asyncio.run(
-            _handle_convert_preview(
-                client,
-                {
-                    "content": (
-                        "Live: auto_pm:ticket:93\n\n"
-                        "Dead: auto_pm:ticket:999999\n"
-                    ),
-                    "format": "tracwiki",
-                    "check_targets": True,
-                },
-            )
+        client = trac_test_client()
+        tid = client.create_ticket(
+            STALE_TICKET_SUMMARY, "Throwaway.", "defect"
         )
-        codes = [
-            w["code"] for w in result.structured_content["warnings"]
-        ]
+        try:
+            live_url, dead_url = dispatcher_urls(
+                client,
+                f"trac_test:ticket:{tid}",
+                "trac_test:ticket:999999",
+            )
+            assert "/intertrac/ticket%3A" in live_url, live_url
+            assert "/intertrac/ticket%3A" in dead_url, dead_url
+
+            result = asyncio.run(
+                _handle_convert_preview(
+                    client,
+                    {
+                        "content": (
+                            f"Live: [{live_url} live]\n\n"
+                            f"Dead: [{dead_url} dead]\n"
+                        ),
+                        "format": "tracwiki",
+                        "check_targets": True,
+                    },
+                )
+            )
+        finally:
+            cleanup(client.delete_ticket, tid, what=f"ticket #{tid}")
+        warnings = result.structured_content["warnings"]
+        codes = [w["code"] for w in warnings]
         assert codes.count("missing_cross_instance_target") == 1, codes
+        assert "target_check_failed" not in codes, codes
+        dead = [
+            w
+            for w in warnings
+            if w["code"] == "missing_cross_instance_target"
+        ]
+        assert dead[0]["evidence"]["href"] == dead_url, dead
         assert (
             result.structured_content["stats"]["targets_checked"] == 2
         )
