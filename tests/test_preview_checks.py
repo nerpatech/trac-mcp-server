@@ -1572,6 +1572,139 @@ def test_368_external_link_label_does_not_hold_the_word():
     ], warnings
 
 
+_TAIL = " calls TracClient::connect"
+
+
+def _codes_for(tracwiki, *anchors):
+    return [
+        w["code"]
+        for w in _sourced_warnings(tracwiki, " and ".join(anchors))
+    ]
+
+
+def _assert_authored_dead_link_kept(tracwiki):
+    """A dead link beside the bare word, which resolved."""
+    codes = _codes_for(
+        tracwiki,
+        _NO_HREF_TRACCLIENT,
+        _resolved_anchor("TracClient", "TracClient"),
+    )
+    assert "missing_local_target" in codes, codes
+    assert "incidental_wiki_autolink" not in codes, codes
+
+
+@pytest.mark.parametrize(
+    "tracwiki",
+    [
+        "{{{\n#!div\n[wiki:DeadPage TracClient]\n}}}\nTracClient",
+        "{{{#!div\n[wiki:DeadPage TracClient]\n}}}\nTracClient",
+        "```\n[wiki:DeadPage TracClient]\n```\nTracClient",
+    ],
+    ids=["div", "div-one-line", "backtick-fence"],
+)
+def test_368_link_in_a_block_trac_renders_is_counted(tracwiki):
+    _assert_authored_dead_link_kept(tracwiki)
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[[Dead [old]|TracClient]]",
+        '["Dead [old]" TracClient]',
+        "[wiki:DeadPage\u200bTracClient]",
+    ],
+    ids=["double", "quoted", "zero-width-space"],
+)
+def test_368_link_of_any_grammar_is_counted(link):
+    _assert_authored_dead_link_kept(f"{link} The TracClient class")
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[wiki:TracClient#a]",
+        "[wiki:TracClient?action=edit]",
+        "[wiki:/TracClient]",
+        "[[wiki:/TracClient]]",
+        "[[../TracClient]]",
+        '["TracClient"]',
+        "[../TracClient]",
+        '["Meeting: notes" TracClient]',
+    ],
+)
+def test_368_any_bracket_holding_the_word_is_counted(link):
+    codes = _codes_for(link + _TAIL, _NO_HREF_TRACCLIENT)
+    assert codes == ["missing_local_target"], codes
+
+
+def test_368_one_live_link_accounts_for_one_bracket_only():
+    codes = _codes_for(
+        "[wiki:Setup TracClient] and [wiki:Rules/Setup TracClient] for "
+        "TracClient::connect",
+        _resolved_anchor("Rules/Setup", "TracClient"),
+        _NO_HREF_TRACCLIENT,
+    )
+    assert codes == ["missing_local_target"], codes
+
+
+def test_368_the_word_resolving_does_not_account_for_a_bracket():
+    codes = _codes_for(
+        "[wiki:./TracClient TracClient] and TracClient",
+        _NO_HREF_TRACCLIENT,
+        _resolved_anchor("TracClient", "TracClient"),
+    )
+    assert codes == ["missing_local_target"], codes
+
+
+@pytest.mark.parametrize(
+    "target,page",
+    [
+        ("Foo#sec", "Foo#sec"),
+        ("Foo@1", "Foo?version=1"),
+        ("Foo?action=diff", "Foo?action=diff"),
+        ("Foo/", "Foo"),
+        ("Foo\u200b", "Foo"),
+    ],
+)
+def test_368_live_labelled_link_accounts_for_its_bracket(target, page):
+    codes = _codes_for(
+        f"[wiki:{target} TracClient] and TracClient",
+        _resolved_anchor(page, "TracClient"),
+        _NO_HREF_TRACCLIENT,
+    )
+    assert codes == ["incidental_wiki_autolink"], codes
+
+
+def test_368_live_link_without_a_class_accounts_for_its_bracket():
+    codes = _codes_for(
+        "[/ticket/5 TracClient] and TracClient",
+        '<a href="/ticket/5">TracClient</a>',
+        _NO_HREF_TRACCLIENT,
+    )
+    assert codes == ["incidental_wiki_autolink"], codes
+
+
+def test_368_missing_link_with_an_href_accounts_for_its_bracket():
+    codes = _codes_for(
+        "[wiki:Sandbox/New TracClient] and TracClient",
+        '<a class="missing wiki" href="http://h/p/wiki/Sandbox/New">'
+        "TracClient</a>",
+        _NO_HREF_TRACCLIENT,
+    )
+    assert sorted(codes) == [
+        "incidental_wiki_autolink",
+        "missing_local_target",
+    ], codes
+
+
+@pytest.mark.parametrize(
+    "code", ["`TracClient`", "{{{\nTracClient\n}}}"]
+)
+def test_368_word_in_code_is_not_a_bracket(code):
+    codes = _codes_for(f"{code}\nTracClient", _NO_HREF_TRACCLIENT)
+    assert codes == ["incidental_wiki_autolink"], codes
+
+
 @pytest.mark.parametrize(
     "name",
     [

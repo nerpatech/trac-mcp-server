@@ -145,6 +145,74 @@ def test_authored_link_scan_grows_linearly_on_unclosed_openers(unit):
     assert big < CPU_CEILING_S, f"{big:.2f}s; growth was {ratio:.1f}x"
 
 
+def _linked_no_href_warnings(built):
+    source, facts = built
+    return build_warnings(
+        markdown_source=None,
+        tracwiki=source,
+        facts=facts,
+        probes={},
+        check_targets=False,
+        source_format="tracwiki",
+    )
+
+
+def _no_href_build(source, anchor=lambda i: ""):
+    """``build(n)``: ``source(n)`` and a render with the href-less missing
+    anchor and one of ``anchor(i)`` for each i below n."""
+
+    def build(n):
+        anchors = "".join(anchor(i) for i in range(n))
+        return source(n), extract_facts(
+            f'<p><a class="missing wiki">TracClient</a>{anchors}</p>'
+        )
+
+    return build
+
+
+BRACKET_BUILDS = {
+    "unclosed openers": (
+        _no_href_build(lambda n: "[ TracClient " * n),
+        FULL_SIZE // 13,
+    ),
+    "deep nesting": (
+        _no_href_build(lambda n: "[" * n + "TracClient" + "]" * n),
+        FULL_SIZE // 2,
+    ),
+    "many names in one pair": (
+        _no_href_build(lambda n: "[" + "TracClient " * n + "]"),
+        FULL_SIZE // 11,
+    ),
+    "many live anchors against many pairs": (
+        _no_href_build(
+            lambda n: "".join(
+                f"[wiki:Rules{i}/TracClient TracClient]\n"
+                for i in range(n)
+            ),
+            lambda i: (
+                f'<a class="wiki" href="/wiki/Other{i}/TracClient">'
+                "TracClient</a>"
+            ),
+        ),
+        1600,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "build,n", list(BRACKET_BUILDS.values()), ids=list(BRACKET_BUILDS)
+)
+def test_bracket_count_grows_linearly(build, n):
+    ratio, small, big = _growth(
+        _linked_no_href_warnings, build, n, repeats=REPEATS
+    )
+    assert ratio < GROWTH_LIMIT, (
+        f"CPU time grew {ratio:.1f}x for {GROWTH_FACTOR}x the input "
+        f"(limit {GROWTH_LIMIT}x): {small:.4f}s, then {big:.4f}s"
+    )
+    assert big < CPU_CEILING_S, f"{big:.2f}s; growth was {ratio:.1f}x"
+
+
 # The same inputs through the Markdown converter (what `convert_preview`
 # and `wiki_file_push` run), plus the shapes of its own scheme regexes.
 # `[1/` and `['a' ` were thought to be mistune's own cost (#259); they were

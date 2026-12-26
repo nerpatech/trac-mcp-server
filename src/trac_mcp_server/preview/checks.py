@@ -6,11 +6,13 @@ without a server. Warning codes map one-to-one onto ticket #56 comment 1's
 19-row suite; each rule below names the row(s) it exists for.
 """
 
+import heapq
 import random
 import re
 from array import array
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
+from itertools import accumulate
 from typing import Any
 from urllib.parse import unquote
 
@@ -728,88 +730,143 @@ def _autolinked_page_name(anchor: Any) -> str | None:
     return page
 
 
-# The two bracket link forms, for `_authored_dead_links`. Neither holds a
-# bracket or a newline, so an opener's scan stops at the next one and both
-# are linear (ticket #289). A leading `!` escapes the link.
-_DOUBLE_LINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]*)\]\]")
-_SINGLE_LINK_RE = re.compile(r"(!?)\[([^\[\]\n]*)\]")
+_BRACKET_OR_NEWLINE_RE = re.compile(r"[\[\]\n]")
 
-# `target label` inside single brackets; the target may be quoted.
-_LINK_TARGET_LABEL_RE = re.compile(
-    r"""\s*((?:wiki:)?(?:"[^"]*"|'[^']*')|\S*)(.*)"""
+# Blocks `blank_code_fences` blanks although Trac renders their links: a
+# wiki-text processor, and a Markdown fence, which Trac does not know.
+_RENDERED_BLOCK_RE = re.compile(
+    r"\{\{\{\s*#!(?:div|span|td|th|tr|table)\b|^[^\S\n]*```",
+    re.MULTILINE,
 )
-_OTHER_SCHEME_RE = re.compile(r"[A-Za-z][\w.+-]*:")
-_RELATIVE_PREFIX_RE = re.compile(r"(?:\.{0,2}/)+")
 
-# Stripped from both ends of a label: space, quotes and wiki markup.
-_LABEL_MARKUP = " \t\r'\"`*_~^,/{}"
-
-
-def _authored_wiki_links(tracwiki: str):
-    """`(target, displayed text)` of each bracketed wiki link in the
-    source, outside code. The text is read from the source itself, since
-    a label in backticks is blanked in the scanned copy."""
-    scan = blank_inline_code_spans(
-        blank_code_fences(tracwiki), triple_brace=True
-    )
-    for pattern in (_DOUBLE_LINK_RE, _SINGLE_LINK_RE):
-        for match in pattern.finditer(scan):
-            if match.group(1):
-                continue
-            inner = tracwiki[match.start(2) : match.end(2)]
-            if pattern is _DOUBLE_LINK_RE:
-                target, _, label = inner.partition("|")
-            else:
-                parts = _LINK_TARGET_LABEL_RE.match(inner)
-                if parts is None:
-                    continue
-                target, label = parts.groups()
-            target = target.strip().strip("\"'")
-            label = label.strip(_LABEL_MARKUP)
-            prefixed = target.startswith("wiki:")
-            if prefixed:
-                target = target[len("wiki:") :].strip("\"'")
-            elif target.startswith(("#", "//", "{")) or (
-                _OTHER_SCHEME_RE.match(target)
-            ):
-                continue
-            if pattern is _SINGLE_LINK_RE and not (label or prefixed):
-                continue
-            yield target, label or target
-        scan = pattern.sub(_blank_preserving_layout, scan)
+# A longer page name is never taken as written in the source, which
+# keeps the search linear and can only keep an error.
+_MAX_WRITTEN_PAGE = 256
 
 
-def _authored_dead_links(tracwiki: str, anchors) -> Counter[str]:
-    """For each displayed text, the authored wiki links the render does
-    not show live: no resolved anchor with an href reads that text and
-    points at the link's target, or at a page ending in it."""
-    # Page names reversed and sorted, so "ends with /target" is a prefix
-    # search and many links against many anchors stay near linear.
-    live: dict[str, list[str]] = {}
+def _pairs_holding(
+    tracwiki: str, names: set[str]
+) -> dict[str, list[tuple[int, int]]]:
+    """For each name, the `(open, close)` offsets of the bracket pairs it
+    stands in, each occurrence charged to the innermost pair closed on
+    its line."""
+    if _RENDERED_BLOCK_RE.search(tracwiki):
+        scan = tracwiki
+    else:
+        scan = blank_inline_code_spans(
+            blank_code_fences(tracwiki), triple_brace=True
+        )
+    # A trie of the names' slash segments, last first, so that every tail
+    # of an occurrence is found in one walk; "" holds the name.
+    tails: dict[str, Any] = {}
+    for name in names:
+        node = tails
+        for segment in reversed(name.split("/")):
+            node = node.setdefault(segment, {})
+        node[""] = name
+
+    holding: dict[str, list[tuple[int, int]]] = {}
+    stack: list[tuple[int, set[str]]] = []
+    for pos, token in heapq.merge(
+        (
+            (m.start(), m.group(0))
+            for m in _BRACKET_OR_NEWLINE_RE.finditer(scan)
+        ),
+        (
+            (m.start(), m.group(0))
+            for m in _AUTOLINK_PAGE_NAME_RE.finditer(tracwiki)
+        ),
+    ):
+        if token == "[":
+            stack.append((pos, set()))
+        elif token == "]":
+            if stack:
+                start, found = stack.pop()
+                for name in found:
+                    holding.setdefault(name, []).append((start, pos))
+        elif token == "\n":
+            stack.clear()
+        elif stack:
+            node = tails
+            for segment in reversed(token.split("/")):
+                node = node.get(segment)
+                if node is None:
+                    break
+                if "" in node:
+                    stack[-1][1].add(node[""])
+    return holding
+
+
+def _written_at(text: str, pages: set[str]) -> dict[str, list[int]]:
+    """Where each of ``pages`` occurs in ``text``, offsets ascending."""
+    # A trie of the pages reversed, walked back from every offset.
+    trie: dict[str, Any] = {}
+    for page in pages:
+        if len(page) <= _MAX_WRITTEN_PAGE:
+            node = trie
+            for char in reversed(page):
+                node = node.setdefault(char, {})
+            node[""] = page
+    found: dict[str, list[int]] = {}
+    if not trie:
+        return found
+    for end in range(len(text)):
+        node, at = trie, end
+        while at >= 0 and text[at] in node:
+            node = node[text[at]]
+            if "" in node:
+                found.setdefault(node[""], []).append(at)
+            at -= 1
+    return found
+
+
+def _shown_elsewhere(
+    tracwiki: str,
+    anchors,
+    holding: dict[str, list[tuple[int, int]]],
+) -> Counter[str]:
+    """For each name in ``holding``, the anchors with an href that read
+    it and are certainly not the bare word itself."""
+    shown: Counter[str] = Counter()
+    beside: Counter[tuple[str, str]] = Counter()
     for anchor in anchors:
-        if "wiki" not in anchor.classes or "missing" in anchor.classes:
+        text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
+        if not anchor.href or anchor.href.startswith("#"):
             continue
-        page = _wiki_href_page(anchor.href) if anchor.href else None
-        if page is not None:
-            text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
-            live.setdefault(text, []).append(f"/{page}"[::-1])
-    for pages in live.values():
-        pages.sort()
+        if text not in holding:
+            continue
+        page = None
+        if "wiki" in anchor.classes:
+            page = _wiki_href_page(anchor.href)
+            if page is not None:
+                page = re.split(r"[#?]", page, maxsplit=1)[0]
+        if page == text:
+            continue
+        # A bare word can resolve beside or above the current page; then
+        # that page's full name is not written in any of its brackets.
+        if page is not None and page.endswith(f"/{text}"):
+            beside[text, page] += 1
+        else:
+            shown[text] += 1
 
-    dead: Counter[str] = Counter()
-    for target, text in _authored_wiki_links(tracwiki):
-        path = re.split(r"[#?@]", target, maxsplit=1)[0]
-        prefix = _RELATIVE_PREFIX_RE.match(path)
-        if prefix:
-            path = path[prefix.end() :]
-        wanted = f"/{path}"[::-1]
-        pages = live.get(text, [])
-        at = bisect_left(pages, wanted)
-        if not (
-            path and at < len(pages) and pages[at].startswith(wanted)
-        ):
-            dead[text] += 1
-    return dead
+    written = _written_at(tracwiki, {page for _, page in beside})
+    # Per name, the pairs' opens in order and the furthest close so far:
+    # some pair holds a span if one opening before it closes after it.
+    reach: dict[str, tuple[list[int], list[int]]] = {}
+    for (name, page), count in beside.items():
+        if name not in reach:
+            pairs = sorted(holding[name])
+            reach[name] = (
+                [start for start, _ in pairs],
+                list(accumulate((end for _, end in pairs), max)),
+            )
+        opens, furthest = reach[name]
+        for start in written.get(page, ()):
+            at = bisect_right(opens, start)
+            if at and furthest[at - 1] >= start + len(page):
+                shown[name] += count
+                break
+    return shown
 
 
 # A BARE attachment reference in source (ticket #113): `attachment:FILE`
@@ -974,15 +1031,12 @@ def _check_missing_local_target(
     one-test form downgrades a genuinely dead link. The shape gate in
     `_autolinked_page_name` is what keeps that row an error.
 
-    WITHOUT AN HREF (ticket #368) the render cannot say which anchor a
-    link wrote: `[wiki:DeadPage TracClient]` reads like the word
-    `TracClient`, and a word the source counts as bare need not have been
-    linked at all (`TracClient::connect`). So the source decides: of the
-    href-less missing anchors reading X, as many as there are authored
-    wiki links displaying X and not shown live by the render stay errors.
-    Only the rest may be incidental, within the bare budget. A forbidden
-    anchor has no href and shows nothing live, and a doubtful link is
-    counted, which keeps the error.
+    WITHOUT AN HREF (ticket #368) an authored link's anchor reads like
+    the bare word, so brackets are counted and no target is read: a link
+    displays X only if X stands inside its brackets. Each bracket pair
+    holding X, less each anchor with an href that reads X and is not the
+    word itself, keeps one href-less missing anchor an error. Known
+    limit: markup inside the word (`Trac'''Client'''`) is not seen.
 
     COUNTING, not a boolean, so a mixed document reports both. A
     document carrying `[[TracClient]]` AND the prose word `TracClient`
@@ -1069,8 +1123,8 @@ def _check_missing_local_target(
         if attachment_names and tracwiki
         else 0
     )
-    # How many href-less anchors of each name no authored link accounts
-    # for. The source is scanned only when there is such an anchor.
+    # How many href-less anchors of each name no bracket accounts for.
+    # The source is scanned only when there is such an anchor.
     spare = Counter(
         a.text.replace(_ZERO_WIDTH_ICON, "")
         for a in facts.anchors
@@ -1079,7 +1133,12 @@ def _check_missing_local_target(
         and "missing" in a.classes
     )
     if spare and tracwiki:
-        spare -= _authored_dead_links(tracwiki, facts.anchors)
+        holding = _pairs_holding(
+            tracwiki, {n for n in spare if _is_autolink_page_name(n)}
+        )
+        spare -= Counter(
+            {name: len(pairs) for name, pairs in holding.items()}
+        ) - _shown_elsewhere(tracwiki, facts.anchors, holding)
     warnings = []
     for anchor in facts.anchors:
         if "missing" not in anchor.classes:
