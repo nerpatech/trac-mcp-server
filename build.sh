@@ -17,10 +17,17 @@ if ! python -c "import PyInstaller" 2>/dev/null; then
     exit 1
 fi
 
+# shellcheck source=scripts/ci_steps.sh
+. "$(dirname "${BASH_SOURCE[0]}")/scripts/ci_steps.sh"
+
 # --- Clean previous builds ----------------------------------------------------
 
 echo "Cleaning previous build artifacts..."
 rm -rf build/ dist/ *.spec
+# Made here, so the two builds do not race to create them.
+mkdir -p build dist
+
+steps_init build.sh
 
 # --- Hidden imports -----------------------------------------------------------
 
@@ -59,8 +66,9 @@ CONVERT_IMPORT_FLAGS=$SERVER_IMPORT_FLAGS
 
 RELEASE_SHA=$(python -c 'import sys; from pathlib import Path; sys.path.insert(0, "."); import setup; print(setup.release_sha(Path(".").resolve()) or "")')
 
-STAMP_DIR=$(mktemp -d)
-trap 'rm -rf "$STAMP_DIR"' EXIT
+# Under the library's temp directory, which its EXIT trap removes.
+STAMP_DIR="$STEPS_DIR/stamp"
+mkdir "$STAMP_DIR"
 
 STAMP_FLAGS=()
 if [ -n "$RELEASE_SHA" ]; then
@@ -78,34 +86,37 @@ fi
 
 SKILL_FLAGS=(--add-data "$PWD/src/trac_mcp_server/skills:trac_mcp_server/skills")
 
-# --- Build: trac-mcp-server ---------------------------------------------------
+# --- Build --------------------------------------------------------------------
+# The two builds run side by side (Trac /trac_mcp_server #366), each with its
+# own work, spec and PyInstaller config directory: `--clean` empties the
+# config directory's cache, which the other build may be using. Paths are
+# absolute because PyInstaller resolves them against the spec directory.
 
-echo "Running PyInstaller for trac-mcp-server..."
-pyinstaller \
-    --onefile \
-    --console \
-    --name trac-mcp-server \
-    --paths src \
-    "${STAMP_FLAGS[@]}" \
-    "${SKILL_FLAGS[@]}" \
-    $SERVER_IMPORT_FLAGS \
-    --exclude-module logfire \
-    --clean \
-    src/trac_mcp_server/mcp/__main__.py
+start_build() {
+    local name=$1 entry=$2
+    shift 2
+    step_start pyinstaller "pyinstaller $name" \
+        env PYINSTALLER_CONFIG_DIR="$PWD/build/$name/cache" \
+        pyinstaller \
+        --onefile \
+        --console \
+        --name "$name" \
+        --workpath "$PWD/build/$name/work" \
+        --specpath "$PWD/build/$name" \
+        --paths "$PWD/src" \
+        "${STAMP_FLAGS[@]}" \
+        "$@" \
+        --exclude-module logfire \
+        --clean \
+        "$PWD/$entry"
+}
 
-# --- Build: trac-convert ------------------------------------------------------
-
-echo "Running PyInstaller for trac-convert..."
-pyinstaller \
-    --onefile \
-    --console \
-    --name trac-convert \
-    --paths src \
-    "${STAMP_FLAGS[@]}" \
-    $CONVERT_IMPORT_FLAGS \
-    --exclude-module logfire \
-    --clean \
-    src/trac_mcp_server/cli/__main__.py
+echo "Running PyInstaller for trac-mcp-server and trac-convert..."
+start_build trac-mcp-server src/trac_mcp_server/mcp/__main__.py \
+    "${SKILL_FLAGS[@]}" $SERVER_IMPORT_FLAGS
+start_build trac-convert src/trac_mcp_server/cli/__main__.py \
+    $CONVERT_IMPORT_FLAGS
+steps_wait
 
 # --- Verify -------------------------------------------------------------------
 

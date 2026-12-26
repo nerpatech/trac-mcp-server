@@ -1,18 +1,23 @@
-"""ci.sh's exit code is the three-state contract, whatever the step's own
-code was (Trac /trac_mcp_server #279).
+"""ci.sh runs its steps side by side and keeps the three-state exit code
+(Trac /trac_mcp_server #279, #366).
 
-ci.sh runs under ``set -e`` and stops at the first failing step, which used
-to pass that step's own code straight through: pytest 2 to 5, pyright 3,
-ruff 2, check_env.py's 1, build.sh's 127. Its header promises 0 clean, 1 a
-check failed (fix the change), 2 could not run (fix the environment), so
-each step's code is now mapped. These tests run the real ci.sh by
-subprocess with every tool it calls replaced by a stub on PATH, one stub
-exiting the code under test, and a stub build.sh in the working directory
-(ci.sh runs ``bash build.sh`` from there). Nothing real is started.
+Exit 0 clean, 1 a check failed (fix the change), 2 could not run (fix the
+environment), whatever code the failing step itself exited with. The
+environment step runs alone first; ruff (twice), pyright, pytest and
+build.sh then start together, all run to the end, each failing one is
+named with its output whole, and a failed check decides over a step that
+could not run. These tests run the real ci.sh by subprocess with every
+tool it calls replaced by a stub on PATH and a stub build.sh in the
+working directory (ci.sh runs ``bash build.sh`` from there). Nothing real
+is started, except the one test that pins what pytest-xdist itself does.
 """
 
+import os
 import shutil
+import signal
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -28,48 +33,105 @@ STUBS = ("python", "ruff", "pyright", "pytest", "pip", "pyinstaller")
 COLLECTION_ERROR = (
     "!!!!!!! Interrupted: 2 errors during collection !!!!!!!"
 )
+FIX_CHANGE = "a check failed: fix the change"
+FIX_ENV = "could not run: fix the environment"
+STEP_NAMES = ("ruff-check", "ruff-format", "pyright", "pytest", "build")
 
 
-def _gate(tmp_path, stub=None, code=0, output="", build_code=0):
-    """Run ci.sh with every tool stubbed to pass, except ``stub``, which
-    prints ``output`` and exits ``code``; build.sh exits ``build_code``."""
-    assert BASH is not None
+def _script(path, body):
+    path.write_text(f"#!/bin/sh\n{body}")
+    path.chmod(0o755)
+
+
+def _layout(tmp_path, failing=None, build_code=0, bodies=None):
+    """Stubs for every tool, all passing, except those in ``failing``
+    ({stub: (code, output)}); ``bodies`` replaces a stub's whole script.
+    Each stub appends its command line to ``calls``."""
+    failing = failing or {}
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    calls.touch()
     for name in STUBS:
-        rc, said = (code, output) if name == stub else (0, "")
-        path = bin_dir / name
-        path.write_text(
-            f'#!/bin/sh\necho "STUB-{name} $*"\necho "{said}"\nexit {rc}\n'
+        rc, said = failing.get(name, (0, ""))
+        body = (
+            f'echo "{name} $*" >>"{calls}"\n'
+            f'echo "STUB-{name} $*"\necho "{said}"\nexit {rc}\n'
         )
-        path.chmod(0o755)
+        _script(bin_dir / name, (bodies or {}).get(name, body))
     (tmp_path / "build.sh").write_text(
-        f'echo "STUB-build"\nexit {build_code}\n'
+        f'echo "build" >>"{calls}"\necho "STUB-build first"\n'
+        f'echo "STUB-build last"\nexit {build_code}\n'
     )
-    scratch = tmp_path / "tmpdir"
-    scratch.mkdir()
+    (tmp_path / "tmpdir").mkdir()
+    return {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "TMPDIR": str(tmp_path / "tmpdir"),
+    }
+
+
+def _run(tmp_path, env):
+    assert BASH is not None
     result = subprocess.run(
         [BASH, str(REPO / "ci.sh")],
         cwd=tmp_path,
-        # The stubs shadow the real tools; /usr/bin:/bin give the script
-        # its coreutils (mktemp, tee, grep, rm) and bash for build.sh.
-        env={
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
-            "TMPDIR": str(scratch),
-        },
+        env=env,
         capture_output=True,
         text=True,
         timeout=60,
     )
-    assert list(scratch.iterdir()) == [], "temp file left behind"
+    assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
     return result
+
+
+def _gate(tmp_path, **kwargs):
+    return _run(tmp_path, _layout(tmp_path, **kwargs))
+
+
+def _calls(tmp_path):
+    """The names of the steps that started, sorted."""
+    names = []
+    for line in (tmp_path / "calls").read_text().splitlines():
+        words = line.split()
+        if words[0] == "ruff":
+            names.append(f"ruff-{words[1]}")
+        elif words[0] == "python":
+            names.append("env")
+        else:
+            names.append(words[0])
+    return sorted(names)
+
+
+EVERY_STEP = sorted(("env", *STEP_NAMES))
 
 
 def test_every_step_passing_is_exit_0(tmp_path):
     result = _gate(tmp_path)
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert "STUB-build" in result.stdout
-    assert "=== All checks passed ===" in result.stdout
+    assert result.stderr == ""
+    assert _calls(tmp_path) == EVERY_STEP
+    lines = result.stdout.splitlines()
+    assert lines[-1] == "=== All checks passed ==="
+    passed = sorted(
+        line.split(" (")[0]
+        for line in lines
+        if line.startswith("PASS ")
+    )
+    assert passed == [
+        "PASS build",
+        "PASS environment",
+        "PASS pyright",
+        "PASS pytest",
+        "PASS ruff check",
+        "PASS ruff format",
+    ]
+    # A passing step shows its last non-empty line only.
+    assert any(
+        line.startswith("PASS build (")
+        and line.endswith(" s): STUB-build last")
+        for line in lines
+    )
+    assert "STUB-build first" not in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -77,53 +139,342 @@ def test_every_step_passing_is_exit_0(tmp_path):
     [
         # check_env.py runs as `python scripts/check_env.py`: any refusal
         # means the environment does not match, never the change.
-        ("python", 1, "", "env", 2),
-        ("python", 2, "", "env", 2),
-        ("ruff", 1, "", "ruff", 1),
-        ("ruff", 2, "", "ruff", 2),
-        ("pyright", 1, "", "pyright", 1),
-        ("pyright", 3, "", "pyright", 2),
-        ("pytest", 1, "", "pytest", 1),
-        ("pytest", 2, COLLECTION_ERROR, "pytest", 1),
-        ("pytest", 2, "!!!!!!! KeyboardInterrupt !!!!!!!", "pytest", 2),
-        ("pytest", 3, "", "pytest", 2),
-        ("pytest", 4, "", "pytest", 2),
-        ("pytest", 5, "", "pytest", 2),
+        ("python", 1, "", "env (python scripts/check_env.py)", 2),
+        ("python", 2, "", "env (python scripts/check_env.py)", 2),
+        ("ruff", 1, "", "ruff (ruff check ", 1),
+        ("ruff", 2, "", "ruff (ruff check ", 2),
+        ("pyright", 1, "", "pyright (env ", 1),
+        ("pyright", 3, "", "pyright (env ", 2),
+        ("pytest", 1, "", "pytest (env ", 1),
+        ("pytest", 2, COLLECTION_ERROR, "pytest (env ", 1),
+        (
+            "pytest",
+            2,
+            "!!!!!!! KeyboardInterrupt !!!!!!!",
+            "pytest (env ",
+            2,
+        ),
+        ("pytest", 3, "", "pytest (env ", 2),
+        ("pytest", 4, "", "pytest (env ", 2),
+        ("pytest", 5, "", "pytest (env ", 2),
     ],
 )
 def test_a_failing_step_exits_with_the_mapped_code(
     tmp_path, stub, code, output, step, expected
 ):
-    result = _gate(tmp_path, stub=stub, code=code, output=output)
+    result = _gate(tmp_path, failing={stub: (code, output)})
     assert result.returncode == expected, (result.stdout, result.stderr)
-    assert f"ci.sh: step {step} " in result.stderr
-    assert f" exited {code}; ci.sh exits {expected} " in result.stderr
+    meaning = FIX_CHANGE if expected == 1 else FIX_ENV
+    errors = result.stderr.splitlines()
+    assert any(
+        line.startswith(f"ci.sh: step {step}")
+        and line.endswith(f") exited {code}; {meaning}")
+        for line in errors
+    ), errors
+    assert errors[-1] == f"ci.sh: exits {expected}"
     assert "=== All checks passed ===" not in result.stdout
-    assert "STUB-build" not in result.stdout, (
-        "must stop at the first failure"
-    )
+    # The step's output is shown whole, the first line included.
+    assert f"STUB-{stub} " in result.stdout
     if output:
-        assert output in result.stdout, (
-            "the step's output is still shown"
-        )
+        assert output in result.stdout.splitlines()
+    if stub == "python":
+        assert _calls(tmp_path) == ["env"], "env is fatal"
+    else:
+        assert _calls(tmp_path) == EVERY_STEP
 
 
-@pytest.mark.parametrize("code, expected", [(127, 2), (1, 1), (3, 1)])
+@pytest.mark.parametrize(
+    "code, expected", [(127, 2), (2, 2), (1, 1), (3, 1)]
+)
 def test_a_failing_build_exits_with_the_mapped_code(
     tmp_path, code, expected
 ):
     result = _gate(tmp_path, build_code=code)
     assert result.returncode == expected, (result.stdout, result.stderr)
-    assert (
-        f"ci.sh: step build (bash build.sh) exited {code}"
-        in result.stderr
-    )
+    meaning = FIX_CHANGE if expected == 1 else FIX_ENV
+    assert result.stderr.splitlines() == [
+        f"ci.sh: step build (bash build.sh) exited {code}; {meaning}",
+        f"ci.sh: exits {expected}",
+    ]
+    assert "STUB-build first\nSTUB-build last\n" in result.stdout
     assert "=== All checks passed ===" not in result.stdout
 
 
-def test_the_first_failing_step_is_the_one_reported(tmp_path):
-    # ruff fails before pytest would run; pytest's stub is never reached.
-    result = _gate(tmp_path, stub="ruff", code=1)
-    assert result.returncode == 1
-    assert "STUB-pytest" not in result.stdout
-    assert "STUB-pyright" not in result.stdout
+def test_every_step_runs_and_each_failure_is_shown_whole(tmp_path):
+    result = _gate(
+        tmp_path,
+        failing={"ruff": (1, "ruff said"), "pytest": (1, "a test")},
+        build_code=1,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert _calls(tmp_path) == EVERY_STEP
+    out = result.stdout
+    assert (
+        "STUB-ruff check src/ tests/ scripts/ plugins/\nruff said\n"
+        in out
+    )
+    assert (
+        "STUB-ruff format --check src/ tests/ scripts/ plugins/\n"
+        "ruff said\n"
+    ) in out
+    assert "a test\n" in out
+    assert "STUB-build first\nSTUB-build last\n" in out
+    named = [
+        line.split("ci.sh: step ")[1].split(" (")[0]
+        for line in result.stderr.splitlines()
+        if line.startswith("ci.sh: step ")
+    ]
+    assert named == ["ruff", "ruff", "pytest", "build"]
+    assert result.stderr.splitlines()[-1] == "ci.sh: exits 1"
+
+
+def test_a_failed_check_outweighs_a_step_that_cannot_run(tmp_path):
+    # pyright (waited for before pytest) cannot run, pytest fails.
+    result = _gate(
+        tmp_path, failing={"pyright": (3, ""), "pytest": (1, "")}
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    errors = result.stderr.splitlines()
+    assert len(errors) == 3, errors
+    assert errors[0].startswith("ci.sh: step pyright ")
+    assert errors[0].endswith(f"exited 3; {FIX_ENV}")
+    assert errors[1].startswith("ci.sh: step pytest ")
+    assert errors[1].endswith(f"exited 1; {FIX_CHANGE}")
+    assert errors[2] == "ci.sh: exits 1"
+
+
+def test_two_steps_that_cannot_run_are_exit_2(tmp_path):
+    result = _gate(
+        tmp_path, failing={"pyright": (3, ""), "pytest": (4, "")}
+    )
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    errors = result.stderr.splitlines()
+    assert len(errors) == 3, errors
+    assert errors[0].endswith(f"exited 3; {FIX_ENV}")
+    assert errors[1].endswith(f"exited 4; {FIX_ENV}")
+    assert errors[2] == "ci.sh: exits 2"
+
+
+def _meet(tmp_path, me, others):
+    """Shell: leave a marker and wait, boundedly, for the others'."""
+    marks = " ".join(f'"{tmp_path}/started.{o}"' for o in others)
+    return (
+        f'touch "{tmp_path}/started.{me}"\n'
+        f"for mark in {marks}; do\n"
+        "    n=0\n"
+        '    while [ ! -e "$mark" ]; do\n'
+        "        n=$((n + 1))\n"
+        '        [ "$n" -gt 200 ] && { echo "alone: $mark"; exit 1; }\n'
+        "        sleep 0.05\n"
+        "    done\n"
+        "done\n"
+    )
+
+
+def test_the_steps_really_overlap(tmp_path):
+    # Each of the five waits for the other four to have started, so a
+    # serial run (or any step held back) fails.
+    meet = {n: _meet(tmp_path, n, STEP_NAMES) for n in STEP_NAMES}
+    env = _layout(
+        tmp_path,
+        bodies={
+            "ruff": (
+                'if [ "$1" = check ]; then\n'
+                f"{meet['ruff-check']}"
+                f"else\n{meet['ruff-format']}fi\n"
+            ),
+            "pyright": meet["pyright"],
+            "pytest": meet["pytest"],
+        },
+    )
+    (tmp_path / "build.sh").write_text(meet["build"])
+    result = _run(tmp_path, env)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+
+
+def _pytest_args(tmp_path):
+    return [
+        line
+        for line in (tmp_path / "calls").read_text().splitlines()
+        if line.startswith("pytest ")
+    ]
+
+
+@pytest.mark.parametrize("cpus, workers", [(16, 8), (1, 2), (6, 3)])
+def test_the_default_workers_are_half_the_cpus_at_least_2(
+    tmp_path, cpus, workers
+):
+    env = _layout(tmp_path)
+    _script(tmp_path / "bin" / "getconf", f"echo {cpus}\n")
+    result = _run(tmp_path, env)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert _pytest_args(tmp_path) == [f"pytest tests/ -n {workers}"]
+
+
+@pytest.mark.parametrize("value", ["0", "1", "12"])
+def test_ci_workers_overrides_the_default(tmp_path, value):
+    env = _layout(tmp_path)
+    result = _run(tmp_path, {**env, "CI_WORKERS": value})
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert _pytest_args(tmp_path) == [f"pytest tests/ -n {value}"]
+
+
+@pytest.mark.parametrize("value", ["", "auto", "-1", "1.5", "4 "])
+def test_an_invalid_ci_workers_is_exit_2_before_any_step(
+    tmp_path, value
+):
+    env = _layout(tmp_path)
+    result = _run(tmp_path, {**env, "CI_WORKERS": value})
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert len(result.stderr.splitlines()) == 1
+    assert "CI_WORKERS" in result.stderr
+    assert _calls(tmp_path) == []
+
+
+def _gone(pid):
+    """Whether ``pid`` is dead (a zombie counts)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def _interrupt(tmp_path, env, signum, pidfiles):
+    """Start ci.sh, wait until every file of ``pidfiles`` holds a pid,
+    signal ci.sh alone, and check nothing of it is left."""
+    assert BASH is not None
+
+    def default_sigint():
+        # bash cannot trap a signal that was ignored when it started, as
+        # SIGINT is when the suite itself runs in the background.
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    proc = subprocess.Popen(
+        [BASH, str(REPO / "ci.sh")],
+        cwd=tmp_path,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        preexec_fn=default_sigint,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not all(
+            p.exists() and p.read_text().endswith("\n")
+            for p in pidfiles
+        ):
+            assert proc.poll() is None, proc.communicate()
+            assert time.monotonic() < deadline, "stubs never started"
+            time.sleep(0.02)
+        pids = [int(p.read_text()) for p in pidfiles]
+        proc.send_signal(signum)
+        out, err = proc.communicate(timeout=20)
+        left = [pid for pid in pids if not _gone(pid)]
+    finally:
+        # The session holds only what this test started.
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    assert proc.returncode == 2, (out, err)
+    assert left == [], "a process survived"
+    assert list((tmp_path / "tmpdir").iterdir()) == [], "temp left"
+    assert err.splitlines()[-1] == (
+        "ci.sh: interrupted, this run gives no verdict"
+    )
+    assert "=== All checks passed ===" not in out
+    assert "FAIL " not in out
+
+
+def _sleeper(tmp_path, name):
+    return (
+        f'echo $$ >"{tmp_path}/{name}.pid"\n'
+        "sleep 60 &\n"
+        f'echo $! >"{tmp_path}/{name}-child.pid"\n'
+        "wait\n"
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_stops_every_step_and_exits_2(tmp_path, signum):
+    env = _layout(
+        tmp_path, bodies={"pytest": _sleeper(tmp_path, "pytest")}
+    )
+    _interrupt(
+        tmp_path,
+        env,
+        signum,
+        [tmp_path / "pytest.pid", tmp_path / "pytest-child.pid"],
+    )
+
+
+@pytest.mark.skipif(
+    shutil.which("pgrep") is None, reason="pgrep is not on PATH"
+)
+def test_a_signal_also_stops_what_build_sh_runs(tmp_path):
+    # The real build.sh, which has a temp directory and steps of its own.
+    env = _layout(
+        tmp_path,
+        bodies={
+            "python": "exit 0\n",
+            "pyinstaller": (
+                'case " $* " in\n'
+                '*" trac-convert "*) name=convert ;;\n'
+                "*) name=server ;;\n"
+                "esac\n"
+                'echo $$ >"' + str(tmp_path) + '/$name.pid"\n'
+                "exec sleep 60\n"
+            ),
+        },
+    )
+    shutil.copy(REPO / "build.sh", tmp_path / "build.sh")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "ci_steps.sh", tmp_path / "scripts")
+    _interrupt(
+        tmp_path,
+        env,
+        signal.SIGTERM,
+        [tmp_path / "server.pid", tmp_path / "convert.pid"],
+    )
+
+
+def test_xdist_reports_an_unimportable_module_as_a_failure(tmp_path):
+    # Under xdist pytest exits 1 for it (without xdist, 2 with "errors
+    # during collection"), so the worker run needs no special mapping,
+    # and the other modules still run.
+    (tmp_path / "test_broken.py").write_text("import no_such_module\n")
+    (tmp_path / "test_good.py").write_text("def test_ok():\n    pass\n")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("PYTEST_XDIST") and k != "PYTEST_ADDOPTS"
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-n",
+            "2",
+            "-p",
+            "no:cacheprovider",
+            str(tmp_path),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "1 passed, 1 error" in result.stdout

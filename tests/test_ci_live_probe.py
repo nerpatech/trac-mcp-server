@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "ci-live.sh"
+LIBRARY = SCRIPT.parent / "scripts" / "ci_steps.sh"
 
 pytestmark = pytest.mark.skipif(
     shutil.which("bash") is None, reason="bash is not on PATH"
@@ -38,6 +39,7 @@ SCRUBBED = (
     "TRAC_PASSWORD_2",
     "TRAC_INSECURE",
     "PYTHON_DOTENV_DISABLED",
+    "CI_WORKERS",
 )
 
 
@@ -59,6 +61,8 @@ def layout(tmp_path):
     script = child / "ci-live.sh"
     shutil.copy2(SCRIPT, script)
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    (child / "scripts").mkdir()
+    shutil.copy2(LIBRARY, child / "scripts" / "ci_steps.sh")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -147,7 +151,11 @@ def test_no_arguments_still_runs_the_probe_then_pytest(layout):
     result = _run(tmp_path, script, env)
     assert result.returncode == 0, result.stderr
     assert "=== Live credentials ===" in result.stdout
-    assert "STUB-PYTEST-RAN tests/ -q --run-live" in result.stdout
+    # The live half's output is shown whole.
+    assert (
+        "STUB-PYTEST-RAN tests/ -q --run-live -m live"
+        in result.stdout.splitlines()
+    )
     assert "=== Live checks passed ===" in result.stdout
     assert "DAEMON SMOKE" not in result.stdout
 
@@ -184,6 +192,7 @@ def _stub_pytest_exiting(layout, code, output="STUB-PYTEST-RAN"):
 def test_a_failing_live_suite_is_exit_1(layout):
     result = _stub_pytest_exiting(layout, 1)
     assert result.returncode == 1
+    assert "NOT run" not in result.stderr
     assert "STUB-PYTEST-RAN" in result.stdout
     assert "=== Live checks passed ===" not in result.stdout
 
@@ -195,6 +204,8 @@ def test_a_live_suite_that_did_not_complete_is_exit_2(layout, code):
     result = _stub_pytest_exiting(layout, code)
     assert result.returncode == 2
     assert "STUB-PYTEST-RAN" in result.stdout
+    assert "NOT run" in result.stderr
+    assert "not a passing result" in result.stderr
     assert "=== Live checks passed ===" not in result.stdout
 
 
@@ -269,4 +280,89 @@ def test_resolved_values_beat_the_references_and_reach_pytest(layout):
         {**env, "TRAC_PASSWORD": "r1", "TRAC_PASSWORD_2": "r2"},
     )
     assert result.returncode == 0, (result.stdout, result.stderr)
-    assert "STUB-PYTEST-GOT r1 r2" in result.stdout
+    # Both halves: the offline one's line is its PASS line.
+    lines = result.stdout.splitlines()
+    assert "STUB-PYTEST-GOT r1 r2" in lines
+    assert any(
+        line.startswith("PASS offline tests (")
+        and line.endswith("): STUB-PYTEST-GOT r1 r2")
+        for line in lines
+    )
+
+
+def _halves(layout, body="", workers=None):
+    """Run ci-live.sh with a pytest stub that records its arguments, one
+    command line per call, then runs ``body``."""
+    tmp_path, _child, script, env = layout
+    (tmp_path / "parent" / ".env").write_text(
+        _dotenv("http://fake.invalid")
+    )
+    calls = tmp_path / "calls"
+    (tmp_path / "bin" / "pytest").write_text(
+        f'#!/bin/sh\necho "$*" >>"{calls}"\n{body}'
+    )
+    if workers is not None:
+        env = {**env, "CI_WORKERS": workers}
+    result = _run(tmp_path, script, env)
+    ran = calls.read_text().splitlines() if calls.exists() else []
+    return result, sorted(ran)
+
+
+def test_the_two_halves_are_split_by_the_live_marker(layout):
+    result, ran = _halves(layout, workers="5")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert ran == [
+        "tests/ -q --run-live -m live",
+        "tests/ -q --run-live -m not live -n 5",
+    ]
+
+
+def test_the_default_workers_reach_the_offline_half(layout):
+    result, ran = _halves(layout)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    cpus = os.sysconf("SC_NPROCESSORS_ONLN")
+    assert ran == [
+        "tests/ -q --run-live -m live",
+        f"tests/ -q --run-live -m not live -n {max(2, cpus // 2)}",
+    ]
+
+
+def test_an_invalid_ci_workers_runs_neither_half(layout):
+    result, ran = _halves(layout, workers="many")
+    assert result.returncode == 2, (result.stdout, result.stderr)
+    assert "CI_WORKERS" in result.stderr
+    assert ran == []
+
+
+@pytest.mark.parametrize(
+    "failing, passing",
+    [("not live", "live"), ("live", "not live")],
+)
+def test_either_half_failing_fails_the_script(layout, failing, passing):
+    body = (
+        f'case "$*" in *"-m {failing}"*) echo first; echo boom; exit 1 ;; esac\n'
+        "echo fine\n"
+    )
+    result, ran = _halves(layout, body=body)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert len(ran) == 2, "the other half still runs"
+    assert "first\nboom\n" in result.stdout
+    assert result.stderr.splitlines()[-1] == "ci-live.sh: exits 1"
+    assert "=== Live checks passed ===" not in result.stdout
+
+
+def test_the_halves_really_overlap(layout):
+    # Each waits, boundedly, for the other to have started.
+    tmp_path = layout[0]
+    body = (
+        'case "$*" in *"not live"*) me=off peer=on ;; *) me=on peer=off ;; esac\n'
+        f'touch "{tmp_path}/started.$me"\n'
+        "n=0\n"
+        f'while [ ! -e "{tmp_path}/started.$peer" ]; do\n'
+        "    n=$((n + 1))\n"
+        '    [ "$n" -gt 200 ] && { echo alone; exit 1; }\n'
+        "    sleep 0.05\n"
+        "done\n"
+    )
+    result, _ran = _halves(layout, body=body)
+    assert result.returncode == 0, (result.stdout, result.stderr)

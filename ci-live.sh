@@ -16,18 +16,24 @@
 # summary line to misread. That is #80's target_check_skipped shape one
 # layer out -- a skipped check reported as a clean one.
 #
+# Without arguments the suite runs in two halves side by side (Trac #366,
+# scripts/ci_steps.sh): the offline tests on CI_WORKERS pytest worker
+# processes (default: half the CPUs, at least 2; 0: none) and the live
+# tests in one process, their output shown whole. Both run to the end.
+#
 # Exit codes, the same three states in both modes:
 #   0  the live suite ran and passed.
 #   1  the live suite ran and FAILED: pytest's own exit 1, or its exit 2
 #      when the output reports errors during collection (a test module
-#      that does not import is a broken change).
+#      that does not import is a broken change). This stands even when the
+#      other half could not run.
 #   2  the live suite could NOT run, so there is no verdict: a tool this
 #      script calls is not on PATH, the credential probe exited non-zero
 #      for any reason (missing credentials or python-dotenv, an unreadable
 #      .env, a value still holding a `pass:` reference), pytest stopped
 #      before giving a verdict (any other exit 2, or 3 to 5: interrupted,
-#      internal error, usage error, no tests collected), or the command
-#      line was bad. A caller that treats 1 as "fix the change" and 2 as
+#      internal error, usage error, no tests collected), CI_WORKERS is not
+#      a number, the run was interrupted, or the command line was bad. A caller that treats 1 as "fix the change" and 2 as
 #      "fix the environment" can rely on this.
 #
 # ci-live.sh --daemon <url> [--token-env NAME] [--instance PATH
@@ -96,6 +102,10 @@ if [ -n "$missing" ]; then
     echo "ci-live.sh: not on PATH: $missing. Fix: PATH=<checkout>/.venv/bin:\$PATH $rerun" >&2
     exit 2
 fi
+
+# Before the cd below, which would break a relative path to this script.
+# shellcheck source=scripts/ci_steps.sh
+. "$(dirname "${BASH_SOURCE[0]}")/scripts/ci_steps.sh"
 
 # Run from the repo root whatever the caller's cwd, so the .env probe and
 # pytest both see the same checkout.
@@ -251,26 +261,23 @@ if [ "$probe_rc" -ne 0 ]; then
 fi
 
 echo ""
-echo "=== Full Suite (offline + live) ==="
-# pytest's exit 1 is a failed run and stays 1. Its exit 2 is a failure too
-# when the output reports errors during collection (a test module that does
-# not import); any other 2 (interrupted) and 3 to 5 (internal error, usage
-# error, nothing collected) are no verdict, so 2. The output is tee'd to a
-# temp file to read that line while it still streams; the pipeline's status
-# is tee's, so `set -e` does not end the script before the mapping, and
-# PIPESTATUS holds pytest's. ci.sh's step() maps pytest the same way.
-live_log="$(mktemp)"
-trap 'rm -f "$live_log"' EXIT
-pytest tests/ -q --run-live | tee "$live_log"
-live_rc="${PIPESTATUS[0]}"
-if [ "$live_rc" -eq 1 ]; then
-    exit 1
-elif [ "$live_rc" -eq 2 ] && grep -Eq 'errors? during collection' "$live_log"; then
-    echo "ci-live.sh: pytest could not collect the suite (errors during collection). This is a failure of the change." >&2
-    exit 1
-elif [ "$live_rc" -ne 0 ]; then
-    echo "ci-live.sh: pytest exited $live_rc before giving a verdict. The live suite was NOT run to completion -- this is not a passing result." >&2
-    exit 2
+echo "=== Full Suite (offline + live, side by side) ==="
+steps_init ci-live.sh
+steps_workers
+step_start pytest "offline tests" \
+    pytest tests/ -q --run-live -m "not live" -n "$CI_WORKERS"
+# The live tests never run on workers: the /trac_test probe and the cleanup
+# would run once per worker, and an unreachable Trac would lose the line
+# that names the cause.
+step_start --show pytest "live tests" pytest tests/ -q --run-live -m live
+
+verdict=0
+steps_result || verdict=$?
+if [ "$verdict" -eq 2 ]; then
+    echo "ci-live.sh: the live suite was NOT run to completion -- this is not a passing result." >&2
+fi
+if [ "$verdict" -ne 0 ]; then
+    exit "$verdict"
 fi
 
 echo ""

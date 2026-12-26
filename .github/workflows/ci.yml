@@ -62,7 +62,9 @@ jobs:
       - name: Installed versions
         run: pip freeze
       - run: python scripts/check_env.py
-      - run: pytest tests/
+      # The runner has 4 CPUs; twice that many workers, because many tests
+      # wait (Trac #366).
+      - run: pytest -n 8 tests/
 
   build:
     runs-on: ubuntu-24.04

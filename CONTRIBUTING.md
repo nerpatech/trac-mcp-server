@@ -31,6 +31,12 @@ locally.
 ./ci-live.sh   # the same suite with --run-live, against a real Trac
 ```
 
+Both run their steps side by side (`scripts/ci_steps.sh`). Each step prints
+one `PASS` or `FAIL` line when it ends, all of them run to the end, and a
+failing step's log is then shown whole. The offline tests run on pytest worker
+processes: half the CPUs by default, at least 2; set `CI_WORKERS` to change
+it (`0` for none). The live tests of `ci-live.sh` always run in one process.
+
 `ci.sh` is what GitHub Actions runs (same constraints and Python, checked
 first), and it deliberately does **not** pass
 `--run-live`, so every `@pytest.mark.live` test is skipped there. Those tests
