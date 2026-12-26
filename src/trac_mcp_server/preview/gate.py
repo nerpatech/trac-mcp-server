@@ -157,6 +157,9 @@ BLOCKING_CODES = frozenset(
 #:   redirected to another origin, which the probe does not follow; the
 #:   author cannot act on where the remote side sends the request, and
 #:   blocking would refuse every write that links to such an instance.
+#: * `local_target_forbidden` -- ticket #361: a wiki link this account may
+#:   not follow. Trac does not say whether the page exists, and the author
+#:   cannot act on the account's permissions.
 ADVISORY_CODES = frozenset(
     {
         "link_ref_in_code_span",
@@ -169,6 +172,7 @@ ADVISORY_CODES = frozenset(
         "target_check_disabled",
         "target_check_not_allowed",
         "target_check_redirected",
+        "local_target_forbidden",
     }
 )
 

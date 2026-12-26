@@ -39,10 +39,14 @@ A render that fails does not refuse the write.
     that keeps ``target_check_failed`` advisory. The write proceeds and
     the response says, in the affirmative, that the checks did not run:
     silence would read as "checked and clean", which is the failure
-    ticket #64 section 3 refuses to ship.
+    ticket #64 section 3 refuses to ship. When Trac refused the render
+    for want of a permission, the response names it (ticket #361): that
+    is no passing fault, it happens on every write by the account.
 """
 
 import logging
+import re
+import xmlrpc.client
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -62,7 +66,7 @@ from ...preview.targets import (
     is_probeable_href,
     probe_targets,
 )
-from .errors import build_error_response
+from .errors import build_error_response, classify_fault
 from .instances import local_intertrac_bases, own_intertrac_prefix
 
 logger = logging.getLogger(__name__)
@@ -204,6 +208,60 @@ def _tool_is_served(name: str) -> bool:
         return True
 
 
+# A Trac permission name, as in "WIKI_VIEW privileges are required ...".
+_PERMISSION_NAME_RE = re.compile(r"\b[A-Z]+(?:_[A-Z]+)+\b")
+
+
+def _refused_permission(exc: Exception) -> str | None:
+    """The permission Trac asked for when it refused the render, or None
+    when ``exc`` is anything else or names none (ticket #361)."""
+    if (
+        not isinstance(exc, xmlrpc.client.Fault)
+        or classify_fault(exc) != "permission_denied"
+    ):
+        return None
+    match = _PERMISSION_NAME_RE.search(str(exc.faultString))
+    return match.group() if match else None
+
+
+def _unchecked_note(
+    exc: Exception, field: str, recheck_with: str | None
+) -> str:
+    """What a write says when its link check could not run."""
+    if recheck_with and not _tool_is_served(recheck_with):
+        recheck_with = None
+    permission = _refused_permission(exc)
+    if permission is not None:
+        # ticket_render_check fetches the ticket page, which Trac serves
+        # without WIKI_VIEW. wiki_render_check needs it like this render.
+        recheck = (
+            "Re-check it with ticket_render_check, which cannot verify "
+            "wiki links for this account."
+            if permission == "WIKI_VIEW"
+            and recheck_with == "ticket_render_check"
+            else f"Re-check it with an account that has {permission}."
+        )
+        return (
+            f"NOTE: the link check could not run on {field}: this Trac "
+            f"account lacks {permission}, which Trac's renderer needs, "
+            "so this content is UNCHECKED -- not verified clean. That "
+            f"holds for every write by this account. {recheck}"
+        )
+    recheck = (
+        f"Re-check it with {recheck_with}."
+        if recheck_with
+        else (
+            "No render-check tool covers this field, so the only "
+            "way to re-check it is to read the rendered page."
+        )
+    )
+    return (
+        f"NOTE: the link check could not run on {field} "
+        f"({type(exc).__name__}), so this content is "
+        f"UNCHECKED -- not verified clean. {recheck}"
+    )
+
+
 async def check_write(
     client: TracClient,
     content: str | None,
@@ -279,23 +337,11 @@ async def check_write(
             type(exc).__name__,
             exc,
         )
-        recheck = (
-            f"Re-check it with {recheck_with}."
-            if recheck_with and _tool_is_served(recheck_with)
-            else (
-                "No render-check tool covers this field, so the only "
-                "way to re-check it is to read the rendered page."
-            )
-        )
         return GateOutcome(
             None,
             [],
             checked=False,
-            note=(
-                f"NOTE: the link check could not run on {field} "
-                f"({type(exc).__name__}), so this content is "
-                f"UNCHECKED -- not verified clean. {recheck}"
-            ),
+            note=_unchecked_note(exc, field, recheck_with),
         )
 
     blocking, advisory = classify(warnings)

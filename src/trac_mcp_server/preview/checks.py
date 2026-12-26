@@ -957,6 +957,11 @@ def _check_missing_local_target(
     budgets above run first and are untouched. Severity is unchanged
     (error to error), so the set of refused writes does not move. The
     stem is deliberately not probed; a dead stem is caught on the retry.
+
+    MISSING CAN MEAN HIDDEN (ticket #361). For some links Trac renders a
+    target this account may not view exactly like an absent one;
+    `_maybe_hidden_target` names them and the message says both. Still an
+    error: nothing here can tell the two apart.
     """
     budget = _bare_autolink_counts(tracwiki) if tracwiki else {}
     attachment_budget = (
@@ -1018,17 +1023,92 @@ def _check_missing_local_target(
                 )
             )
             continue
+        hidden = _maybe_hidden_target(anchor)
+        if hidden is not None:
+            problem = (
+                f"{hidden} that does not exist on this instance or "
+                "that this account may not view (Trac renders both the "
+                "same)."
+            )
+        else:
+            problem = (
+                f"{anchor.href or '(unknown href)'}, which does not "
+                "exist on this instance."
+            )
         warnings.append(
             _warning(
                 "missing_local_target",
                 "error",
-                f"Link labeled '{anchor.text}' targets "
-                f"{anchor.href or '(unknown href)'}, which does not "
-                "exist on this instance.",
+                f"Link labeled '{anchor.text}' targets {problem}",
                 {"href": anchor.href, "text": anchor.text},
             )
         )
     return warnings
+
+
+def _maybe_hidden_target(anchor: Any) -> str | None:
+    """``a ticket`` / ``an attachment`` when this ``missing`` anchor may
+    stand for a target that exists but that the account may not view,
+    else None (ticket #361).
+
+    Read from Trac 1.6 and rendered there as a restricted account: a
+    ``#N``/``ticket:N`` link and an ``attachment:`` link get the bare
+    ``missing`` class in both cases. A ``comment:N:ticket:M`` link is
+    looked up whatever the account may view, and only a dead one is
+    ``missing``; it is the one that carries a title. A wiki link the
+    account may not view is ``forbidden``, not ``missing``
+    (:func:`_check_forbidden_local_target`).
+    """
+    if "ticket" in anchor.classes and not anchor.title:
+        return "a ticket"
+    if "attachment" in anchor.classes:
+        return "an attachment"
+    return None
+
+
+# How many labels `local_target_forbidden` prints, and how much of each;
+# the evidence holds them all. An account without WIKI_VIEW gets one such
+# anchor for every CamelCase word.
+_MAX_FORBIDDEN_LABELS = 10
+_MAX_FORBIDDEN_LABEL_CHARS = 80
+
+
+def _check_forbidden_local_target(facts: PreviewFacts) -> list[dict]:
+    """Wiki links this account may not follow (ticket #361), as ONE
+    advisory finding per document.
+
+    Without ``WIKI_VIEW`` on the target Trac gives a wiki link the class
+    ``forbidden`` and no href, for an existing and an absent page alike,
+    so a dead link there would otherwise pass as clean. The author cannot
+    act on it, so it never blocks.
+
+    Wiki links only: Trac marks a ``comment:N:ticket:M`` or ``report:N``
+    link ``forbidden`` after it found the target, so those are verified.
+    """
+    labels = [
+        " ".join(a.text.replace(_ZERO_WIDTH_ICON, "").split())
+        for a in facts.anchors
+        if "forbidden" in a.classes and "wiki" in a.classes
+    ]
+    if not labels:
+        return []
+    texts = list(dict.fromkeys(labels))
+    shown = ", ".join(
+        f"'{t[:_MAX_FORBIDDEN_LABEL_CHARS]}'"
+        for t in texts[:_MAX_FORBIDDEN_LABELS]
+    )
+    if len(texts) > _MAX_FORBIDDEN_LABELS:
+        shown += f" and {len(texts) - _MAX_FORBIDDEN_LABELS} more"
+    return [
+        _warning(
+            "local_target_forbidden",
+            "info",
+            f"{len(labels)} wiki link(s) to pages this account may not "
+            f"view: {shown}. Trac does not say whether such a page "
+            "exists -- not verified, not necessarily clean.",
+            {"texts": texts},
+        )
+    ]
 
 
 def _check_pr_number_as_ticket(
@@ -2620,6 +2700,7 @@ def build_warnings(
     warnings.extend(
         _check_missing_local_target(facts, tracwiki, attachment_names)
     )
+    warnings.extend(_check_forbidden_local_target(facts))
     warnings.extend(_check_captured_punctuation(facts))
     warnings.extend(
         _check_unconfigured_intertrac_prefix(
