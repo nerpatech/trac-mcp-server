@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import stat
+import threading
 from unittest.mock import patch
 
 import mcp.types as types
@@ -79,6 +80,22 @@ def text_of(result):
 def error_type(result):
     assert result.is_error
     return text_of(result).split("(")[1].split(")")[0]
+
+
+def returns_without_a_writer(fifo, function):
+    """``function()``, failing instead of hanging if it blocks on ``fifo``."""
+    results = []
+    thread = threading.Thread(
+        target=lambda: results.append(function()), daemon=True
+    )
+    thread.start()
+    thread.join(5)
+    blocked = thread.is_alive()
+    if blocked:
+        os.close(os.open(fifo, os.O_WRONLY))
+        thread.join(5)
+    assert not blocked, "blocked opening a FIFO"
+    return results[0]
 
 
 # --- the notice -------------------------------------------------------
@@ -162,7 +179,12 @@ def test_a_notice_that_is_not_a_regular_file(notice, kind, caplog):
     else:
         notice.mkdir()
     with caplog.at_level(logging.WARNING):
-        assert restart.current_notice() is None
+        found = (
+            returns_without_a_writer(notice, restart.current_notice)
+            if kind == "fifo"
+            else restart.current_notice()
+        )
+    assert found is None
     assert len(caplog.records) == 1
 
 
@@ -529,6 +551,7 @@ GOOD = f"expires={NOW + 60}\ntaken={NOW}\nholder=h\nreason=r\n"
         GOOD.replace(f"taken={NOW}", "taken="),
         GOOD.replace("holder=h", "holder="),
         GOOD.replace("holder=h", "holder=" + "h" * 101),
+        GOOD.replace("holder=h", "holder=a\x1bb"),
         GOOD.replace("reason=r", "reason=a\tb"),
         GOOD.replace("reason=r", "reason=" + "r" * 201),
         GOOD + "x=" + "y" * 4096 + "\n",
@@ -556,8 +579,12 @@ async def test_a_hold_that_is_not_a_regular_file(holds, tmp_path, kind):
         path.symlink_to(real)
     else:
         os.mkfifo(path)
-    listed = await call("restart_hold_list")
-    assert listed.structured_content["holds"] == []
+    listed = (
+        returns_without_a_writer(path, restart.list_holds)
+        if kind == "fifo"
+        else restart.list_holds()
+    )
+    assert listed == []
 
 
 async def test_other_names_are_ignored(holds, caplog):
