@@ -1593,22 +1593,48 @@ def test_369_other_wiki_links_get_no_hint_and_a_plain_message(
     )
 
 
+@pytest.mark.parametrize("has_href", [False, True])
 @pytest.mark.parametrize(
-    "anchor",
+    "page", ["/WikiFoo's", "Foo|bar's", "foo:bar's"]
+)
+def test_369_no_hint_where_the_suggestion_is_another_link(
+    page, has_href
+):
+    """Trac 1.6 renders `[[/WikiFoo]]` as a link to the site path
+    /WikiFoo, `[[Foo|bar]]` as page Foo and `[[foo:bar]]` as text, none
+    of them marked missing, so the corrected write would pass."""
+    href = f' href="/p/wiki/{page.lstrip("/")}"' if has_href else ""
+    codes = _codes_for(
+        f"wiki:{page} x",
+        f'<a class="missing wiki"{href}>wiki:{page}</a>',
+    )
+    assert codes == ["missing_local_target"], codes
+
+
+@pytest.mark.parametrize(
+    "anchor,reason",
     [
-        '<a class="milestone missing">milestone:nope</a>',
-        '<a class="missing report" title="report does not exist">'
-        "report:99</a>",
-        '<a class="missing ticket" title="ticket does not exist">'
-        "comment:3:ticket:9</a>",
+        ('<a class="milestone missing">milestone:nope</a>', "."),
+        (
+            '<a class="missing report" title="report does not exist">'
+            "report:99</a>",
+            " (Trac says: report does not exist).",
+        ),
+        (
+            '<a class="missing ticket" title="ticket does not exist">'
+            "comment:3:ticket:9</a>",
+            " (Trac says: ticket does not exist).",
+        ),
     ],
     ids=["milestone", "report", "comment"],
 )
-def test_369_other_links_without_href_get_a_plain_message(anchor):
+def test_369_other_links_without_href_get_a_plain_message(
+    anchor, reason
+):
     (warning,) = _sourced_warnings("x", anchor)
     assert warning["code"] == "missing_local_target"
     assert warning["message"].endswith(
-        "targets something that does not exist on this instance."
+        f"targets something that does not exist on this instance{reason}"
     )
 
 

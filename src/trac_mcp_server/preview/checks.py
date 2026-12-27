@@ -806,9 +806,10 @@ _LOCAL_TICKET_TEXT_RE = re.compile(r"ticket:([0-9]+)(.+)", re.DOTALL)
 _WIKI_PAGE_TAIL_RE = re.compile(r"(?<=.)'[a-z]")
 
 # An unlabelled, unquoted local wiki short link as rendered, for an
-# anchor with no href to read the page from (ticket #369). Such a link
-# holds no whitespace; with a `#`, `?` or `@` the page is not the whole
-# target.
+# anchor with no href to read the page from (ticket #369). Only the
+# `<wiki:Page name>` form may hold whitespace, and a label often does, so
+# such a text gets no hint. With a `#`, `?` or `@` the page is not the
+# whole target.
 _LOCAL_WIKI_TEXT_RE = re.compile(r"wiki:(?![\"'])([^\s#?@]+)")
 
 # The tail shapes of a local TICKET link that were rendered live: it
@@ -884,6 +885,10 @@ def _local_captured_tail(
         if not cut:
             return None
         stem, tail = page[: cut.start()], page[cut.start() :]
+        # `[[/X]]` is a site path, `[[X|y]]` page X, `[[x:y]]` no link,
+        # and Trac marks none of them missing (#369).
+        if stem.startswith("/") or "|" in stem or ":" in stem:
+            return None
         return (
             f"wiki:{stem}",
             text,
@@ -1143,7 +1148,8 @@ def _missing_problem(anchor: Any) -> str:
                 f"{anchor.href}, which does not exist on this instance."
             )
         what = "a wiki page" if "wiki" in classes else "something"
-        return f"{what} that does not exist on this instance."
+        reason = f" (Trac says: {anchor.title})" if anchor.title else ""
+        return f"{what} that does not exist on this instance{reason}."
     return (
         f"{target} or that this account may not view (Trac renders both "
         "the same). If it does exist, keep the link and add "
