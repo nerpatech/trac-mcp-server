@@ -709,17 +709,45 @@ def _autolinked_page_name(anchor: Any) -> str | None:
     and the name must be one Trac would auto-link at all. The third
     gate, whether it actually occurs bare in the source, is the
     caller's.
+
+    Without an href (ticket #368: Trac gives a missing page none when
+    the account lacks WIKI_CREATE) the text is the only name there is,
+    so the first gate cannot be applied.
     """
-    if not anchor.href or "wiki" not in anchor.classes:
+    if "wiki" not in anchor.classes:
         return None
-    page = _wiki_href_page(anchor.href)
-    if page is None:
-        return None
-    if anchor.text.replace(_ZERO_WIDTH_ICON, "") != page:
-        return None
+    text = anchor.text.replace(_ZERO_WIDTH_ICON, "")
+    if anchor.href is None:
+        page = text
+    else:
+        page = _wiki_href_page(anchor.href)
+        if page is None or text != page:
+            return None
     if not _is_autolink_page_name(page):
         return None
     return page
+
+
+_NOT_NAME_CHAR_RE = re.compile(r"[^A-Za-z/ \n]+")
+
+# Each look-up reads the whole bracketed text, so they are bounded.
+_MAX_BRACKET_LOOKUPS = 200
+
+
+def _bracketed_text(tracwiki: str) -> str:
+    """What may stand in brackets: each line from its first ``[`` to its
+    last ``]``, text between two links included, since a ``]`` in a
+    quoted target does not end a link. Reduced to letters, ``/`` and
+    spaces so that markup inside a word does not hide it. Read from the
+    raw source, code included, since Trac renders some of what
+    `blank_code_fences` blanks."""
+    slices = []
+    for line in tracwiki.split("\n"):
+        start = line.find("[")
+        end = line.rfind("]")
+        if start != -1 and end > start:
+            slices.append(line[start : end + 1])
+    return _NOT_NAME_CHAR_RE.sub("", "\n".join(slices))
 
 
 # A BARE attachment reference in source (ticket #113): `attachment:FILE`
@@ -899,6 +927,13 @@ def _check_missing_local_target(
     reason: separating them needs source positions the render does not
     have.
 
+    WITHOUT AN HREF (ticket #368) a link's label cannot be told from the
+    word, but a link can display X only from inside its brackets. So X
+    anywhere between the first `[` and the last `]` of a line, code,
+    escaped links and longer names holding X included, keeps every
+    href-less anchor of X an error. That also refuses an ordinary word
+    mentioned there, as before #368; `!X` avoids it.
+
     NO SOURCE MEANS NO DOWNGRADE. `build_verify_warnings` passes
     `tracwiki=""` when `render_check` could not pair a source with the
     render. With no source there is no discriminator, so every anchor
@@ -969,6 +1004,10 @@ def _check_missing_local_target(
         if attachment_names and tracwiki
         else 0
     )
+    # For href-less anchors (#368): the source's bracketed text, built on
+    # first need, and whether each name looked up stands in it.
+    inside: str | None = None
+    bracketed: dict[str, bool] = {}
     warnings = []
     for anchor in facts.anchors:
         if "missing" not in anchor.classes:
@@ -977,6 +1016,18 @@ def _check_missing_local_target(
             attachment_budget -= 1
             continue
         page = _autolinked_page_name(anchor)
+        if page is not None and budget.get(page, 0) > 0:
+            if anchor.href is None:
+                if (
+                    page not in bracketed
+                    and len(bracketed) < _MAX_BRACKET_LOOKUPS
+                ):
+                    if inside is None:
+                        inside = _bracketed_text(tracwiki)
+                    bracketed[page] = page in inside
+                # A name past the bound counts as bracketed.
+                if bracketed.get(page, True):
+                    page = None
         if page is not None and budget.get(page, 0) > 0:
             budget[page] -= 1
             warnings.append(
