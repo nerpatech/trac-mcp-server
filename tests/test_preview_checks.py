@@ -1543,6 +1543,112 @@ def test_368_names_past_the_look_up_bound_stay_errors():
     )
 
 
+# Ticket #369: the same accounts, the two texts that read the href. The
+# anchors are what Trac 1.6 rendered for an account without WIKI_CREATE
+# and MILESTONE_CREATE.
+
+
+@pytest.mark.parametrize(
+    "href", ["", ' href="/p/wiki/WikiFoo\'s"'], ids=["no-href", "href"]
+)
+def test_369_captured_tail_has_its_hint(href):
+    warnings = _sourced_warnings(
+        "wiki:WikiFoo's page",
+        f'<a class="missing wiki"{href}>wiki:WikiFoo\'s</a> page',
+    )
+    assert [w["code"] for w in warnings] == [
+        "local_target_captured_tail"
+    ], warnings
+    assert warnings[0]["severity"] == "error"
+    assert warnings[0]["evidence"]["token"] == "wiki:WikiFoo"
+    assert warnings[0]["evidence"]["suggestion"] == "[[WikiFoo]]'s"
+
+
+@pytest.mark.parametrize(
+    "tracwiki,text",
+    [
+        ("wiki:WikiFoo page", "wiki:WikiFoo"),
+        ("wiki:O'Brien x", "wiki:O'Brien"),
+        ("wiki:WikiFoo's?a=b x", "wiki:WikiFoo's?a=b"),
+        ("wiki:WikiFoo#it's x", "wiki:WikiFoo#it's"),
+        ("wiki:WikiFoo@3's x", "wiki:WikiFoo@3's"),
+        ('wiki:"WikiFoo bar\'s" x', 'wiki:"WikiFoo bar\'s"'),
+        ('wiki:"WikiFoo\'s" x', 'wiki:"WikiFoo\'s"'),
+        ("[wiki:WikiFoo's]", "WikiFoo's"),
+        ("[wiki:Dead wiki:WikiFoo's page]", "wiki:WikiFoo's page"),
+    ],
+)
+def test_369_other_wiki_links_get_no_hint_and_a_plain_message(
+    tracwiki, text
+):
+    warnings = _sourced_warnings(
+        tracwiki, f'<a class="missing wiki">{text}</a>'
+    )
+    assert [w["code"] for w in warnings] == ["missing_local_target"], (
+        warnings
+    )
+    assert warnings[0]["message"] == (
+        f"Link labeled '{text}' targets a wiki page that does not exist "
+        "on this instance."
+    )
+
+
+@pytest.mark.parametrize("has_href", [False, True])
+@pytest.mark.parametrize(
+    "page", ["/WikiFoo's", "Foo|bar's", "foo:bar's"]
+)
+def test_369_no_hint_where_the_suggestion_is_another_link(
+    page, has_href
+):
+    """Trac 1.6 renders `[[/WikiFoo]]` as a link to the site path
+    /WikiFoo, `[[Foo|bar]]` as page Foo and `[[foo:bar]]` as text, none
+    of them marked missing, so the corrected write would pass."""
+    href = f' href="/p/wiki/{page.lstrip("/")}"' if has_href else ""
+    codes = _codes_for(
+        f"wiki:{page} x",
+        f'<a class="missing wiki"{href}>wiki:{page}</a>',
+    )
+    assert codes == ["missing_local_target"], codes
+
+
+@pytest.mark.parametrize(
+    "anchor,reason",
+    [
+        ('<a class="milestone missing">milestone:nope</a>', "."),
+        (
+            '<a class="missing report" title="report does not exist">'
+            "report:99</a>",
+            " (Trac says: report does not exist).",
+        ),
+        (
+            '<a class="missing ticket" title="ticket does not exist">'
+            "comment:3:ticket:9</a>",
+            " (Trac says: ticket does not exist).",
+        ),
+    ],
+    ids=["milestone", "report", "comment"],
+)
+def test_369_other_links_without_href_get_a_plain_message(
+    anchor, reason
+):
+    (warning,) = _sourced_warnings("x", anchor)
+    assert warning["code"] == "missing_local_target"
+    assert warning["message"].endswith(
+        f"targets something that does not exist on this instance{reason}"
+    )
+
+
+def test_369_message_with_href_still_names_it():
+    (warning,) = _sourced_warnings(
+        "wiki:WikiFoo page",
+        '<a class="missing wiki" href="/p/wiki/WikiFoo">wiki:WikiFoo</a>',
+    )
+    assert warning["message"] == (
+        "Link labeled 'wiki:WikiFoo' targets /p/wiki/WikiFoo, which "
+        "does not exist on this instance."
+    )
+
+
 @pytest.mark.parametrize(
     "name",
     [
