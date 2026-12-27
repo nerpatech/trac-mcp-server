@@ -444,9 +444,19 @@ async def test_timed_out_call_keeps_its_slot_until_the_server_answers(
     init_semaphore(1)
     client = _client(server)
 
-    server.delay = 0.6
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(run_sync(client.get_ticket, 1), 0.2)
+    release = threading.Event()
+    server.delay = release
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(run_sync(client.get_ticket, 1), 0.2)
+        # See the deadline test below for why the slot is asserted.
+        assert async_utils._semaphore is not None
+        assert async_utils._semaphore.locked(), "the slot was freed"
+        # The request has read ``delay`` before it is changed.
+        await _wait_until(lambda: server.paths)
+        server.delay = 0.05
+    finally:
+        release.set()
 
     assert (
         await asyncio.wait_for(run_sync(client.get_ticket, 2), TIMEOUT)
@@ -500,16 +510,20 @@ async def test_deadline_times_out_a_running_call_and_keeps_its_slot(
             await async_utils.run_sync_deadline(
                 0.2, client.get_ticket, 1
             )
-
+        # The slot itself: with a limit of 1 the pool has one thread
+        # too, so a second request could not arrive either way.
+        assert async_utils._semaphore is not None
+        assert async_utils._semaphore.locked(), "the slot was freed"
+        # The request has read ``delay`` before it is changed.
+        await _wait_until(lambda: server.paths)
         server.delay = 0.05
-        following = asyncio.ensure_future(
-            run_sync(client.get_ticket, 2)
-        )
-        await asyncio.sleep(0.1)
-        assert len(server.paths) == 1, "the slot was freed too early"
     finally:
         release.set()
-    assert await asyncio.wait_for(following, TIMEOUT) == 1
+
+    assert (
+        await asyncio.wait_for(run_sync(client.get_ticket, 2), TIMEOUT)
+        == 1
+    )
     assert len(server.paths) == 2
     assert server.peak == 1
 
