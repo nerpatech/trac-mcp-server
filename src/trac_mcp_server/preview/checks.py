@@ -805,6 +805,12 @@ _LOCAL_TICKET_TEXT_RE = re.compile(r"ticket:([0-9]+)(.+)", re.DOTALL)
 # here: real page names use both (`Projects/trac-mcp-server`).
 _WIKI_PAGE_TAIL_RE = re.compile(r"(?<=.)'[a-z]")
 
+# An unlabelled, unquoted local wiki short link as rendered, for an
+# anchor with no href to read the page from (ticket #369). Such a link
+# holds no whitespace; with a `#`, `?` or `@` the page is not the whole
+# target.
+_LOCAL_WIKI_TEXT_RE = re.compile(r"wiki:(?![\"'])([^\s#?@]+)")
+
 # The tail shapes of a local TICKET link that were rendered live: it
 # starts with `-` or `/`, or with `'` and a letter.
 _LOCAL_TICKET_TAIL_RE = re.compile(r"[-/]|'[^\W\d_]")
@@ -837,7 +843,11 @@ def _local_captured_tail(
       name, not a possessive). The tail starts at the `'`. A `#`
       fragment or `?` query in the href after the page gives None: the
       split is not the whole story there. The suggestion is
-      `[[stem]]tail`.
+      `[[stem]]tail`. Without an href (ticket #369: the account lacks
+      WIKI_CREATE) the page is read from the text, under the same
+      limits. A label that is itself such a link
+      (`[wiki:Dead wiki:WikiFoo's]`) then gets the hint too; it is an
+      error either way.
 
     A LABELLED form (`[ticket:12's label]` renders `label`;
     `[wiki:WikiStart's]` renders `WikiStart's`) fails the text test, and
@@ -858,14 +868,18 @@ def _local_captured_tail(
             f"ticket {digits}",
             f"#{digits}{tail}",
         )
-    if "wiki" in anchor.classes and anchor.href:
-        if re.search(r"[#?]", anchor.href):
-            return None
-        page = _wiki_href_page(anchor.href)
-        if page is None:
-            return None
-        if text != f"wiki:{page}":
-            return None
+    if "wiki" in anchor.classes:
+        if anchor.href:
+            if re.search(r"[#?]", anchor.href):
+                return None
+            page = _wiki_href_page(anchor.href)
+            if page is None or text != f"wiki:{page}":
+                return None
+        else:
+            match = _LOCAL_WIKI_TEXT_RE.fullmatch(text)
+            if not match:
+                return None
+            page = match.group(1)
         cut = _WIKI_PAGE_TAIL_RE.search(page)
         if not cut:
             return None
@@ -1104,6 +1118,9 @@ def _missing_problem(anchor: Any) -> str:
       and only a dead one is ``missing``. It carries a title too.
     * A wiki link the account may not view is ``forbidden``, not
       ``missing`` (:func:`_check_forbidden_local_target`).
+
+    A missing page or milestone the account may not create has no href
+    to name, nor has a ``report:`` or ``comment:`` link (ticket #369).
     """
     classes = anchor.classes
     target = None
@@ -1121,10 +1138,12 @@ def _missing_problem(anchor: Any) -> str:
     elif "export" in classes:
         target = "a repository path that Trac did not find here"
     if target is None:
-        return (
-            f"{anchor.href or '(unknown href)'}, which does not exist "
-            "on this instance."
-        )
+        if anchor.href:
+            return (
+                f"{anchor.href}, which does not exist on this instance."
+            )
+        what = "a wiki page" if "wiki" in classes else "something"
+        return f"{what} that does not exist on this instance."
     return (
         f"{target} or that this account may not view (Trac renders both "
         "the same). If it does exist, keep the link and add "
