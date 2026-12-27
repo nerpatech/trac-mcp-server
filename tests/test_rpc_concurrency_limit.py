@@ -87,19 +87,20 @@ class _Server:
                     if rendezvous is not None:
                         rendezvous.wait(timeout=5)
                     time.sleep(delay)
-                    status, headers = srv.routes.get(
-                        self.path, (200, {})
-                    )
-                    body = OK_BODY if status == 200 else b""
-                    self.send_response(status)
-                    for name, value in headers.items():
-                        self.send_header(name, value)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
                 finally:
+                    # Before the response goes out: once the client has
+                    # it, its next request can arrive while this thread
+                    # is held up, and would be counted on top (#370).
                     with srv._lock:
                         srv._in_flight -= 1
+                status, headers = srv.routes.get(self.path, (200, {}))
+                body = OK_BODY if status == 200 else b""
+                self.send_response(status)
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
 
             def log_message(self, format, *args):
                 pass
