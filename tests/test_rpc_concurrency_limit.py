@@ -47,12 +47,16 @@ OK_BODY = (
 DELAY = 0.2
 # A regression must fail, not hang the suite.
 TIMEOUT = 15
+# For the limit a test is NOT about: past TIMEOUT, so that it can never
+# give the expected answer in place of the one under test.
+NEVER = 4 * TIMEOUT
 
 
 class _Server:
     """XML-RPC stand-in: ``routes`` maps a path to ``(status, headers)``
-    and any other path answers OK after ``delay`` seconds (``DELAY``
-    unless a test changes it; a request reads it once, on arrival)."""
+    and any other path answers OK after ``delay`` (``DELAY`` seconds
+    unless a test changes it, see ``_pause``; a request reads it once,
+    on arrival)."""
 
     def __init__(self):
         self.routes: dict[str, tuple[int, dict[str, str]]] = {}
@@ -60,7 +64,7 @@ class _Server:
         # Each request's raw XML-RPC body, so a test can tell WHICH
         # method (``ticket.update``, say) reached the server.
         self.bodies: list[bytes] = []
-        self.delay = DELAY
+        self.delay: float | threading.Event = DELAY
         # When set, a request waits here (up to 5 s) before it sleeps:
         # the barrier only opens once ``parties`` requests are in flight
         # together, so "the limit is used" does not depend on timing.
@@ -86,7 +90,7 @@ class _Server:
                 try:
                     if rendezvous is not None:
                         rendezvous.wait(timeout=5)
-                    time.sleep(delay)
+                    _pause(delay)
                 finally:
                     # Before the response goes out: once the client has
                     # it, its next request can arrive while this thread
@@ -489,18 +493,23 @@ async def test_deadline_times_out_a_running_call_and_keeps_its_slot(
     init_semaphore(1)
     client = _client(server)
 
-    server.delay = 0.6
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(
-            async_utils.run_sync_deadline(0.2, client.get_ticket, 1),
-            TIMEOUT,
-        )
+    release = threading.Event()
+    server.delay = release
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await async_utils.run_sync_deadline(
+                0.2, client.get_ticket, 1
+            )
 
-    server.delay = 0.05
-    assert (
-        await asyncio.wait_for(run_sync(client.get_ticket, 2), TIMEOUT)
-        == 1
-    )
+        server.delay = 0.05
+        following = asyncio.ensure_future(
+            run_sync(client.get_ticket, 2)
+        )
+        await asyncio.sleep(0.1)
+        assert len(server.paths) == 1, "the slot was freed too early"
+    finally:
+        release.set()
+    assert await asyncio.wait_for(following, TIMEOUT) == 1
     assert len(server.paths) == 2
     assert server.peak == 1
 
@@ -509,9 +518,15 @@ async def test_deadline_uninitialised_runs_and_times_out(server):
     assert async_utils._semaphore is None
     client = _client(server)
 
-    server.delay = 0.6
-    with pytest.raises(asyncio.TimeoutError):
-        await async_utils.run_sync_deadline(0.2, client.get_ticket, 1)
+    release = threading.Event()
+    server.delay = release
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await async_utils.run_sync_deadline(
+                0.2, client.get_ticket, 1
+            )
+    finally:
+        release.set()
     server.delay = 0.05
     assert (
         await async_utils.run_sync_deadline(
@@ -701,12 +716,12 @@ async def test_deadline_does_not_wait_for_a_thread_in_the_default_pool():
 async def test_comment_lookup_wall_cap_ends_a_starved_queue(
     monkeypatch,
 ):
-    """Review item 1: with the slot held, a wall cap of 0.4 s (running
-    budget 10 s) ends a lookup that is still waiting for its slot, with
+    """Review item 1: with the slot held, a wall cap of 0.4 s (and no
+    running budget to speak of) ends a lookup that is still waiting for its slot, with
     the "no request slot" failure, while the slot is still held (it did
     not wait out the queue)."""
     init_semaphore(1)
-    monkeypatch.setattr(ticket_write, "_COMMENT_LOOKUP_TIMEOUT", 10.0)
+    monkeypatch.setattr(ticket_write, "_COMMENT_LOOKUP_TIMEOUT", NEVER)
     monkeypatch.setattr(
         ticket_write, "_COMMENT_LOOKUP_WALL_TIMEOUT", 0.4
     )
@@ -738,7 +753,7 @@ async def test_comment_lookup_wall_cap_on_a_running_read_says_timed_out(
     """The cap firing while a read is RUNNING (the slot is free, the
     changelog is slow) is "changelog read timed out", not "no slot"."""
     init_semaphore(1)
-    monkeypatch.setattr(ticket_write, "_COMMENT_LOOKUP_TIMEOUT", 10.0)
+    monkeypatch.setattr(ticket_write, "_COMMENT_LOOKUP_TIMEOUT", NEVER)
     monkeypatch.setattr(
         ticket_write, "_COMMENT_LOOKUP_WALL_TIMEOUT", 0.4
     )
@@ -820,7 +835,7 @@ async def test_comment_lookup_distinguishes_no_slot_from_a_slow_read(
         release.set()
     await asyncio.wait_for(holder, TIMEOUT)
     monkeypatch.setattr(
-        ticket_write, "_COMMENT_LOOKUP_WALL_TIMEOUT", 10.0
+        ticket_write, "_COMMENT_LOOKUP_WALL_TIMEOUT", NEVER
     )
     try:
         slow = await asyncio.wait_for(
