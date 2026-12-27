@@ -506,13 +506,15 @@ def test_an_interrupted_step_finishes_its_cleanup(
 ):
     # What pytest's finally blocks and fixture teardown need: a SIGINT,
     # once, and time.
+    # Short sleeps: one long one can miss the signal (Trac #371).
     stub = (
         f"#!{sys.executable}\n"
         "import os, time\n"
         "try:\n"
         f"    with open({str(tmp_path / 'pytest.pid')!r}, 'w') as f:\n"
         "        print(os.getpid(), file=f)\n"
-        "    time.sleep(60)\n"
+        "    for _ in range(1200):\n"
+        "        time.sleep(0.05)\n"
         "finally:\n"
         "    time.sleep(0.5)\n"
         f"    open({str(tmp_path / 'cleaned')!r}, 'w').close()\n"
@@ -681,6 +683,7 @@ def test_a_group_signal_waits_for_a_step_that_is_cleaning_up(
 ):
     # `timeout 600 ./ci.sh`: every process gets the signal at once. The
     # SIGINT the script sends next is ignored by this cleanup.
+    # Short sleeps: one long one can miss the signal (Trac #371).
     stub = (
         f"#!{sys.executable}\n"
         "import os, signal, sys, time\n"
@@ -692,7 +695,8 @@ def test_a_group_signal_waits_for_a_step_that_is_cleaning_up(
         "try:\n"
         f"    with open({str(tmp_path / 'pytest.pid')!r}, 'w') as f:\n"
         "        print(os.getpid(), file=f)\n"
-        "    time.sleep(60)\n"
+        "    for _ in range(1200):\n"
+        "        time.sleep(0.05)\n"
         "finally:\n"
         "    time.sleep(0.5)\n"
         f"    open({str(tmp_path / 'cleaned')!r}, 'w').close()\n"
