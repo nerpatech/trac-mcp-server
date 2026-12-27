@@ -403,6 +403,9 @@ def test_an_interrupted_live_run_waits_longer_than_a_trac_request(
 )
 def test_an_interrupted_live_run_ends_when_the_cleanup_does(layout):
     # A Ctrl-C: the long waits are a ceiling, not a pause.
+    # The stub sleeps in short steps: a signal that lands just before a
+    # sleep enters the kernel does not wake it, and Python acts on it only
+    # when that sleep ends (Trac #371).
     tmp_path, _child, script, env = layout
     (tmp_path / "parent" / ".env").write_text(
         _dotenv("http://fake.invalid")
@@ -414,7 +417,8 @@ def test_an_interrupted_live_run_ends_when_the_cleanup_does(layout):
         "try:\n"
         f"    with open({str(tmp_path)!r} + '/up.' + half, 'w') as f:\n"
         "        print(os.getpid(), file=f)\n"
-        "    time.sleep(60)\n"
+        "    for _ in range(1200):\n"
+        "        time.sleep(0.05)\n"
         "finally:\n"
         "    time.sleep(0.5)\n"
         f"    open({str(tmp_path)!r} + '/cleaned.' + half, 'w').close()\n"
